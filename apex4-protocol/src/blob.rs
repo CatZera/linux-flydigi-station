@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::command::{ECHO_OFFSET, is_input_report};
+use crate::command::{
+    CMD_WRITE_CONFIG_DATA, CMD_WRITE_CONFIG_START, ECHO_OFFSET, SPECIFY_CONFIG_ID, is_input_report,
+};
 
 /// parcel 载荷长度(字节)。
 pub const PARCEL_PAYLOAD_LEN: usize = 10;
@@ -44,6 +46,52 @@ pub fn config_parcel_count(first_parcel_data: &[u8; PARCEL_PAYLOAD_LEN]) -> usiz
         (1, 3) => CONFIG_PARCELS_V31,
         _ => first_parcel_data[2] as usize,
     }
+}
+
+// ---------------------------------------------------------------------------
+// 写路径帧编码(工单 12):`05 EA` start + `05 22` data。
+// ---------------------------------------------------------------------------
+
+/// config blob 内 dataVersion(随机 id)字段的偏移(占 2 字节,
+/// 225..226;笔记 06 §3.2/§3.3)。保存到 flash 时固件会改写这两字节,
+/// 比较/diff 必须忽略之。
+pub const CONFIG_DATA_VERSION_OFFSET: usize = 225;
+
+/// 编码 config 整写 start 帧:`05 EA <N> A0 <cfgId>` 零填充至 14 字节。
+///
+/// **参数序与 LED 写相反**(笔记 06 §4):LED start 是 `05 E7 <cfgId> <N>`,
+/// config start 是 parcel 数 `N` 在前、`A0` 标记随后、`cfgId` 在第 5 字节。
+/// `N` 是即将发送的 parcel 总数,按 blob 长度推导(790 → 79、840 → 84),
+/// 不写死。ack 为写应答族(`r[15]∈{234,231,51}`、头包 `r[3]==0xFF`)。
+pub fn encode_config_write_start(
+    parcel_count: u8,
+    cfg_id: u8,
+) -> [u8; crate::command::PARCEL_FRAME_LEN] {
+    let mut frame = [0u8; crate::command::PARCEL_FRAME_LEN];
+    frame[0] = crate::command::CMD_REPORT_ID;
+    frame[1] = CMD_WRITE_CONFIG_START;
+    frame[2] = parcel_count;
+    frame[3] = SPECIFY_CONFIG_ID;
+    frame[4] = cfg_id;
+    frame
+}
+
+/// 编码 config 整写的一个数据 parcel 帧:`05 22 <10 B> A0 <idx>`。
+///
+/// 与 LED 的 [`crate::led::encode_led_parcel`] 同构(数据在
+/// `frame[2..12]`、A0 标记 `frame[12]`、发送侧 **0-based** 序号
+/// `frame[13]`),仅命令字节不同(`22` vs `33`);ack 侧序号 1-based。
+pub fn encode_config_parcel(
+    index: u8,
+    data: &[u8; PARCEL_PAYLOAD_LEN],
+) -> [u8; crate::command::PARCEL_FRAME_LEN] {
+    let mut frame = [0u8; crate::command::PARCEL_FRAME_LEN];
+    frame[0] = crate::command::CMD_REPORT_ID;
+    frame[1] = CMD_WRITE_CONFIG_DATA;
+    frame[2..12].copy_from_slice(data);
+    frame[12] = SPECIFY_CONFIG_ID;
+    frame[13] = index;
+    frame
 }
 
 /// parcel 应答里序号所在的偏移(0 起,report id 计为 0)。

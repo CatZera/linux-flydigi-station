@@ -29,6 +29,31 @@ pub const CMD_WRITE_LED_START: u8 = 231;
 /// 写 LED blob 数据命令(`05 33 <10 B> A0 <idx>`,51)。
 pub const CMD_WRITE_LED_DATA: u8 = 51;
 
+/// 写 config blob start 命令(`05 EA <N> A0 <cfgId>`,234;笔记 06 §4)。
+///
+/// 参数序与 LED 相反:config 的 start 是 parcel 数在前、A0 标记随后、
+/// cfgId 在第 5 字节。实测 `EA` 与 `EF` 都能工作(同 `EA` ack 标签),
+/// 保留 `EA`。
+pub const CMD_WRITE_CONFIG_START: u8 = 234;
+
+/// 写 config blob 数据命令(`05 22 <10 B> A0 <idx>`,34;笔记 06 §4)。
+pub const CMD_WRITE_CONFIG_DATA: u8 = 34;
+
+/// 配置档 flash 操作族(`05 50 <子命令>`,笔记 06 §4):
+/// `05 50 02 <cfgId>` 查随机 id(即 config blob 的 dataVersion)、
+/// `05 50 03 <hi> <lo>` 保存到 flash(id = 随机 id + 1)、
+/// `05 50 05 <slot>` 激活配置。应答不走 byte-15 回显,以偏移 3 的
+/// payload 回显对齐(同 F2 族)。
+pub const CMD_FLASH: u8 = 0x50;
+
+/// flash 族子命令:查随机 id(`05 50 02 <cfgId>` → payload
+/// `[80, 2, hi, lo, cfg]` 在 `r[3..]`)。
+pub const FLASH_SUB_RANDOM_ID: u8 = 0x02;
+
+/// flash 族子命令:保存到 flash(`05 50 03 <hi> <lo>`,id = 随机 id + 1;
+/// 应答 `r[5]==1` 为成功)。不保存则断电丢失。
+pub const FLASH_SUB_SAVE: u8 = 0x03;
+
 /// 输入流 report id(`04` 系,命令应答也住在这里)。
 pub const INPUT_REPORT_ID: u8 = 0x04;
 
