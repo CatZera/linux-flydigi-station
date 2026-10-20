@@ -177,3 +177,38 @@ fn export_extracts_the_config_section_as_the_fdgprofile() {
     assert_eq!(exported.config_len, 790);
     assert_eq!(exported.slot, 5);
 }
+
+/// 导出侧的 dump 结构校验(docs/dump-format.md 读取端必校验项 1–3):
+/// magic 不是 APX4DUMP、格式版本不是 1、config/LED 长度不在已知值
+/// (790/840、500)的,都是损坏或未知文件,拒绝而不是猜。
+#[test]
+fn export_rejects_structurally_invalid_dumps() {
+    let cases: [(&str, Vec<u8>); 4] = [
+        ("坏 magic", {
+            let mut d = hand_written_dump_v30();
+            d[0] = b'X';
+            d
+        }),
+        ("未知格式版本", {
+            let mut d = hand_written_dump_v30();
+            d[8] = 0x02;
+            d
+        }),
+        ("LED 长度异常", {
+            let mut d = hand_written_dump_v30();
+            d.truncate(30 + 790 + 499);
+            d[28..30].copy_from_slice(&499u16.to_le_bytes());
+            d
+        }),
+        ("config 长度异常", {
+            let mut d = hand_written_dump_v30();
+            d.truncate(30 + 791 + 500);
+            d[26..28].copy_from_slice(&791u16.to_le_bytes());
+            d
+        }),
+    ];
+    for (name, dump) in cases {
+        let err = export_fdg_from_dump(&dump).expect_err(&format!("{name}的 dump 必须被拒绝"));
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{name}:{err}");
+    }
+}

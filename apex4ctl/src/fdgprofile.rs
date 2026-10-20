@@ -148,7 +148,9 @@ struct DumpHeader {
     led_len: usize,
 }
 
-/// 读取并校验 v1 dump 头(docs/dump-format.md 读取端必校验项 1–3)。
+/// 读取并校验 v1 dump 头(docs/dump-format.md 读取端必校验项 1–3):
+/// magic 与格式版本、总长与头声明一致、config/LED 长度只在已知值内
+/// (config 790/840、LED 500)——长度异常按损坏文件拒绝,不猜。
 fn parse_dump_header(dump: &[u8]) -> io::Result<DumpHeader> {
     if dump.len() < DUMP_HEADER_LEN {
         return Err(io::Error::new(
@@ -157,6 +159,26 @@ fn parse_dump_header(dump: &[u8]) -> io::Result<DumpHeader> {
                 "不是 .ap4dump:文件 {} 字节,连 {} 字节头部都不够",
                 dump.len(),
                 DUMP_HEADER_LEN
+            ),
+        ));
+    }
+    if dump[..8] != DUMP_MAGIC {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "不是 .ap4dump:magic {:02x?},期望 {:02x?}({})",
+                &dump[..8],
+                DUMP_MAGIC,
+                "APX4DUMP"
+            ),
+        ));
+    }
+    let format_ver = u16::from_le_bytes([dump[8], dump[9]]);
+    if format_ver != DUMP_FORMAT_VERSION {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "不支持的 .ap4dump 格式版本 {format_ver}(本工具只认版本 {DUMP_FORMAT_VERSION})"
             ),
         ));
     }
@@ -171,6 +193,20 @@ fn parse_dump_header(dump: &[u8]) -> io::Result<DumpHeader> {
                  实际数据段 {} 字节",
                 dump[DUMP_HEADER_LEN..].len()
             ),
+        ));
+    }
+    if config_len != FDG_LEN_V30 && config_len != FDG_LEN_V31 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                ".ap4dump 的 config 长度 {config_len} 不在已知值({FDG_LEN_V30}/{FDG_LEN_V31}),按损坏文件拒绝"
+            ),
+        ));
+    }
+    if led_len != LED_BLOB_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(".ap4dump 的 LED 长度 {led_len} 不是 {LED_BLOB_LEN},按损坏文件拒绝"),
         ));
     }
     Ok(DumpHeader {
