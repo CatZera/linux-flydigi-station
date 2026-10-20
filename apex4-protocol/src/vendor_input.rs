@@ -14,16 +14,12 @@
 //!   属未裁决冲突,首跑实机时可在此一处翻转)。
 //!
 //! 命令应答帧混在同一条 0x04 输入流里,以 byte 15 的命令回显判别;
-//! 命令号表归工单 02 所有,这里只按参考实现的已知集合跳过。
+//! 判别与已知命令号表归 [`crate::command`](工单 02)所有,
+//! [`is_command_reply`] 只是它在本模块的门面。
 
-/// vendor 输入报文的 report id。
-pub const INPUT_REPORT_ID: u8 = 0x04;
-/// vendor 输入报文总长(含 report id)。
+pub use crate::command::INPUT_REPORT_ID;
+/// vendor 输入报文总长(含 report id;等于 `command::MIN_INPUT_REPORT_LEN`)。
 pub const INPUT_REPORT_LEN: usize = 32;
-
-/// byte 15 出现这些命令回显值时,该帧是命令应答而非输入状态
-/// (参考实现 legacy.py `command_echo` 的已知集合)。
-const COMMAND_ECHO_IDS: [u8; 7] = [0xEC, 0xEB, 0xEA, 0xE7, 0xE5, 0x33, 0x11];
 
 /// 一帧解码后的全部输入状态。
 ///
@@ -74,9 +70,10 @@ pub struct VendorInput {
     pub accel: [i16; 3],
 }
 
-/// 判断一帧是否为合法 vendor 输入报文(长度与 report id)。
+/// 判断一帧是否为合法 vendor 输入报文(长度与 report id)——
+/// 即 [`crate::command::is_input_report`],命令应答与普通输入同形态。
 fn is_input(data: &[u8]) -> bool {
-    data.len() >= INPUT_REPORT_LEN && data[0] == INPUT_REPORT_ID
+    crate::command::is_input_report(data)
 }
 
 /// 解码一帧 vendor 输入报文。
@@ -127,12 +124,10 @@ pub fn decode_input(data: &[u8]) -> Option<VendorInput> {
 /// 判断一帧 0x04 报文是否为命令应答(byte 15 命令回显命中已知命令号)。
 ///
 /// 上电初期手柄"先应答命令、数秒后才开始流式",这些帧不是输入状态,
-/// 中继据此跳过。注意这是参考实现的启发式:byte 15 在输入帧里是
-/// 加速度计 Z 的低字节,运动中恰好等于某命令号时会误判跳过一帧——
-/// 参考实现接受该代价,移植保持一致。
+/// 中继据此跳过。判据本体是 [`crate::command::command_echo`]
+/// (命令号表归工单 02 所有,本模块只做门面);注意它是参考实现的
+/// 启发式:byte 15 在输入帧里是加速度计 Z 的低字节,运动中恰好
+/// 等于某命令号时会误判跳过一帧——参考实现接受该代价,移植保持一致。
 pub fn is_command_reply(data: &[u8]) -> bool {
-    if !is_input(data) {
-        return false;
-    }
-    COMMAND_ECHO_IDS.contains(&data[15])
+    crate::command::command_echo(data).is_some()
 }
