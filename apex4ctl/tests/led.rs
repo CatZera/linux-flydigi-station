@@ -3,6 +3,8 @@
 //! ack 序列核对(1-based,头包 0xFF)与输出文案。不依赖任何硬件;
 //! 应答形态照抄笔记 06 §1/§2 记录的实测 ack 语义。
 
+use std::io;
+
 use apex4_protocol::led::{LedEffect, LedMode, Rgb};
 use apex4ctl::led::{LedRequest, run_led};
 use apex4ctl::transport::FakeTransport;
@@ -116,4 +118,115 @@ fn led_write_addresses_the_requested_slot() {
 
     assert_eq!(fake.sent()[0][2], 2, "start 帧 byte 2 = cfgId 2");
     assert!(output.contains("槽 2"), "输出要说明写入的槽:\n{output}");
+}
+
+/// 乱序:等待第 7 块的 ack 时来了第 6 块的旧 ack(如上一轮残留的尾随
+/// parcel,笔记 06 §5 陷阱 1 的写侧形态)——立即报错终止,不静默继续。
+#[test]
+fn out_of_order_ack_fails_the_write_with_a_clear_error() {
+    let mut fake = FakeTransport::new();
+    fake.push_reply(write_ack(0xff));
+    for index in 1..=5u8 {
+        fake.push_reply(write_ack(index));
+    }
+    // 第 6 块的应答错位成了 5(乱序/上一轮残留)
+    fake.push_reply(write_ack(5));
+
+    let err = run_led(
+        &mut fake,
+        &LedRequest {
+            effect: rainbow_gradient(),
+            slot: 0,
+        },
+    )
+    .expect_err("乱序 ack 必须报错");
+
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    let message = err.to_string();
+    assert!(message.contains("第 6 块"), "错误要指明第几块:\n{message}");
+    assert!(
+        message.contains("期望 6"),
+        "错误要给出期望序号(1-based):\n{message}"
+    );
+    assert!(message.contains("0x05"), "错误要给出实际序号 5:\n{message}");
+    // 不再多发任何一帧:第 6 块之后立即终止
+    assert_eq!(fake.sent().len(), 7, "1 start + 6 data 后停止");
+}
+
+/// 丢失:应答耗尽(设备静默)时,IO 超时错误原样上抛,不吞掉。
+#[test]
+fn missing_ack_times_out_and_propagates() {
+    let mut fake = FakeTransport::new();
+    fake.push_reply(write_ack(0xff));
+    // 只给第 1 块的 ack,之后设备静默
+
+    let err = run_led(
+        &mut fake,
+        &LedRequest {
+            effect: rainbow_gradient(),
+            slot: 0,
+        },
+    )
+    .expect_err("ack 丢失必须上抛超时");
+
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(fake.sent().len(), 2, "1 start + 1 data 后停止");
+}
+
+/// 头包 ack 不是 0xFF(如直接回了 1-based 序号):同样立即报错。
+#[test]
+fn header_ack_without_ff_is_rejected() {
+    let mut fake = FakeTransport::new();
+    fake.push_reply(write_ack(1)); // 头包却带了序号 1
+
+    let err = run_led(
+        &mut fake,
+        &LedRequest {
+            effect: rainbow_gradient(),
+            slot: 0,
+        },
+    )
+    .expect_err("头包 ack 必须 0xFF");
+
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("0xFF"), "错误要点出 0xFF");
+    assert_eq!(fake.sent().len(), 1, "start 后即终止,一块 data 都不发");
+}
+
+/// 不是写应答族的帧(如 E5 读 parcel 回显 229):报错而不是当 ack 用。
+#[test]
+fn non_write_ack_reply_is_rejected() {
+    let mut fake = FakeTransport::new();
+    let mut read_reply = [0u8; 32];
+    read_reply[0] = 0x04;
+    read_reply[15] = 229; // E5 读 parcel:echo 不在写应答族
+    fake.push_reply(read_reply.to_vec());
+
+    let err = run_led(
+        &mut fake,
+        &LedRequest {
+            effect: rainbow_gradient(),
+            slot: 0,
+        },
+    )
+    .expect_err("非写 ack 不能当作头包应答");
+
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+}
+
+/// 槽越界(4..7 是 NS 模式 profile,不归本命令):发帧之前就拒绝。
+#[test]
+fn slot_out_of_range_is_rejected_before_any_frame() {
+    let mut fake = FakeTransport::new();
+    let err = run_led(
+        &mut fake,
+        &LedRequest {
+            effect: rainbow_gradient(),
+            slot: 4,
+        },
+    )
+    .expect_err("槽 4 不属于手柄配置槽");
+
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(fake.sent().is_empty(), "一帧都不该发");
 }
