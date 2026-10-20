@@ -4,9 +4,10 @@
 //! `apex4ds5/legacy.py`(参考实现)与笔记 02;样例逐字节转抄,不得改写。
 
 use apex4_protocol::command::{
-    BATTERY_CHARGING, BATTERY_MAX_LEVEL, CMD_GET_DEVICE_INFO, CMD_REPORT_ID, COMMAND_FRAME_LEN,
-    DEVICE_TYPE_APEX4, ECHO_OFFSET, command_echo, encode_command_frame, is_known_echo,
-    parse_device_info,
+    BATTERY_CHARGING, BATTERY_MAX_LEVEL, CMD_GET_DEVICE_INFO, CMD_HAPTIC, CMD_REPORT_ID,
+    CMD_SLEEP_TIME, COMMAND_FRAME_LEN, DEVICE_TYPE_APEX4, ECHO_OFFSET, SLEEP_SUB_GET,
+    SLEEP_SUB_SET, command_echo, encode_command_frame, is_known_echo, is_payload_echo,
+    parse_device_info, parse_sleep_time,
 };
 
 /// PROTOCOL.md 附录逐字转抄的一条真实 236 应答(底座连接,截断处补零
@@ -173,4 +174,114 @@ fn connection_byte_semantics_survive_a_cable() {
     let info = parse_device_info(&wired).unwrap();
     assert_eq!(info.connection, 1);
     assert_eq!(info.motion_sensor_type, 2, "byte 14 不随连接方式变化");
+}
+
+// ---------------------------------------------------------------------------
+// F2 睡眠时间族(工单 09)。事实来源:笔记 02 §6 与笔记 08 #9——同一对
+// 子命令在材料里至少三种用法,sleep 方向(读 `05 F2 03`、写 `05 F2 02 <t>`)
+// 有两处独立出处且一处标 "set verified",按笔记实现建议作为默认;
+// status bar 用法不在本工单范围。
+// ---------------------------------------------------------------------------
+
+/// mac 项目实测的 `05 F2 03` 应答 payload:`f2 03 0f ff`
+/// (space-station-mac protocol.md §11 L318–L319)。payload 从帧偏移 3 起:
+/// `r[3]=242`(命令族回显)、`r[4]=3`(子命令回显,protocol.md §3 L54
+/// "r[3]=242, r[4]=3/4")、`r[5]=0x0f`=15(与 GUI 观测的睡眠时间 15 吻合,
+/// §3 L60 "r[17] observed 15")。
+///
+/// bytes 0–2(04 ff f0)按 236 应答样本的形态构造——F2 应答的这三个字节
+/// 材料未记录,解码不依赖它们;byte 15 置 0:它**必须**不在回显集合里,
+/// 正是 F2 族无法走 byte-15 应答对齐的原因。
+const REAL_REPLY_F2_GET: [u8; 32] = [
+    0x04, 0xff, 0xf0, 0xf2, 0x03, 0x0f, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0,
+];
+
+/// 金样本:payload 回显在偏移 3(`f2 03`),睡眠时间值在 byte 5(=15)。
+/// byte 5 的取值位置是**由观测样本推导**(材料只给了 payload 四字节与
+/// GUI 观测值 15 的对应),实机待验(见 docs/verified.md)。
+#[test]
+fn sleep_time_reply_decodes_value_at_byte_5() {
+    assert_eq!(parse_sleep_time(&REAL_REPLY_F2_GET), Some(15));
+}
+
+/// F2 族应答不走 byte-15 回显:0xF2 不在参考实现的回显集合里
+/// (legacy.py L169),金样本 byte 15 = 0 也不会被 [`command_echo`] 认出。
+/// 这就是传输层需要 payload 回显对齐路径的原因(参考实现对 `05 0F`
+/// 也当作无应答的 fire-and-forget)。
+#[test]
+fn f2_family_is_not_identifiable_via_byte15_echo() {
+    assert!(!is_known_echo(CMD_SLEEP_TIME));
+    assert_eq!(command_echo(&REAL_REPLY_F2_GET), None);
+}
+
+/// payload 回显判别:输入流帧且偏移 3 起与给定前缀逐字节相等才算。
+#[test]
+fn payload_echo_matches_prefix_at_offset_3() {
+    assert!(is_payload_echo(
+        &REAL_REPLY_F2_GET,
+        &[CMD_SLEEP_TIME, SLEEP_SUB_GET]
+    ));
+    // 子命令不同(set 的应答形状 r[4]=4)不算 get 的应答
+    assert!(!is_payload_echo(
+        &REAL_REPLY_F2_GET,
+        &[CMD_SLEEP_TIME, SLEEP_SUB_SET]
+    ));
+    // 普通输入帧、短帧、非 04 前缀帧一概不是
+    assert!(!is_payload_echo(
+        &PLAIN_INPUT_FRAME,
+        &[CMD_SLEEP_TIME, SLEEP_SUB_GET]
+    ));
+    assert!(!is_payload_echo(
+        &REAL_REPLY_F2_GET[..31],
+        &[CMD_SLEEP_TIME, SLEEP_SUB_GET]
+    ));
+    let mut not_input = REAL_REPLY_F2_GET;
+    not_input[0] = 0x05;
+    assert!(!is_payload_echo(
+        &not_input,
+        &[CMD_SLEEP_TIME, SLEEP_SUB_GET]
+    ));
+    // 前缀比帧还长:不可能匹配
+    assert!(!is_payload_echo(
+        &REAL_REPLY_F2_GET,
+        &[0xf2, 0x03, 0x0f, 0xff, 0x00, 0x11]
+    ));
+}
+
+/// 非睡眠时间 get 应答的帧一概解码失败:普通输入帧、set 形状、短帧。
+#[test]
+fn non_sleep_time_frames_are_rejected() {
+    assert_eq!(parse_sleep_time(&PLAIN_INPUT_FRAME), None);
+    assert_eq!(parse_sleep_time(&REAL_REPLY_F2_GET[..31]), None);
+    assert_eq!(parse_sleep_time(&[]), None);
+    // r[4] 是 set 子命令回显,不是 get 应答
+    let mut set_shaped = REAL_REPLY_F2_GET;
+    set_shaped[4] = SLEEP_SUB_SET;
+    assert_eq!(parse_sleep_time(&set_shaped), None);
+}
+
+/// 照抄守卫:命令常量与来源逐字一致——`CMD_HAPTIC=0x0F`(legacy.py
+/// L40–L45)、F2=242 且 sleep 读 03 / 写 02(mac protocol.md §3 L54 标
+/// "set verified"、SS4 分析 §4.2 L138,双源同向)。
+#[test]
+fn haptic_and_sleep_constants_match_sources_verbatim() {
+    assert_eq!(CMD_HAPTIC, 0x0f);
+    assert_eq!(CMD_SLEEP_TIME, 242);
+    assert_eq!(SLEEP_SUB_GET, 0x03);
+    assert_eq!(SLEEP_SUB_SET, 0x02);
+}
+
+/// sleep 族命令帧按文档形态编码:读 `05 F2 03`、写 `05 F2 02 <t>`,
+/// 均零填充至 12 字节。
+#[test]
+fn sleep_frames_encode_as_documented() {
+    assert_eq!(
+        encode_command_frame(CMD_SLEEP_TIME, &[SLEEP_SUB_GET]),
+        [0x05, 0xf2, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
+        encode_command_frame(CMD_SLEEP_TIME, &[SLEEP_SUB_SET, 15]),
+        [0x05, 0xf2, 0x02, 0x0f, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
 }
