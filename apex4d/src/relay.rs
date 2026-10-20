@@ -109,6 +109,21 @@ impl Relay {
         Ok(())
     }
 
+    /// 确保物理手柄马达停止:无条件写一帧 `05 0F 00 00` 并把电平记忆
+    /// 复位为 `(0, 0)`。
+    ///
+    /// 会话结束(拔线、开关机、SIGTERM)时调用——手柄会保持最后收到的
+    /// 电平,没有这一帧震动就活得比会话久(参考实现 finally 里的
+    /// zero_rumble)。无条件写:电平记忆只反映"我们发过什么",不保证
+    /// 设备真实状态。记忆随之复位,这样手柄回来后游戏重新请求同一电平
+    /// 不会被去重吞掉。写入失败(设备已走)由调用方吞掉。
+    pub fn stop_rumble(&mut self, vendor: &mut dyn Write) -> io::Result<()> {
+        let frame = encode_command_frame(CMD_HAPTIC, &[0, 0]);
+        let result = vendor.write_all(&frame);
+        self.last_rumble = (0, 0);
+        result
+    }
+
     /// 销毁虚拟设备(会话结束、设备拔除时调用)。
     pub fn destroy(&mut self) {
         let _ = self.device.destroy();
