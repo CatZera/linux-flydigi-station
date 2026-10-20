@@ -1,0 +1,13 @@
+# Rust
+/target
+debug/
+**/*.rs.bk
+
+# Cargo.lock is committed: this workspace ships binaries
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
