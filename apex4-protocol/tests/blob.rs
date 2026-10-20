@@ -5,7 +5,10 @@
 //! parcel 应答混在 0x04 输入流里,`r[15]` 回显 = 读命令,序号在 `r[3]`,
 //! 10 字节数据在 `r[5..14]`。样例帧按该布局构造,偏移不得改动。
 
-use apex4_protocol::blob::{ParcelAssembler, parse_blob_parcel};
+use apex4_protocol::blob::{
+    CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB, CONFIG_PARCELS_V30, CONFIG_PARCELS_V31, LED_BLOB_LEN,
+    LED_BLOB_PARCELS, ParcelAssembler, config_parcel_count, parse_blob_parcel,
+};
 
 /// 用序号字面量构造 parcel(每个 parcel 的数据填成可区分的字面值)。
 fn parcel(index: u8, fill: u8) -> apex4_protocol::blob::BlobParcel {
@@ -135,4 +138,37 @@ fn foreign_echo_and_short_frames_are_not_parcels() {
     // 短帧(< 32)不满足输入帧形态
     assert_eq!(parse_blob_parcel(&config_frame[..31], 235), None);
     assert_eq!(parse_blob_parcel(&[], 235), None);
+}
+
+/// 照抄守卫:读命令与包数常量逐字一致(mac protocol.md §3 命令总表、
+/// 笔记 06 §1:config 790 B = 79 parcel、LED 500 B = 50 parcel)。
+#[test]
+fn read_commands_and_parcel_constants_match_reference_verbatim() {
+    assert_eq!(CMD_READ_CONFIG_BLOB, 235, "05 EB");
+    assert_eq!(CMD_READ_LED_BLOB, 229, "05 E5");
+    assert_eq!(CONFIG_PARCELS_V30, 79);
+    assert_eq!(CONFIG_PARCELS_V31, 84);
+    assert_eq!(LED_BLOB_PARCELS, 50);
+    assert_eq!(LED_BLOB_LEN, 500);
+    assert_eq!(CONFIG_PARCELS_V30 * 10, 790);
+    assert_eq!(CONFIG_PARCELS_V31 * 10, 840);
+}
+
+/// config 包数从首 parcel 头推导,不写死:protoVersion(LE, blob[0..2])
+/// `00 03` = v3.0 → 79;`01 03` = v3.1 → 840 B/84 parcel(SS4 SDK 口径,
+/// 本固件未见,但读路径按头处理——笔记 06 §1、笔记 08 #12)。
+#[test]
+fn config_parcel_count_comes_from_the_first_parcel_header() {
+    // 出厂 profile 实测头:protoVersion 00 03、packageCount 0x4D(77,
+    // 固件笔误,实际传 79 parcel)——v3.0 必须特判,不能信 packageCount。
+    let v30_header = [0x00, 0x03, 0x4d, 0xff, 0, 0, 0, 0, 0, 0];
+    assert_eq!(config_parcel_count(&v30_header), 79);
+
+    let v31_header = [0x01, 0x03, 0x54, 0xff, 0, 0, 0, 0, 0, 0];
+    assert_eq!(config_parcel_count(&v31_header), 84);
+
+    // 未知版本:退回 packageCount 字节(SS4 `ReadMappingConfigCommandXInput`
+    // 的 else 分支口径)。
+    let unknown_version = [0x00, 0x02, 0x50, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(config_parcel_count(&unknown_version), 0x50);
 }

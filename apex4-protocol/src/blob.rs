@@ -13,6 +13,39 @@ use crate::command::{ECHO_OFFSET, is_input_report};
 /// parcel 载荷长度(字节)。
 pub const PARCEL_PAYLOAD_LEN: usize = 10;
 
+/// 读 config blob 命令(`05 EB <cfgId>`;应答回显 235)。
+pub const CMD_READ_CONFIG_BLOB: u8 = 235;
+
+/// 读 LED blob 命令(`05 E5 <cfgId>`;应答回显 229)。
+pub const CMD_READ_LED_BLOB: u8 = 229;
+
+/// config blob v3.0(790 B)的 parcel 数。头部 packageCount 字节写 77
+/// 是固件笔误(实际传 79),故包数按 protoVersion 特判,不信该字节。
+pub const CONFIG_PARCELS_V30: usize = 79;
+
+/// config blob v3.1(840 B)的 parcel 数。本固件未见,但 SS4 SDK 存在
+/// 该布局(笔记 08 #12),读路径按头处理。
+pub const CONFIG_PARCELS_V31: usize = 84;
+
+/// LED blob(V2.0)固定 500 B。
+pub const LED_BLOB_LEN: usize = 500;
+
+/// LED blob 的 parcel 数(500 B ÷ 10 B)。
+pub const LED_BLOB_PARCELS: usize = 50;
+
+/// 从首 parcel 的 10 字节数据(即 blob 头 blob[0..10])推导 config 包数。
+///
+/// 口径照抄 SS4 `ReadMappingConfigCommandXInput`:protoVersion
+/// (LE, blob[0..2])`00 03` = v3.0 → 79;`01 03` = v3.1 → 84;
+/// 其余版本退回 packageCount 字节(blob[2])。
+pub fn config_parcel_count(first_parcel_data: &[u8; PARCEL_PAYLOAD_LEN]) -> usize {
+    match (first_parcel_data[0], first_parcel_data[1]) {
+        (0, 3) => CONFIG_PARCELS_V30,
+        (1, 3) => CONFIG_PARCELS_V31,
+        _ => first_parcel_data[2] as usize,
+    }
+}
+
 /// parcel 应答里序号所在的偏移(0 起,report id 计为 0)。
 pub const PARCEL_INDEX_OFFSET: usize = 3;
 
