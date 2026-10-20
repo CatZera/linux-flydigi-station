@@ -30,16 +30,6 @@ impl SysfsHidrawSource {
             dev_root: dev_root.into(),
         }
     }
-
-    /// 以读写 + 非阻塞打开节点(中继会话用:主循环轮询驱动,
-    /// 阻塞读会饿死 uhid 侧的 feature 应答)。打开失败由调用方处理。
-    pub fn open_nonblocking(&self, node: &HidrawNode) -> io::Result<fs::File> {
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&node.dev_path)
-    }
 }
 
 impl Default for SysfsHidrawSource {
@@ -80,6 +70,17 @@ impl HidrawSource for SysfsHidrawSource {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
+            .open(&node.dev_path)?;
+        Ok(Box::new(file))
+    }
+
+    /// 以读写 + 非阻塞打开节点(中继会话用:主循环轮询驱动,
+    /// 阻塞读会饿死 uhid 侧的 feature 应答)。打开失败由调用方处理。
+    fn open_nonblocking(&self, node: &HidrawNode) -> io::Result<Box<dyn HidDevice>> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
             .open(&node.dev_path)?;
         Ok(Box::new(file))
     }

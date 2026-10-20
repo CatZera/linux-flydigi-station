@@ -122,3 +122,43 @@ fn empty_sysfs_yields_no_nodes() {
     assert!(sys.source().nodes().is_empty());
     assert!(discover(&sys.source()).is_none());
 }
+
+#[test]
+fn trait_open_nonblocking_returns_an_idle_stream_not_a_blocking_one() {
+    // 中继会话是轮询驱动的:vendor 句柄必须非阻塞打开,空闲流上读
+    // 立即 EAGAIN,而不是把会话挂死。用空 FIFO 当"设备在位但无数据"
+    // 的真实空闲流,经 trait 对象强制走 HidrawSource::open_nonblocking。
+    use std::ffi::CString;
+    use std::io::Read;
+    use std::os::unix::ffi::OsStrExt;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use apex4d::hid::{HidDevice, HidrawNode, HidrawSource};
+
+    let sys = FakeSys::new("nonblock");
+    sys.node("hidraw5", IFACE2_VENDOR_FFA0);
+    let fifo = sys.root.join("dev/hidraw5");
+    let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o644) }, 0);
+
+    let node = HidrawNode {
+        name: "hidraw5".into(),
+        dev_path: fifo,
+        report_descriptor: IFACE2_VENDOR_FFA0.to_vec(),
+    };
+    let source = sys.source();
+    let dyn_source: &dyn HidrawSource = &source;
+    let mut handle: Box<dyn HidDevice> = dyn_source.open_nonblocking(&node).unwrap();
+
+    // 在旁路线程里读并限时等待:阻塞实现会让本测试失败(而不是挂死)
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 8];
+        let _ = tx.send(handle.read(&mut buf).map_err(|err| err.kind()));
+    });
+    match rx.recv_timeout(Duration::from_millis(500)) {
+        Ok(Err(std::io::ErrorKind::WouldBlock)) => {} // 期望:立即 EAGAIN
+        other => panic!("非阻塞句柄在空闲流上必须立即 EAGAIN(WouldBlock),得到:{other:?}"),
+    }
+}

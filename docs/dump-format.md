@@ -40,6 +40,12 @@ offset  size  field          说明
   内容一致;要整文件一致需固定该时间戳(接缝测试即如此注入)。
 - `config_len` 以内为界:restore 写回时按 `config_len`/`led_len` 取数,
   不得按固定 790/500 假设(v3.1 固件是 840/84 包)。
+- **工单 13 的 `import-fdg` 产物**:`.fdgprofile`(原始 config blob,
+  v3.0 = 790 B、v3.1 = 840 B,按 blob 头 protoVersion 识别并与长度
+  印证)包成本格式时,`.fdgprofile` 不携带的信息按下列口径补齐——
+  LED 段为按笔记 06 §2 重构的出厂默认渐变;`mac`/`firmware` 记 0
+  (非设备读取);`device_type` 记 84(本套件仅支持 Apex 4)。这些
+  都是版本 1 布局内的合法取值,不改变格式契约。
 - config blob 的 dataVersion 字段(blob 225..226)在设备**保存到
   flash** 时会被固件改写(笔记 06 §3.3):比较两次 dump 时应忽略这两
   字节;这是设备行为,不是本格式的要求。

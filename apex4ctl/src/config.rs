@@ -916,6 +916,17 @@ pub fn config_usage() -> String {
                  保存到 flash(05 50 03):把最近写入的 config + LED 固化,
                  断电/重启后保持。危险分级:flash 保存 = 二次确认——
                  第一道是写入时的 --yes,本命令的 --yes 是第二道(最终);
-                 不保存则断电丢失。"
+                 不保存则断电丢失。
+  import-fdg <.fdgprofile 文件> [槽位] [输出文件]
+                 把 mac/Windows 社区分享的 .fdgprofile(原始 config blob
+                 本身)包成可 restore 的 .ap4dump。长度按头识别
+                 (v3.0 = 790B、v3.1 = 840B),与头不符按损坏文件拒绝。
+                 纯文件转换,手柄不必在位。限制:.fdgprofile 不含灯效数据,
+                 生成的备份档 LED 段为出厂默认渐变(restore 后该槽灯效回到
+                 出厂状态);mac/固件元数据记 0;仅支持 Apex 4 配置档。
+  export-fdg <.ap4dump 文件> [输出文件]
+                 取出备份档 offset 30 起的 config blob,存为 .fdgprofile
+                 (原始 blob,无包装),与 mac 项目(飞智空间站 macOS 移植)
+                 的格式互认。纯文件转换,手柄不必在位。"
         .to_string()
 }

@@ -37,4 +37,11 @@ pub trait HidrawSource {
 
     /// 以读写方式打开节点。无权限(udev 未授权)等失败由调用方安静跳过。
     fn open(&self, node: &HidrawNode) -> io::Result<Box<dyn HidDevice>>;
+
+    /// 以读写 + 非阻塞打开节点(中继会话用:主循环轮询驱动,阻塞读会
+    /// 饿死 uhid 侧的 feature 应答)。默认退化为 [`Self::open`]——
+    /// 测试假件的读行为由脚本提供,本身不会阻塞。
+    fn open_nonblocking(&self, node: &HidrawNode) -> io::Result<Box<dyn HidDevice>> {
+        self.open(node)
+    }
 }

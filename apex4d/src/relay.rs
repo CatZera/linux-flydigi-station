@@ -2,16 +2,20 @@
 //!
 //! [`Relay`] 持有一个经 [`UhidBackend`](crate::uhid::UhidBackend) 创建的
 //! 虚拟设备,把 vendor 接口 report 0x04 的基础输入(按钮/摇杆/线性扳机/
-//! Home)实时映射进 DualSense 输入报文;同时应答内核 probe 期的
-//! feature report 读取(hid-playstation 靠它完成绑定)。
-//! IMU 校准中继是工单 04、背键 P1–P4 是工单 05、rumble 转发是工单 06,
-//! 都在这条管线上续。
+//! Home/背键)与六轴 IMU(校准链见 [`apex4_protocol::calibration`])实时映射
+//! 进 DualSense 输入报文;同时应答内核 probe 期的 feature report 读取
+//! (hid-playstation 靠它完成绑定),并把游戏输出报文里的 rumble 转发
+//! 回物理手柄(工单 06)。
 
 use std::io::{self, Write};
+use std::time::Instant;
 
+use apex4_protocol::calibration::{
+    DsCalibration, ImuConfig, ds_calibration, pad_to_physical, physical_to_ds,
+};
 use apex4_protocol::command::{CMD_HAPTIC, encode_command_frame};
 use apex4_protocol::dualsense::{self, DsInputState, product_id_dualsense_edge, sony_vendor_id};
-use apex4_protocol::vendor_input::{decode_input, is_command_reply};
+use apex4_protocol::vendor_input::{VendorInput, decode_input, is_command_reply};
 
 use crate::uhid::{UhidBackend, UhidDevice, UhidEvent, VirtualDeviceParams};
 
@@ -22,6 +26,15 @@ pub const DEVICE_NAME: &str = "Apex 4 (DualSense Edge)";
 pub struct Relay {
     device: Box<dyn UhidDevice>,
     state: DsInputState,
+    /// IMU 换算配置(roll 符号等,工单 08 的配置档从这里进)。
+    imu: ImuConfig,
+    /// DS 侧换算因子——从本会话服务给内核的同一份 0x05 blob 推导,
+    /// 中继的传感器 raw 与内核/SDL 读到的尺度才成对。
+    ds_cal: DsCalibration,
+    /// 单调时钟(µs),传感器时间戳与测试注入的边界。
+    clock: Box<dyn FnMut() -> u64>,
+    /// 时间戳零点:会话创建时的时钟读数。
+    t0_us: u64,
     /// 最近一次转发给物理手柄的电平(会话起点按 `(0, 0)` 计:马达静止)。
     /// 只用于"同电平不重写",不做任何周期性重发。
     last_rumble: (u8, u8),
@@ -30,7 +43,20 @@ pub struct Relay {
 impl Relay {
     /// 创建虚拟 DualSense Edge(内核 hid-playstation 只凭 product id
     /// `0x0DF2` 认 Edge;描述符沿用普通 DualSense 的真机 289 字节)。
+    ///
+    /// 默认配置:真实单调时钟 + [`ImuConfig::default`](roll 符号 −1)。
     pub fn new(backend: &dyn UhidBackend) -> io::Result<Self> {
+        let start = Instant::now();
+        let clock = move || start.elapsed().as_micros() as u64;
+        Self::with(backend, clock, ImuConfig::default())
+    }
+
+    /// 全注入构造(测试注入时钟;工单 08 的配置档载入后经此传入 IMU 配置)。
+    pub fn with(
+        backend: &dyn UhidBackend,
+        clock: impl FnMut() -> u64 + 'static,
+        imu: ImuConfig,
+    ) -> io::Result<Self> {
         let params = VirtualDeviceParams {
             name: DEVICE_NAME.to_string(),
             vendor: sony_vendor_id(),
@@ -38,9 +64,15 @@ impl Relay {
             report_descriptor: dualsense::report_descriptor(),
         };
         let device = backend.create(&params)?;
+        let mut clock = Box::new(clock);
+        let t0_us = clock();
         Ok(Self {
             device,
             state: DsInputState::neutral(),
+            imu,
+            ds_cal: ds_calibration(),
+            clock,
+            t0_us,
             last_rumble: (0, 0),
         })
     }
@@ -56,7 +88,11 @@ impl Relay {
         let Some(input) = decode_input(data) else {
             return Ok(());
         };
-        apply_vendor_input(&input, &mut self.state);
+        // 传感器时间戳单位 ⅓ µs(内核把增量除以 3);零点=会话创建,
+        // 留 0 会让 motion 设备看起来死了,因子错则积分量全错缩放。
+        let elapsed_us = (self.clock)().wrapping_sub(self.t0_us);
+        let timestamp = elapsed_us.wrapping_mul(3) as u32;
+        apply_vendor_input(&input, &mut self.state, &self.imu, &self.ds_cal, timestamp);
         let report = self.state.pack();
         self.device.send_input(&report)
     }
@@ -109,6 +145,21 @@ impl Relay {
         Ok(())
     }
 
+    /// 确保物理手柄马达停止:无条件写一帧 `05 0F 00 00` 并把电平记忆
+    /// 复位为 `(0, 0)`。
+    ///
+    /// 会话结束(拔线、开关机、SIGTERM)时调用——手柄会保持最后收到的
+    /// 电平,没有这一帧震动就活得比会话久(参考实现 finally 里的
+    /// zero_rumble)。无条件写:电平记忆只反映"我们发过什么",不保证
+    /// 设备真实状态。记忆随之复位,这样手柄回来后游戏重新请求同一电平
+    /// 不会被去重吞掉。写入失败(设备已走)由调用方吞掉。
+    pub fn stop_rumble(&mut self, vendor: &mut dyn Write) -> io::Result<()> {
+        let frame = encode_command_frame(CMD_HAPTIC, &[0, 0]);
+        let result = vendor.write_all(&frame);
+        self.last_rumble = (0, 0);
+        result
+    }
+
     /// 销毁虚拟设备(会话结束、设备拔除时调用)。
     pub fn destroy(&mut self) {
         let _ = self.device.destroy();
@@ -136,12 +187,20 @@ impl Relay {
 ///
 /// 按钮:物理 Xbox 布局直译 PS 布局(A/B/X/Y → cross/circle/square/
 /// triangle);L2/R2 数字位或模拟量非零都算按下(参考实现行为);
-/// Home → PS(vendor 流 byte 8 bit 3,Consumer page,evdev 上读不到)。
+/// Home → PS(vendor 流 byte 8 bit 3,Consumer page,evdev 上读不到);
+/// 背键 M1..M4 → Edge bits 4–7(见函数体,参考实现默认序)。
 /// 摇杆:vendor 值 0..255、中心 0x7f;DualSense 中心 0x80——两半分别
 /// 缩放让静止位精确落 0x80(参考实现 padin.stick 的实测教训:本 pad
 /// 静止恰在范围中点下一格,单一线性映射会差半格,游戏里是慢性漂移)。
-/// 背键与 IMU 字段归工单 04/05,此处保持不动。
-fn apply_vendor_input(input: &apex4_protocol::vendor_input::VendorInput, state: &mut DsInputState) {
+/// IMU:pad raw → 物理单位 → DS raw(校准常数与轴映射照抄参考实现,
+/// 详 [`apex4_protocol::calibration`]),时间戳由调用方喂(⅓ µs)。
+fn apply_vendor_input(
+    input: &VendorInput,
+    state: &mut DsInputState,
+    imu: &ImuConfig,
+    ds_cal: &DsCalibration,
+    timestamp: u32,
+) {
     use apex4_protocol::dualsense as ds;
 
     state.left = (
@@ -171,8 +230,21 @@ fn apply_vendor_input(input: &apex4_protocol::vendor_input::VendorInput, state: 
         | u8::from(input.start) * ds::OPTIONS
         | u8::from(input.l3) * ds::L3
         | u8::from(input.r3) * ds::R3;
-    // Home 走 PS 位;背键 M1..M4 → Edge bits 是工单 05
-    state.buttons2 = u8::from(input.home) * ds::PS_HOME;
+    // Home 走 PS 位;背键 M1..M4(物理左→右)按参考实现默认序映射到
+    // Edge 的 paddle-left, fn1, fn2, paddle-right(byte 10 的 bits 4–7),
+    // Steam 里即四个可独立绑定的背键。"位序≠物理序"已在解码层解决
+    //(vendor byte 7 的 bits 3,5,4,2 = M1..M4),这里只做物理序直译。
+    let [m1, m2, m3, m4] = input.paddles;
+    state.buttons2 = u8::from(input.home) * ds::PS_HOME
+        | u8::from(m1) * ds::EDGE_PADDLE_LEFT
+        | u8::from(m2) * ds::EDGE_FN1
+        | u8::from(m3) * ds::EDGE_FN2
+        | u8::from(m4) * ds::EDGE_PADDLE_RIGHT;
+
+    let raw = physical_to_ds(&pad_to_physical(input, imu), ds_cal);
+    state.gyro = raw.gyro;
+    state.accel = raw.accel;
+    state.sensor_timestamp = timestamp;
 }
 
 /// vendor 摇杆值(0..255、静止 0x7f)重定中心到 DualSense 的 0x80:
