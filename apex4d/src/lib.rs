@@ -2,6 +2,7 @@
 //! 中继管线(vendor 输入流 → /dev/uhid 虚拟 DualSense Edge)。
 
 pub mod arbitration;
+pub mod cli;
 pub mod discovery;
 pub mod hid;
 pub mod hide;

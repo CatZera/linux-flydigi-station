@@ -59,3 +59,43 @@ pub fn stage_udev_rule(data_home: &Path) -> io::Result<PathBuf> {
     fs::write(&staged, udev_rules())?;
     Ok(staged)
 }
+
+/// XDG 目录解析:显式值(按规范只有绝对路径才算)> `$HOME` 下的
+/// 传统位置;两者都没有时报错,不悄悄写进奇怪的位置。
+pub fn xdg_home(
+    explicit: Option<&Path>,
+    home: Option<&Path>,
+    home_suffix: &str,
+) -> io::Result<PathBuf> {
+    if let Some(explicit) = explicit.filter(|path| path.is_absolute()) {
+        return Ok(explicit.to_path_buf());
+    }
+    match home {
+        Some(home) => Ok(home.join(home_suffix)),
+        None => Err(io::Error::other(
+            "无法确定用户目录:$XDG 与 $HOME 都没有设置",
+        )),
+    }
+}
+
+/// 配置目录(`$XDG_CONFIG_HOME`,否则 `~/.config`)——服务单元与
+/// environment.d 的落位点。
+pub fn default_config_home() -> io::Result<PathBuf> {
+    xdg_home(
+        std::env::var_os("XDG_CONFIG_HOME")
+            .as_deref()
+            .map(Path::new),
+        std::env::var_os("HOME").as_deref().map(Path::new),
+        ".config",
+    )
+}
+
+/// 数据目录(`$XDG_DATA_HOME`,否则 `~/.local/share`)——udev 规则
+/// 副本的暂存点。
+pub fn default_data_home() -> io::Result<PathBuf> {
+    xdg_home(
+        std::env::var_os("XDG_DATA_HOME").as_deref().map(Path::new),
+        std::env::var_os("HOME").as_deref().map(Path::new),
+        ".local/share",
+    )
+}

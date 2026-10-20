@@ -2,11 +2,12 @@
 //! 重装幂等是验收项(升级软件包不破坏授权):同名覆盖、不产生副本。
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use apex4d::hide;
 use apex4d::install::{
     SERVICE_NAME, UDEV_RULES_NAME, install_user_files, stage_udev_rule, systemd_unit, udev_rules,
+    xdg_home,
 };
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -61,4 +62,30 @@ fn stage_udev_rule_puts_a_copy_for_sudo_cp() {
     let staged = stage_udev_rule(&data_home).unwrap();
     assert_eq!(staged, data_home.join(UDEV_RULES_NAME));
     assert_eq!(fs::read_to_string(&staged).unwrap(), udev_rules());
+}
+
+#[test]
+fn xdg_home_prefers_absolute_explicit_then_home_fallback() {
+    let home = Path::new("/home/pad-player");
+    // 显式的绝对路径直接用
+    assert_eq!(
+        xdg_home(Some(Path::new("/cfg/custom")), Some(home), ".config").unwrap(),
+        PathBuf::from("/cfg/custom")
+    );
+    // XDG 规范:显式值必须是绝对路径,相对值按未设置处理
+    assert_eq!(
+        xdg_home(
+            Some(Path::new("relative/does/not/count")),
+            Some(home),
+            ".config"
+        )
+        .unwrap(),
+        home.join(".config")
+    );
+    assert_eq!(
+        xdg_home(None, Some(home), ".local/share").unwrap(),
+        home.join(".local/share")
+    );
+    // 连 HOME 都没有:报错而不是写进奇怪的位置
+    assert!(xdg_home(None, None, ".config").is_err());
 }
