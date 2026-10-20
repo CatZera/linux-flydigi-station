@@ -82,3 +82,25 @@ fn import_wraps_a_790b_v30_fdgprofile_into_a_restorable_dump() {
     assert_eq!(imported.config_len, 790);
     assert_eq!(imported.layout, ProfileLayout::V30);
 }
+
+/// v3.1 布局(840B,本固件未见但 SDK 存在——笔记 08 #12):按头内
+/// protoVersion(`01 03`)识别并接受,config 段原样 840 字节进 dump
+/// (按头内长度处理,不截断、不补零)。
+#[test]
+fn import_accepts_an_840b_v31_fdgprofile_by_header() {
+    let mut fdg = vec![0xffu8; 840];
+    fdg[0] = 0x01;
+    fdg[1] = 0x03; // protoVersion v3.1,LE → 01 03
+    fdg[2] = 0x54; // packageCount 84
+    fdg[839] = 0x5a; // v3.1 尾部(motion curve 段)标记字节,验证不丢尾巴
+
+    let imported = import_fdg_profile(&fdg, 0, 1).expect("840B v3.1 按头导入必须成功");
+
+    let bytes = &imported.file_bytes;
+    assert_eq!(&bytes[26..28], &840u16.to_le_bytes(), "config_len 840");
+    assert_eq!(&bytes[28..30], &500u16.to_le_bytes(), "led_len 500");
+    assert_eq!(&bytes[30..870], &fdg[..], "config 段原样 840 字节");
+    assert_eq!(bytes.len(), 30 + 840 + 500);
+    assert_eq!(imported.config_len, 840);
+    assert_eq!(imported.layout, ProfileLayout::V31);
+}

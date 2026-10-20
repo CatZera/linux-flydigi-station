@@ -22,21 +22,27 @@ use crate::config::{DUMP_FORMAT_VERSION, DUMP_HEADER_LEN, DUMP_MAGIC};
 /// v3.0 布局的 config blob 长度(字节)。
 pub const FDG_LEN_V30: usize = 790;
 
+/// v3.1 布局的 config blob 长度(字节)。本固件未见,但 SS4 SDK 存在
+/// 该布局(笔记 08 #12),导入按头识别。
+pub const FDG_LEN_V31: usize = 840;
+
 /// `.fdgprofile` 的布局版本:由 blob 头 protoVersion(blob[0..2],LE)
 /// 识别,与文件长度互相印证(笔记 06 §3、笔记 08 #12)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileLayout {
     /// v3.0(protoVersion `00 03`),790 字节。
     V30,
+    /// v3.1(protoVersion `01 03`),840 字节;本固件未见该布局。
+    V31,
 }
 
 /// 一次成功导入的结果。
 pub struct FdgImport {
     /// 完整的 v1 `.ap4dump` 文件字节,可直接写盘、供 restore 使用。
     pub file_bytes: Vec<u8>,
-    /// config blob 字节数(790)。
+    /// config blob 字节数(790 = v3.0、840 = v3.1)。
     pub config_len: usize,
-    /// 识别出的布局版本。
+    /// 识别出的布局版本(v3.1 时 CLI 应提示该布局未在本固件验证)。
     pub layout: ProfileLayout,
 }
 
@@ -47,25 +53,7 @@ pub struct FdgImport {
 /// 的口径。长度与 blob 头互相印证:不符按损坏文件拒绝,不猜
 /// (docs/dump-format.md 读取端校验第 3 条)。
 pub fn import_fdg_profile(fdg: &[u8], slot: u8, dumped_at_unix: u64) -> io::Result<FdgImport> {
-    if fdg.len() != FDG_LEN_V30 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "不是可识别的 .fdgprofile:文件 {} 字节,期望 {FDG_LEN_V30} 字节(v3.0)",
-                fdg.len()
-            ),
-        ));
-    }
-    if fdg[0..2] != [0x00, 0x03] {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                ".fdgprofile 头部版本无法识别:protoVersion {:02x?},期望 00 03(v3.0)",
-                &fdg[0..2]
-            ),
-        ));
-    }
-
+    let layout = identify_layout(fdg)?;
     let led = factory_led_blob();
     let mut out = Vec::with_capacity(DUMP_HEADER_LEN + fdg.len() + led.len());
     out.extend_from_slice(&DUMP_MAGIC);
@@ -82,9 +70,32 @@ pub fn import_fdg_profile(fdg: &[u8], slot: u8, dumped_at_unix: u64) -> io::Resu
 
     Ok(FdgImport {
         config_len: fdg.len(),
-        layout: ProfileLayout::V30,
+        layout,
         file_bytes: out,
     })
+}
+
+/// 识别 `.fdgprofile` 布局:blob 头 protoVersion 与文件长度必须互相
+/// 印证——长度不在已知集合、或版本与长度矛盾(如 790B 配 v3.1 头),
+/// 都是损坏/不可识别文件,报错并说明观察到的两个事实。
+fn identify_layout(fdg: &[u8]) -> io::Result<ProfileLayout> {
+    let observed_len = fdg.len();
+    let observed_ver = if fdg.len() >= 2 {
+        format!("{:02x?}", &fdg[0..2])
+    } else {
+        format!("{:02x?}", fdg) // 连 2 字节头都不够,原样展示
+    };
+    match (fdg.len(), fdg.first().copied(), fdg.get(1).copied()) {
+        (FDG_LEN_V30, Some(0x00), Some(0x03)) => Ok(ProfileLayout::V30),
+        (FDG_LEN_V31, Some(0x01), Some(0x03)) => Ok(ProfileLayout::V31),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "不是可识别的 .fdgprofile:文件 {observed_len} 字节、头部版本 {observed_ver};\
+                 期望 00 03(v3.0)配 {FDG_LEN_V30} 字节,或 01 03(v3.1)配 {FDG_LEN_V31} 字节"
+            ),
+        )),
+    }
 }
 
 /// 按笔记 06 §2 重构出厂默认 LED blob(gradient、speed/brightness 50、
