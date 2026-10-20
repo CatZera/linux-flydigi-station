@@ -1,0 +1,84 @@
+//! CLI 接缝(spec Testing Decisions #3)——`.fdgprofile` ↔ `.ap4dump` 双向
+//! 转换(工单 13)。金样本按笔记 06 §3(config blob)/§2(LED blob)的
+//! 偏移表手工构造,期望值独立于实现;`.ap4dump` 头部期望按
+//! docs/dump-format.md 逐字段手写。
+//!
+//! 事实:mac 项目实测 `.fdgprofile` 就是原始 790B config blob 本身
+//! (无包装;笔记 06 §3.2),v3.1 固件为 840B(笔记 08 #12)。
+
+use apex4ctl::fdgprofile::{ProfileLayout, import_fdg_profile};
+
+/// 按笔记 06 §3 的偏移表构造一份布局忠实的 790B `.fdgprofile` 金样本
+/// (v3.0 头 + packageCount 77 笔误值 + 随机 id + 出厂标题)。
+fn golden_fdgprofile_v30() -> Vec<u8> {
+    let mut blob = vec![0xffu8; 790];
+    blob[0] = 0x00;
+    blob[1] = 0x03; // protoVersion v3.0,LE → 00 03
+    blob[2] = 0x4d; // packageCount 77(固件笔误,实传 79 parcel)
+    blob[225] = 0xab;
+    blob[226] = 0xcd; // dataVersion = 随机 id
+    let title: Vec<u16> = "常规游戏配置".encode_utf16().collect();
+    for (i, unit) in title.iter().enumerate() {
+        blob[770 + i * 2] = (*unit & 0xff) as u8;
+        blob[771 + i * 2] = (*unit >> 8) as u8;
+    }
+    blob
+}
+
+/// 按笔记 06 §2 手写"出厂默认"LED blob 期望(500 B):gradient(mode 3)、
+/// speed/brightness 50、4 组、每组前三单元蓝/红/绿(通道 0–100%)。
+/// 未文档化的字节为零(参考实现对 k2 的编码口径,led 模块同此)。
+fn expected_factory_led() -> Vec<u8> {
+    let mut led = vec![0u8; 500];
+    led[0] = 0x00;
+    led[1] = 0x02; // version 00 02
+    led[4] = 0x02; // loopEnd = 颜色数-1(gradient 3 色)
+    led[5] = 50;
+    led[6] = 50; // speed / brightness
+    led[7] = 0x04; // rgb_num
+    led[8] = 0x03; // mode 3 = gradient
+    led[9..20].fill(0xff); // reserved 11 × FF
+    for group in 0..4usize {
+        let base = 20 + group * 30;
+        let units: [(u8, u8, u8); 3] = [(0, 0, 100), (100, 0, 0), (0, 100, 0)];
+        for (u, (r, g, b)) in units.iter().enumerate() {
+            led[base + u * 3] = *r;
+            led[base + u * 3 + 1] = *g;
+            led[base + u * 3 + 2] = *b;
+        }
+    }
+    led
+}
+
+/// 导入:790B v3.0 `.fdgprofile` 包成可 restore 的 v1 `.ap4dump`——
+/// config 段逐字节等于源文件(无包装、无重编码),头部按
+/// docs/dump-format.md 逐字段对照,LED 段为按文档重构的出厂默认。
+#[test]
+fn import_wraps_a_790b_v30_fdgprofile_into_a_restorable_dump() {
+    let fdg = golden_fdgprofile_v30();
+    let imported = import_fdg_profile(&fdg, 2, 1_769_000_000).expect("790B v3.0 导入必须成功");
+
+    let bytes = &imported.file_bytes;
+    // 头 30 字节:字段全部手写期望(docs/dump-format.md 布局表)
+    assert_eq!(&bytes[..8], b"APX4DUMP", "magic");
+    assert_eq!(&bytes[8..10], &[0x01, 0x00], "格式版本 1,LE");
+    assert_eq!(bytes[10], 2, "槽位 = 参数");
+    assert_eq!(bytes[11], 84, "DeviceType 84 = Apex 4(本套件唯一支持型号)");
+    assert_eq!(&bytes[12..16], &[0; 4], "mac 未知 → 0");
+    assert_eq!(&bytes[16..18], &[0; 2], "固件未知 → 0");
+    assert_eq!(
+        &bytes[18..26],
+        &1_769_000_000u64.to_le_bytes(),
+        "导入时间 = 调用方注入"
+    );
+    assert_eq!(&bytes[26..28], &790u16.to_le_bytes(), "config_len 790");
+    assert_eq!(&bytes[28..30], &500u16.to_le_bytes(), "led_len 500");
+    // config 段 = .fdgprofile 原始字节本身
+    assert_eq!(&bytes[30..820], &fdg[..]);
+    // LED 段 = 出厂默认(.fdgprofile 不含灯效数据)
+    assert_eq!(&bytes[820..], &expected_factory_led()[..]);
+    assert_eq!(bytes.len(), 30 + 790 + 500);
+
+    assert_eq!(imported.config_len, 790);
+    assert_eq!(imported.layout, ProfileLayout::V30);
+}
