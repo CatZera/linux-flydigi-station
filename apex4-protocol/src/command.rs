@@ -196,6 +196,50 @@ pub fn is_write_ack_echo(byte: u8) -> bool {
     matches!(byte, 234 | 231 | 51)
 }
 
+/// 一条命令帧是否为**分块写序列帧**、应答因此落在写应答族——即"此命令
+/// 帧是否期待写族 ack"的单一判据,传输层的应答等待(按族等还是按字面
+/// 回显等)与出帧校验(14 字节形态是否合法)都调它,不各自从帧形状
+/// 重新推导。
+///
+/// 判据(帧形态即 [`PARCEL_FRAME_LEN`] 语义,两种合法形态):
+///
+/// - start 帧:`05 EA`(config,`05 EA <N> A0 <cfgId>`)或 `05 E7`
+///   (LED,`05 E7 <cfgId> <N>`)起头,参数后零填充到 14 字节——零尾
+///   只属于这两个写族 start,其余命令没有 14 字节形态;
+/// - data parcel 帧:byte 12 是 `A0` 标记([`SPECIFY_CONFIG_ID`],
+///   `05 22`/`05 33 <10 B> A0 <idx>`)。
+///
+/// 分块写事务的 ack 回显落在写应答族 `{234, 231, 51}` 内而不一定是
+/// 自己的命令 id(LED 实测 ack 全部回 231;config 实测 acks
+/// `r[15]∈{234, 231, 51}`,笔记 06 §4),按族等;其余命令(12 字节)
+/// 按字面回显等。
+pub fn expects_write_ack(command: &[u8]) -> bool {
+    command.len() == PARCEL_FRAME_LEN
+        && (matches!(command[1], CMD_WRITE_CONFIG_START | CMD_WRITE_LED_START)
+            || command[12] == SPECIFY_CONFIG_ID)
+}
+
+/// 写 ack 里 parcel 序号所在的输入帧偏移(笔记 06 §1:DInput 的 ack 在
+/// `r[3]`;对照 E5 读 parcel 的序号同样在 r[3]、数据在 r[5..14])。
+const WRITE_ACK_INDEX_OFFSET: usize = 3;
+
+/// 解码一条 LED/config 分块写 ack:返回 `r[3]` 的 parcel 序号。
+///
+/// - 头包 ack 为 `0xFF`;
+/// - 数据 parcel ack 是 **1-based** 序号(实测 2026-09-01,fw 6.8.3.0,
+///   DInput;笔记 06 §1);
+/// - 回显不属于写应答族(或不是输入帧)时返回 `None`。
+///
+/// config 写与 LED 写共用(blob 分块写的 ack 形态同一),故住在命令
+/// 模块与 [`is_write_ack_echo`] 为邻,不在 LED 专属模块。
+pub fn parse_led_write_ack(reply: &[u8]) -> Option<u8> {
+    let echo = command_echo(reply)?;
+    if !is_write_ack_echo(echo) {
+        return None;
+    }
+    Some(reply[WRITE_ACK_INDEX_OFFSET])
+}
+
 /// 一帧输入流数据在应答哪条命令;普通输入帧返回 `None`。
 ///
 /// 判据只有一条:byte 15 落在已知回显集合里(PROTOCOL.md "Command

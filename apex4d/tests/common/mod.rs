@@ -1,8 +1,11 @@
-//! 中继管线接缝测试的公共假 uhid 后端(内存实现,系统边界外替身)。
+//! 中继管线接缝测试的公共假件:假 uhid 后端(内存实现,系统边界外
+//! 替身)与脚本驱动的 vendor 读半边(非阻塞 hidraw 替身)。
 //!
 //! 假后端记录 CREATE2 参数供断言、收集 send_input 发出的输入报文与
 //! GET/SET_REPORT 应答;测试向 `pending_events` 注入"内核侧"事件,
 //! 模拟 hid-playstation probe、游戏输出报文等。
+//! vendor 读脚本被 lifecycle(会话假件)与 relay(排空假件)共用:
+//! 同一条"排队帧 → WouldBlock 静默 → EOF/错误"的读语义只此一份。
 
 #![allow(dead_code)]
 
@@ -11,6 +14,68 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use apex4d::uhid::{UhidBackend, UhidDevice, UhidEvent, VirtualDeviceParams};
+
+// ---------------------------------------------------------------------------
+// 脚本驱动的 vendor 读(lifecycle 与 relay 共用)
+// ---------------------------------------------------------------------------
+
+/// 读脚本的一步。
+pub enum ReadStep {
+    /// 一份 vendor 报文。
+    Bytes(Vec<u8>),
+    /// 内核侧关闭(Ok(0))。
+    Eof,
+    /// 读错误(拔线的 ENODEV 等)。
+    Err(io::Error),
+}
+
+/// 共享读脚本:多个句柄看到同一条流(监督者打开的会话与测试持有的
+/// 视角一致),测试中途可追加(静默窗口后开始推流、宣告 EOF)。
+#[derive(Clone, Default)]
+pub struct ReadScript(Arc<Mutex<VecDeque<ReadStep>>>);
+
+impl ReadScript {
+    /// 追加一步到脚本尾部。
+    pub fn push(&self, step: ReadStep) {
+        self.0.lock().unwrap().push_back(step);
+    }
+
+    fn pop(&self) -> Option<ReadStep> {
+        self.0.lock().unwrap().pop_front()
+    }
+}
+
+/// 模拟非阻塞 hidraw 读:按脚本弹步——Bytes 出一份报文、Eof 出 Ok(0)、
+/// Err 上抛;脚本耗尽 = WouldBlock 静默(非阻塞句柄的常态,静默窗口
+/// 也在内)。
+pub struct ScriptedReads {
+    script: ReadScript,
+}
+
+impl ScriptedReads {
+    /// 挂接一条共享脚本。
+    pub fn new(script: ReadScript) -> Self {
+        Self { script }
+    }
+}
+
+impl io::Read for ScriptedReads {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.script.pop() {
+            None => Err(io::Error::new(io::ErrorKind::WouldBlock, "无数据")),
+            Some(ReadStep::Bytes(bytes)) => {
+                buf[..bytes.len()].copy_from_slice(&bytes);
+                Ok(bytes.len())
+            }
+            Some(ReadStep::Eof) => Ok(0),
+            Some(ReadStep::Err(err)) => Err(err),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 假 uhid 后端
+// ---------------------------------------------------------------------------
 
 /// 物理手柄 vendor 通道的写出假件:记录写去的命令帧供断言
 /// (中继管线接缝的 hidraw 写半边)。

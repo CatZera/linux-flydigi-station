@@ -261,9 +261,9 @@ fn rgb8_scaling_and_percent_clamp_match_the_reference() {
 
 use apex4_protocol::command::{
     CMD_READ_LED_BLOB, CMD_WRITE_LED_DATA, CMD_WRITE_LED_START, PARCEL_FRAME_LEN,
-    SPECIFY_CONFIG_ID, is_write_ack_echo,
+    SPECIFY_CONFIG_ID, is_write_ack_echo, parse_led_write_ack,
 };
-use apex4_protocol::led::{encode_led_parcel, encode_led_write_start, parse_led_write_ack};
+use apex4_protocol::led::{encode_led_parcel, encode_led_write_start};
 
 /// start 帧:`05 E7 <cfgId> <N>` 零填充至 14 字节(参考实现的 header 同长)。
 #[test]

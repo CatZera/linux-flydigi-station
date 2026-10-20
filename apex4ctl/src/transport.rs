@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use apex4_protocol::command::{
-    CMD_REPORT_ID, COMMAND_FRAME_LEN, PARCEL_FRAME_LEN, SPECIFY_CONFIG_ID, command_echo,
+    CMD_REPORT_ID, COMMAND_FRAME_LEN, PARCEL_FRAME_LEN, command_echo, expects_write_ack,
     is_payload_echo, is_write_ack_echo,
 };
 use apex4d::arbitration::DeviceClaim;
@@ -59,15 +59,15 @@ pub trait CommandTransport {
 /// 校验一条出帧确实是命令形态,返回命令字节。两种合法形态:
 ///
 /// - 12 字节短命令:`05 <cmd> <args…>` 零填充;
-/// - 14 字节分块写序列帧:start 帧(`05 E7 <cfg> <N>` 等,尾部零填充)
-///   或 data 帧(`05 33 <10 B> A0 <idx>`,byte 12 是 A0 标记)。
+/// - 14 字节分块写序列帧:判据归一在协议侧 [`expects_write_ack`]
+///   (start 帧必须是写族命令 `05 EA`/`05 E7` 起头的零尾帧,data 帧
+///   byte 12 必须是 A0 标记)——校验与应答等待共用同一条族判据,
+///   不在这里复述一份宽松的帧形状。
 fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
     let valid = command[0] == CMD_REPORT_ID
         && match command.len() {
             COMMAND_FRAME_LEN => true,
-            PARCEL_FRAME_LEN => {
-                command[12] == SPECIFY_CONFIG_ID || (command[12] == 0 && command[13] == 0)
-            }
+            PARCEL_FRAME_LEN => expects_write_ack(command),
             _ => false,
         };
     if !valid {
@@ -272,20 +272,14 @@ impl CommandTransport for HidrawTransport {
         // 分块写事务(start 05 EA/E7 与 data 05 22/05 33)的 ack 回显落
         // 在写应答族 {234,231,51} 内而不一定是自己的命令 id(LED 实测
         // ack 全部回 231;config 实测 acks r[15]∈{234,231,51},笔记
-        // 06 §4),按族等;其余命令按字面回显等。
-        let is_write_start = command.len() == PARCEL_FRAME_LEN
-            && matches!(
-                command[1],
-                apex4_protocol::command::CMD_WRITE_CONFIG_START
-                    | apex4_protocol::command::CMD_WRITE_LED_START
-            );
-        let is_data_parcel = command.len() == PARCEL_FRAME_LEN && command[12] == SPECIFY_CONFIG_ID;
-        let expects_write_ack = is_write_start || is_data_parcel;
+        // 06 §4),按族等;其余命令按字面回显等。判据归一在协议侧
+        // expects_write_ack,与出帧校验共用,不从帧形状重新推导。
+        let write_family = expects_write_ack(command);
         let cmd = self.write_command(command)?;
         self.wait_for_reply(
             &format!("命令 {cmd:#04x}"),
             move |frame| match command_echo(frame) {
-                Some(echo) if expects_write_ack => is_write_ack_echo(echo),
+                Some(echo) if write_family => is_write_ack_echo(echo),
                 Some(echo) => echo == cmd,
                 None => false,
             },

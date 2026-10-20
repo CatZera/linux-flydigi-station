@@ -430,29 +430,7 @@ fn tolerates_power_on_window_of_replies_and_silence() {
 // 会话排空:非阻塞 vendor 读 → 中继(主循环每拍调用)
 // ---------------------------------------------------------------------------
 
-use std::collections::VecDeque;
-use std::io::{ErrorKind, Read};
-
-/// 模拟非阻塞 hidraw 读:先排队帧,排空后 WouldBlock,或宣告 EOF(Ok(0))。
-struct FakeVendorStream {
-    chunks: VecDeque<Vec<u8>>,
-    eof: bool,
-}
-
-impl Read for FakeVendorStream {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.eof {
-            return Ok(0);
-        }
-        match self.chunks.pop_front() {
-            Some(chunk) => {
-                buf[..chunk.len()].copy_from_slice(&chunk);
-                Ok(chunk.len())
-            }
-            None => Err(std::io::Error::new(ErrorKind::WouldBlock, "无数据")),
-        }
-    }
-}
+use common::{ReadScript, ReadStep, ScriptedReads};
 
 #[test]
 fn drain_vendor_relays_a_batch_then_reports_backpressure_and_eof() {
@@ -460,22 +438,19 @@ fn drain_vendor_relays_a_batch_then_reports_backpressure_and_eof() {
     let mut relay = Relay::new(&backend).unwrap();
 
     // 一拍内的批量:命令应答帧被跳过,两帧输入各出一份 DS 报文
-    let mut stream = FakeVendorStream {
-        chunks: VecDeque::from(vec![
-            {
-                let mut reply = vendor_frame();
-                reply[15] = 0xEC; // 上电窗口的命令应答
-                reply.to_vec()
-            },
-            vendor_frame().to_vec(),
-            {
-                let mut f = vendor_frame();
-                f[9] = 0x00; // 松开 dpad/A
-                f.to_vec()
-            },
-        ]),
-        eof: false,
-    };
+    let script = ReadScript::default();
+    script.push(ReadStep::Bytes({
+        let mut reply = vendor_frame();
+        reply[15] = 0xEC; // 上电窗口的命令应答
+        reply.to_vec()
+    }));
+    script.push(ReadStep::Bytes(vendor_frame().to_vec()));
+    script.push(ReadStep::Bytes({
+        let mut f = vendor_frame();
+        f[9] = 0x00; // 松开 dpad/A
+        f.to_vec()
+    }));
+    let mut stream = ScriptedReads::new(script.clone());
 
     relay.drain_vendor(&mut stream).unwrap();
     assert_eq!(backend.records.lock().unwrap().inputs.len(), 2);
@@ -488,7 +463,7 @@ fn drain_vendor_relays_a_batch_then_reports_backpressure_and_eof() {
     assert_eq!(backend.records.lock().unwrap().inputs.len(), 2);
 
     // 内核侧关闭(EOF)= 会话结束
-    stream.eof = true;
+    script.push(ReadStep::Eof);
     assert!(!relay.drain_vendor(&mut stream).unwrap(), "EOF 结束会话");
 }
 

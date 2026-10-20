@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use apex4ctl::config::run_config_dump;
 use apex4ctl::config::{
     SaveArgs, config_usage, load_restore_file, parse_restore_args, parse_save_args,
-    run_config_restore, run_config_save,
+    parse_slot_positional, run_config_restore, run_config_save,
 };
 use apex4ctl::fdgprofile::{ProfileLayout, export_fdg_from_dump, import_fdg_profile};
 use apex4ctl::info::run_info;
@@ -281,6 +281,15 @@ fn cmd_config_save(args: &[String]) -> ExitCode {
     with_transport(move |t| run_config_save(t, slot, yes))
 }
 
+/// 当前 unix 秒(时钟早于纪元时取 0):dump 与 import-fdg 的
+/// `dumped_at` 同一份计算,文件名与文件头内的时刻一致。
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// `apex4ctl config dump [槽位] [文件]`:导出 790B config blob +
 /// 500B LED blob + 元数据到备份文件。槽位 0–3 = 手柄配置档,
 /// 4–7 = NS 模式 profile,默认 0。
@@ -289,19 +298,16 @@ fn cmd_config_dump(args: &[String]) -> ExitCode {
         eprintln!("apex4ctl: config dump 至多两个参数:[槽位] [文件],实际 {args:?}");
         return ExitCode::FAILURE;
     }
-    let slot: u8 = match args.first().map(String::as_str).unwrap_or("0").parse() {
-        Ok(slot) if slot <= 7 => slot,
-        _ => {
-            eprintln!("apex4ctl: 槽位必须是 0..=7(0–3 = 手柄配置档,4–7 = NS 模式 profile)");
+    let slot: u8 = match parse_slot_positional(args.first().map(String::as_str)) {
+        Ok(slot) => slot,
+        Err(message) => {
+            eprintln!("apex4ctl: {message}");
             return ExitCode::FAILURE;
         }
     };
     let file_arg = args.get(1).map(String::as_str);
 
-    let dumped_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let dumped_at = unix_now();
 
     with_transport(move |t| {
         let dump = run_config_dump(t, slot, dumped_at)?;
@@ -338,10 +344,10 @@ fn cmd_config_import_fdg(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let input = std::path::PathBuf::from(&args[0]);
-    let slot: u8 = match args.get(1).map(|s| s.as_str()).unwrap_or("0").parse() {
-        Ok(slot) if slot <= 7 => slot,
-        _ => {
-            eprintln!("apex4ctl: 槽位必须是 0..=7(0–3 = 手柄配置档,4–7 = NS 模式 profile)");
+    let slot: u8 = match parse_slot_positional(args.get(1).map(|s| s.as_str())) {
+        Ok(slot) => slot,
+        Err(message) => {
+            eprintln!("apex4ctl: {message}");
             return ExitCode::FAILURE;
         }
     };
@@ -357,10 +363,7 @@ fn cmd_config_import_fdg(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let dumped_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let dumped_at = unix_now();
     let imported = match import_fdg_profile(&fdg, slot, dumped_at) {
         Ok(imported) => imported,
         Err(e) => {

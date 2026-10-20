@@ -7,6 +7,10 @@ use apex4_protocol::command::encode_command_frame;
 use apex4ctl::config::read_config_blob;
 use apex4ctl::transport::FakeTransport;
 
+mod common;
+
+use common::{write_ack, write_acks};
+
 /// 按笔记 06 §3 的偏移表构造一份布局忠实的 790B config blob 金样本
 /// (v3.0 头 + 随机 id + 出厂标题),期望值独立于实现。
 fn golden_config_blob() -> Vec<u8> {
@@ -483,22 +487,6 @@ use apex4_protocol::blob::{
 };
 use apex4_protocol::led::{encode_led_parcel, encode_led_write_start};
 use apex4ctl::config::{DumpFile, RestoreRequest, run_config_restore};
-
-/// 一条写 ack:echo 与序号可注入(r[15]=echo、r[3]=序号)。
-fn write_ack(echo: u8, index: u8) -> Vec<u8> {
-    let mut reply = [0u8; 32];
-    reply[0] = 0x04;
-    reply[15] = echo;
-    reply[3] = index;
-    reply.to_vec()
-}
-
-/// 一次完整写事务的 ack 流:头包 0xFF + 1..=count(1-based)。
-fn write_acks(echo: u8, count: usize) -> Vec<Vec<u8>> {
-    std::iter::once(write_ack(echo, 0xff))
-        .chain((1..=count as u8).map(|i| write_ack(echo, i)))
-        .collect()
-}
 
 /// 构造一份目标备份(直接构造 DumpFile,不经导出路径)。
 fn dump_of(config: &[u8], led: &[u8], slot: u8) -> DumpFile {

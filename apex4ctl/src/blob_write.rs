@@ -12,7 +12,7 @@
 use std::io;
 
 use apex4_protocol::command::PARCEL_FRAME_LEN;
-use apex4_protocol::led::parse_led_write_ack;
+use apex4_protocol::command::parse_led_write_ack;
 
 use crate::transport::CommandTransport;
 

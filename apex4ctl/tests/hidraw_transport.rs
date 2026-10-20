@@ -430,6 +430,31 @@ fn malformed_parcel_frames_are_rejected_before_touching_the_device() {
     assert!(pad.written().is_empty(), "坏帧一个字节都不该写出去");
 }
 
+/// data parcel 的 A0 标记被清零后是"零尾"形态,但命令字节仍是数据
+/// 命令(33)——零尾只属于写族 start(05 EA/05 E7),不属于任何合法
+/// data 帧,一个字节都不许写到设备。出帧校验与应答等待共用协议侧
+/// `command::expects_write_ack` 这一条判据(14 字节帧必须是分块写
+/// 序列帧),校验不再单独复述一份宽松的帧形状。
+#[test]
+fn zero_tail_frame_with_a_data_command_is_rejected() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+    let mut transport = HidrawTransport::open(&source, test_claim("zero-tail"))
+        .unwrap()
+        .with_timeout(Duration::from_millis(200));
+
+    let mut broken = encode_led_parcel(0, &[0u8; LED_PARCEL_LEN]);
+    broken[12] = 0; // A0 标记被清零:零尾 + 数据命令,不是任何合法形态
+    let err = transport
+        .transact(&broken)
+        .expect_err("零尾帧 + 数据命令必须被拒绝");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(pad.written().is_empty(), "坏帧一个字节都不该写出去");
+}
+
 // ---------------------------------------------------------------------------
 // config/LED 写 start 帧的 ack 家族(工单 12):`05 EA`/`05 E7` start 的
 // ack 回显落在写应答族 {234,231,51}(笔记 06 §4:config 写 acks

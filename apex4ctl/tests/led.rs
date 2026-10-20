@@ -9,20 +9,17 @@ use apex4_protocol::led::{LedEffect, LedMode, Rgb};
 use apex4ctl::led::{LedRequest, run_led};
 use apex4ctl::transport::FakeTransport;
 
-/// 一条写 ack:echo 231(LED start/data 的 ack 回显),r[3] = parcel 序号。
-fn write_ack(index: u8) -> Vec<u8> {
-    let mut reply = [0u8; 32];
-    reply[0] = 0x04;
-    reply[15] = 231;
-    reply[3] = index;
-    reply.to_vec()
-}
+mod common;
+
+use common::write_ack;
+
+/// LED 写 ack 的回显(实测全回 231,笔记 06 §4)。
+const LED_ACK_ECHO: u8 = 231;
 
 /// 往假传输层注入一次完整写事务的应答:头包 0xFF + 1..=50。
 fn push_full_write_acks(fake: &mut FakeTransport) {
-    fake.push_reply(write_ack(0xff));
-    for index in 1..=50u8 {
-        fake.push_reply(write_ack(index));
+    for ack in common::write_acks(LED_ACK_ECHO, 50) {
+        fake.push_reply(ack);
     }
 }
 
@@ -125,12 +122,12 @@ fn led_write_addresses_the_requested_slot() {
 #[test]
 fn out_of_order_ack_fails_the_write_with_a_clear_error() {
     let mut fake = FakeTransport::new();
-    fake.push_reply(write_ack(0xff));
+    fake.push_reply(write_ack(LED_ACK_ECHO, 0xff));
     for index in 1..=5u8 {
-        fake.push_reply(write_ack(index));
+        fake.push_reply(write_ack(LED_ACK_ECHO, index));
     }
     // 第 6 块的应答错位成了 5(乱序/上一轮残留)
-    fake.push_reply(write_ack(5));
+    fake.push_reply(write_ack(LED_ACK_ECHO, 5));
 
     let err = run_led(
         &mut fake,
@@ -157,7 +154,7 @@ fn out_of_order_ack_fails_the_write_with_a_clear_error() {
 #[test]
 fn missing_ack_times_out_and_propagates() {
     let mut fake = FakeTransport::new();
-    fake.push_reply(write_ack(0xff));
+    fake.push_reply(write_ack(LED_ACK_ECHO, 0xff));
     // 只给第 1 块的 ack,之后设备静默
 
     let err = run_led(
@@ -177,7 +174,7 @@ fn missing_ack_times_out_and_propagates() {
 #[test]
 fn header_ack_without_ff_is_rejected() {
     let mut fake = FakeTransport::new();
-    fake.push_reply(write_ack(1)); // 头包却带了序号 1
+    fake.push_reply(write_ack(LED_ACK_ECHO, 1)); // 头包却带了序号 1
 
     let err = run_led(
         &mut fake,
