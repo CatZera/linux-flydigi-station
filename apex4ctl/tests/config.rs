@@ -68,7 +68,7 @@ fn config_blob_is_read_as_79_parcels_and_reassembled_exactly() {
 #[test]
 fn out_of_order_parcels_are_reassembled_by_index() {
     let blob = golden_config_blob();
-    let mut frames = parcel_frames(&blob, 235, 0);
+    let frames = parcel_frames(&blob, 235, 0);
     // 确定性乱序:1,3,5..77, 0,2,4..78
     let mut shuffled: Vec<Vec<u8>> = Vec::new();
     for frame in frames.iter().skip(1).step_by(2) {
@@ -1086,7 +1086,7 @@ fn load_restore_file_reads_parses_and_resolves_the_slot() {
     let dir = std::env::temp_dir().join(format!("apex4ctl-restore-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("backup.ap4dump");
-    std::fs::write(&path, &handwritten_dump_file(&config, &led)).unwrap();
+    std::fs::write(&path, handwritten_dump_file(&config, &led)).unwrap();
 
     // 缺省槽 = 备份头内槽(0)
     let request =

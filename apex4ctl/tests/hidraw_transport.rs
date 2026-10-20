@@ -318,7 +318,7 @@ fn wait_reply_streams_parcels_and_drain_clears_the_queue() {
         present: true,
     };
 
-    let mut parcel = |index: u8| {
+    let parcel = |index: u8| {
         let mut frame = [0u8; 32];
         frame[0] = 0x04;
         frame[1] = 0xff;

@@ -218,28 +218,28 @@ fn apply_vendor_input(
     let hat_y = input.dpad_down as i32 - input.dpad_up as i32;
     state.hat = ds::hat_from_dpad(hat_x, hat_y);
 
-    state.buttons0 = u8::from(input.x) * ds::SQUARE
-        | u8::from(input.a) * ds::CROSS
-        | u8::from(input.b) * ds::CIRCLE
-        | u8::from(input.y) * ds::TRIANGLE;
-    state.buttons1 = u8::from(input.lb) * ds::L1
-        | u8::from(input.rb) * ds::R1
-        | u8::from(input.l2_pressed || input.l2 > 0) * ds::L2
-        | u8::from(input.r2_pressed || input.r2 > 0) * ds::R2
-        | u8::from(input.select) * ds::CREATE
-        | u8::from(input.start) * ds::OPTIONS
-        | u8::from(input.l3) * ds::L3
-        | u8::from(input.r3) * ds::R3;
+    state.buttons0 = (u8::from(input.x) * ds::SQUARE)
+        | (u8::from(input.a) * ds::CROSS)
+        | (u8::from(input.b) * ds::CIRCLE)
+        | (u8::from(input.y) * ds::TRIANGLE);
+    state.buttons1 = (u8::from(input.lb) * ds::L1)
+        | (u8::from(input.rb) * ds::R1)
+        | (u8::from(input.l2_pressed || input.l2 > 0) * ds::L2)
+        | (u8::from(input.r2_pressed || input.r2 > 0) * ds::R2)
+        | (u8::from(input.select) * ds::CREATE)
+        | (u8::from(input.start) * ds::OPTIONS)
+        | (u8::from(input.l3) * ds::L3)
+        | (u8::from(input.r3) * ds::R3);
     // Home 走 PS 位;背键 M1..M4(物理左→右)按参考实现默认序映射到
     // Edge 的 paddle-left, fn1, fn2, paddle-right(byte 10 的 bits 4–7),
     // Steam 里即四个可独立绑定的背键。"位序≠物理序"已在解码层解决
     //(vendor byte 7 的 bits 3,5,4,2 = M1..M4),这里只做物理序直译。
     let [m1, m2, m3, m4] = input.paddles;
-    state.buttons2 = u8::from(input.home) * ds::PS_HOME
-        | u8::from(m1) * ds::EDGE_PADDLE_LEFT
-        | u8::from(m2) * ds::EDGE_FN1
-        | u8::from(m3) * ds::EDGE_FN2
-        | u8::from(m4) * ds::EDGE_PADDLE_RIGHT;
+    state.buttons2 = (u8::from(input.home) * ds::PS_HOME)
+        | (u8::from(m1) * ds::EDGE_PADDLE_LEFT)
+        | (u8::from(m2) * ds::EDGE_FN1)
+        | (u8::from(m3) * ds::EDGE_FN2)
+        | (u8::from(m4) * ds::EDGE_PADDLE_RIGHT);
 
     let raw = physical_to_ds(&pad_to_physical(input, imu), ds_cal);
     state.gyro = raw.gyro;

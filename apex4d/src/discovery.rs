@@ -23,6 +23,7 @@ impl DiscoveredDevice {
 /// - 多个命中(有线 + 底座同时在线)时按节点号数值序取最小,结果确定;
 /// - 打不开的命中节点(典型:udev 未授权,EACCES)安静跳过;
 /// - 找不到时返回 `None`,不报错——手柄不在是常态,不是异常。
+///
 /// 每次调用都重新枚举、重新打开,无任何缓存与残留状态(幂等)。
 pub fn discover(source: &dyn HidrawSource) -> Option<DiscoveredDevice> {
     let mut candidates: Vec<HidrawNode> = source

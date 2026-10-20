@@ -123,10 +123,10 @@ impl FakeTransport {
 impl CommandTransport for FakeTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
         self.sent_frames.push(command.to_vec());
-        if command.len() >= 2 {
-            if let Some(frames) = self.reactions.remove(&command[1]) {
-                self.replies.extend(frames);
-            }
+        if command.len() >= 2
+            && let Some(frames) = self.reactions.remove(&command[1])
+        {
+            self.replies.extend(frames);
         }
         self.replies
             .pop_front()

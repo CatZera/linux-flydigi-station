@@ -615,7 +615,7 @@ fn shutdown_tears_down_the_live_session_and_goes_idle() {
         supervisor.tick(false),
         Some(LifecycleEvent::Attached { .. })
     ));
-    assert!(matches!(supervisor.tick(false), None));
+    assert!(supervisor.tick(false).is_none());
 
     assert!(matches!(
         supervisor.tick(true),
