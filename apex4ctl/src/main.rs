@@ -15,11 +15,13 @@ use apex4ctl::config::{
 };
 use apex4ctl::fdgprofile::{ProfileLayout, export_fdg_from_dump, import_fdg_profile};
 use apex4ctl::info::run_info;
+use apex4ctl::install::{resolve_exec, run_install};
 use apex4ctl::led::{led_usage, parse_led_args, run_led};
 use apex4ctl::rumble::{RUMBLE_PULSE, run_rumble};
 use apex4ctl::sleep::{run_sleep_get, run_sleep_set};
 use apex4ctl::transport::HidrawTransport;
 use apex4d::arbitration::DeviceClaim;
+use apex4d::install as pkg;
 use apex4d::sysfs::SysfsHidrawSource;
 
 fn main() -> ExitCode {
@@ -30,6 +32,7 @@ fn main() -> ExitCode {
         Some("sleep") => cmd_sleep(&args[1..]),
         Some("led") => cmd_led(&args[1..]),
         Some("config") => cmd_config(&args[1..]),
+        Some("install") => cmd_install(&args[1..]),
         Some("help") | Some("--help") | Some("-h") => {
             print_usage();
             ExitCode::SUCCESS
@@ -136,6 +139,86 @@ fn cmd_led(args: &[String]) -> ExitCode {
         }
     };
     with_transport(|t| run_led(t, &request))
+}
+
+/// `apex4ctl install [--exec <路径>]`:一次安装、永久生效(工单 08)。
+///
+/// 用户侧文件(服务单元、environment.d 隐身、udev 规则副本)直接落位;
+/// root 步骤打印 fish 指引由用户执行。安装后尝试 `systemctl --user
+/// daemon-reload` + `enable --now`(失败只提示手写命令,不回滚)。
+fn cmd_install(args: &[String]) -> ExitCode {
+    let exec_arg = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<&str>>()
+        .as_slice()
+    {
+        [] => None,
+        ["--exec", path] => Some((*path).to_string()),
+        ["-h" | "--help"] => {
+            println!(
+                "用法:apex4ctl install [--exec <apex4d 路径>]
+
+安装 udev 规则副本、systemd 用户服务与 SDL 隐身配置(一次装好永久
+生效)。守护进程位置按顺序解析:--exec 显式指定 > apex4ctl 旁边 >
+PATH。需要 root 的两步(udev 规则、uhid 模块加载)会打印 fish 语法
+的命令,由你执行。"
+            );
+            return ExitCode::SUCCESS;
+        }
+        other => {
+            eprintln!("apex4ctl install: 参数不对:{other:?}(可用:--exec <路径>)");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let exec = match resolve_exec(exec_arg.as_deref()) {
+        Ok(exec) => exec,
+        Err(err) => {
+            eprintln!("apex4ctl install: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (config_home, data_home) = match (pkg::default_config_home(), pkg::default_data_home()) {
+        (Ok(config_home), Ok(data_home)) => (config_home, data_home),
+        (config, data) => {
+            if let Err(err) = config {
+                eprintln!("apex4ctl install: {err}");
+            }
+            if let Err(err) = data {
+                eprintln!("apex4ctl install: {err}");
+            }
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let summary = match run_install(&config_home, &data_home, &exec.display().to_string()) {
+        Ok(summary) => summary,
+        Err(err) => {
+            eprintln!("apex4ctl install: 写入用户文件失败:{err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("{summary}");
+
+    // 薄接线:重载用户 systemd 并启用服务(插上即工作);失败不回滚,
+    // 手写命令在指引里。
+    if !try_systemctl(&["--user", "daemon-reload"]) {
+        eprintln!("apex4ctl install: systemctl --user daemon-reload 失败(服务下次登录才生效)");
+    }
+    if !try_systemctl(&["--user", "enable", "--now", "apex4d"]) {
+        eprintln!("apex4ctl install: 启用服务失败,请手动执行(fish):");
+        eprintln!("  systemctl --user enable --now apex4d");
+    }
+    ExitCode::SUCCESS
+}
+
+/// 跑一条 systemctl,成功与否都返回(安装不因 systemd 缺席而失败)。
+fn try_systemctl(args: &[&str]) -> bool {
+    std::process::Command::new("systemctl")
+        .args(args)
+        .output()
+        .is_ok_and(|out| out.status.success())
 }
 
 /// `apex4ctl config <子命令>`:dump(纯读)/ restore(需确认)/
@@ -358,6 +441,9 @@ fn print_usage() {
 用法:apex4ctl <子命令> [参数]
 
 子命令(均标注安全级;危险操作执行前另有确认提示):
+  install [--exec <路径>]
+                   一次安装永久生效:udev 规则 + systemd 用户服务 + SDL 隐身;
+                   root 步骤打印 fish 命令由你执行(详见 install --help)[安全]
   info             设备信息:型号/MAC/固件/电量(0–5 级,6=充电)/CPU/连接类型/传感器 [安全]
   rumble <左> <右>  震动测试:左右马达各按 0–255 强度震一下,确认链路与马达健康 [安全]
   sleep [分钟]      查询/设置自动睡眠时间(分钟,0–255;省略参数 = 查询)[安全]

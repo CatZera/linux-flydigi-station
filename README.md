@@ -19,4 +19,25 @@ replacement for the Flydigi Space Station + driver.
   且仅支持 Apex 4 的配置档(其他飞智型号未验证)
 - 协议参考:Apex 4 报文/命令/校准常数均已在真实硬件上测得,详见仓库 `AGENTS.md` 指向的调研材料
 
+## 安装(一次装好,永久生效)
+
+构建两个二进制后执行 `apex4ctl install`:用户侧文件(systemd 用户服务
+`apex4d.service`、environment.d 的 SDL 隐身配置、udev 规则副本)自动落位,
+需要 root 的两步会打印 fish 语法的命令,逐行执行即可:
+
+```fish
+cargo install --path apex4d --path apex4ctl   # 或自行放置两个二进制
+apex4ctl install                               # 用户侧 + 打印 root 步骤
+
+# root 步骤(fish;apex4ctl install 的输出里带具体路径)
+sudo cp ~/.local/share/apex4d/72-apex4d.rules /etc/udev/rules.d/; and sudo udevadm control --reload; and sudo udevadm trigger --subsystem-match=input --subsystem-match=hidraw --subsystem-match=misc
+sudo modprobe uhid; and echo uhid | sudo tee /etc/modules-load.d/uhid.conf
+```
+
+装好后插上 USB 线即自动工作(服务不等手柄,插上即中继)。默认对 SDL
+游戏隐藏物理手柄(只看到虚拟 DualSense Edge,无双重输入,Steam 需重启
+生效);调试物理手柄本体时用 `apex4d --no-hide` 启动一次撤销隐身。
+udev 规则编号 72 是有意的(< 73):`uaccess` tag 由 systemd 自己的
+`73-seat-late.rules` 消费,编号 99- 的规则等于静默无效。
+
 License: MIT(移植参考代码的 attribution 见 `NOTICE`,随首个中继代码提交建立)。

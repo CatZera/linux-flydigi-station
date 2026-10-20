@@ -5,12 +5,19 @@
 //! feature 应答同拍完成)。拔线/开关机/睡眠唤醒由会话读错误驱动自动
 //! 恢复;SIGTERM/SIGINT 经信号旗标走同一条拆台路径——先向手柄写
 //! `05 0F 00 00` 停震,再销毁虚拟设备(顺序与幂等由接缝测试钉死)。
+//!
+//! 启动参数(工单 08):默认确保 environment.d 的 SDL 隐身在位
+//! (自愈:被删掉后服务一重启就回来),`--no-hide` 改为移除它。
 
+use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use apex4d::arbitration::DeviceClaim;
+use apex4d::cli::{self, Options};
+use apex4d::hide;
+use apex4d::install;
 use apex4d::lifecycle::{LifecycleEvent, Supervisor};
 use apex4d::sysfs::SysfsHidrawSource;
 use apex4d::uhid_dev::DevUhidBackend;
@@ -41,7 +48,23 @@ fn install_shutdown_signals() {
     }
 }
 
-fn main() {
+fn main() -> ExitCode {
+    // 启动参数(工单 08):默认隐身物理手柄,--no-hide 撤销
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let options = match cli::parse_args(&args) {
+        Ok(options) if options.help => {
+            print_usage();
+            return ExitCode::SUCCESS;
+        }
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("apex4d: {message}");
+            print_usage();
+            return ExitCode::from(2);
+        }
+    };
+    apply_hide_option(&options);
+
     // 设备属主仲裁(docs/arbitration.md):拿不到就让人话退出,
     // 不与 CLI/另一实例争抢命令通道
     let _claim = match DeviceClaim::try_claim() {
@@ -77,6 +100,7 @@ fn main() {
         });
     }
     println!("apex4d: 已退出(震动已清零、虚拟设备已销毁)");
+    ExitCode::SUCCESS
 }
 
 /// 生命周期事件的日志面(安静 = 无事件)。
@@ -98,4 +122,50 @@ fn report(event: LifecycleEvent) {
             eprintln!("apex4d: 创建虚拟设备失败:{error}(检查 /dev/uhid 与 udev 规则;继续重试)")
         }
     }
+}
+
+/// 按启动选项管理 SDL 隐身(工单 08):默认写 environment.d 的 ignore
+/// hint,`--no-hide` 移除。失败只警告不退出——中继本体重于隐身配置,
+/// 手柄不在/无权限都不该让服务崩(自启场景)。
+fn apply_hide_option(options: &Options) {
+    let dir = match install::default_config_home() {
+        Ok(config_home) => config_home.join("environment.d"),
+        Err(err) => {
+            eprintln!("apex4d: 无法确定配置目录(跳过隐身管理):{err}");
+            return;
+        }
+    };
+    let result = if options.hide {
+        hide::ensure_hidden(&dir).map(|path| {
+            format!(
+                "apex4d: SDL 隐身在位:{}(只对之后启动的进程生效,Steam 需重启)",
+                path.display()
+            )
+        })
+    } else {
+        hide::ensure_visible(&dir).map(|()| {
+            format!(
+                "apex4d: --no-hide:已移除 SDL 隐身({}),重启 Steam 后物理手柄对游戏可见",
+                dir.join(hide::CONF_NAME).display()
+            )
+        })
+    };
+    match result {
+        Ok(message) => println!("{message}"),
+        Err(err) => eprintln!("apex4d: 隐身配置失败(继续运行中继):{err}"),
+    }
+}
+
+fn print_usage() {
+    println!(
+        "apex4d {} —— Flydigi Apex 4 守护进程(虚拟 DualSense Edge 中继)
+
+用法:apex4d [--no-hide]
+
+  --no-hide   不隐藏物理手柄:移除 environment.d 的 SDL ignore hint,
+              重启 Steam 后物理手柄重新可见(调试物理手柄用)。
+              默认隐藏:游戏只看到虚拟 DualSense Edge,无双重输入;
+              systemd 用户服务见 `apex4ctl install`。",
+        env!("CARGO_PKG_VERSION")
+    );
 }

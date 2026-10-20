@@ -8,6 +8,7 @@ pub mod blob_write;
 pub mod config;
 pub mod fdgprofile;
 pub mod info;
+pub mod install;
 pub mod led;
 pub mod rumble;
 pub mod sleep;

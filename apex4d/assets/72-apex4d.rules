@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: CC0-1.0
+# apex4d:Flydigi Apex 4 物理接口、/dev/uhid 与虚拟 DualSense 子设备的
+# 访问授权。结构与要点移植自 flydigi-apex4-linux 的 72-apex4-ds5.rules
+# (CC0-1.0),实测教训见其 docs/DUALSENSE.md。
+#
+# 安装(fish):
+#   sudo cp 72-apex4d.rules /etc/udev/rules.d/; and sudo udevadm control --reload
+#   sudo udevadm trigger --subsystem-match=input --subsystem-match=hidraw --subsystem-match=misc
+# (misc 必须带:/dev/uhid 在 misc 子系统,漏掉则规则到下次重启才生效。)
+#
+# 编号必须 < 73:TAG+="uaccess" 只是打标签,消费它的是 systemd 自己的
+# 73-seat-late.rules;编号 99- 的文件在它读取之后才打标签,等于静默无效,
+# 症状像权限 bug。
+
+# 物理手柄的 vendor HID 接口——陀螺仪/加速度计/线性扳机/命令通道。
+# 四个接口共用同一对 VID:PID,这里对全部 hidraw 节点授权(多授无害)。
+KERNEL=="hidraw*", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="2412", TAG+="uaccess"
+
+# /dev/uhid——创建虚拟 DualSense 本体的入口(部分发行版默认仅 root 可写)。
+KERNEL=="uhid", TAG+="uaccess"
+
+# 虚拟手柄的子设备。systemd 只给主 gamepad 节点打 uaccess,motion 传感器、
+# 触摸板、耳机口仍留在 root:input——不加这条则陀螺仪不可读、触摸板点击
+# 静默失效。按 id 匹配而非名字,仿真设备叫什么都能覆盖;真 Sony 手柄也
+# 匹配,无害。两个 product id 都要:0ce6 = DualSense、0df2 = DualSense
+# Edge,本项目默认呈现 Edge(背键靠它的四个额外按键成为真按键);只写
+# 0ce6 会在切换仿真时静默失效。
+SUBSYSTEM=="input", ATTRS{id/vendor}=="054c", ATTRS{id/product}=="0ce6|0df2", TAG+="uaccess"
