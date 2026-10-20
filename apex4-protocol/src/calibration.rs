@@ -48,3 +48,40 @@ impl Default for ImuConfig {
         Self { roll_sign: -1.0 }
     }
 }
+
+/// 一帧 pad IMU 读数换算成的物理单位。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImuReading {
+    /// 陀螺仪 (pitch, yaw, roll),deg/s,已含符号。
+    pub gyro_deg_s: [f64; 3],
+    /// 加速度计 (X, Y, Z),g。
+    pub accel_g: [f64; 3],
+}
+
+/// pad 原始读数 → 物理单位(参考实现 `legacy.py` 的 `Reading` 换算链):
+///
+/// - gyro:`sign[axis] * raw * GYRO_DEG_PER_LSB[axis]`(符号是游戏里
+///   实测的经验值,不是推导——pad 自身陀螺/加速度计轴系互不一致,
+///   推导符号两次把方向搞反,见 PROTOCOL.md Calibration 章);
+/// - accel:`(raw[i] − ACCEL_BIAS[i]) / ACCEL_LSB_PER_G[i]`。
+pub fn pad_to_physical(input: &crate::vendor_input::VendorInput, config: &ImuConfig) -> ImuReading {
+    let scales = GYRO_DEG_PER_LSB;
+    let lsb_per_g = ACCEL_LSB_PER_G;
+    let bias = ACCEL_BIAS;
+    let signs = [GYRO_SIGN_PITCH, GYRO_SIGN_YAW, config.roll_sign];
+    let raw_gyro = [input.gyro_pitch, input.gyro_yaw, input.gyro_roll];
+    let gyro_deg_s = [
+        signs[0] * raw_gyro[0] as f64 * scales.0,
+        signs[1] * raw_gyro[1] as f64 * scales.1,
+        signs[2] * raw_gyro[2] as f64 * scales.2,
+    ];
+    let accel_g = [
+        (input.accel[0] as f64 - bias.0) / lsb_per_g.0,
+        (input.accel[1] as f64 - bias.1) / lsb_per_g.1,
+        (input.accel[2] as f64 - bias.2) / lsb_per_g.2,
+    ];
+    ImuReading {
+        gyro_deg_s,
+        accel_g,
+    }
+}
