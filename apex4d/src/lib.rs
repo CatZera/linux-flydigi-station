@@ -1,0 +1,4 @@
+//! `apex4d` 守护进程库:hidraw 设备发现、监听循环;中继管线(后续工单)。
+
+pub mod discovery;
+pub mod hid;
