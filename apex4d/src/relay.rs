@@ -22,6 +22,9 @@ pub const DEVICE_NAME: &str = "Apex 4 (DualSense Edge)";
 pub struct Relay {
     device: Box<dyn UhidDevice>,
     state: DsInputState,
+    /// 最近一次转发给物理手柄的电平(会话起点按 `(0, 0)` 计:马达静止)。
+    /// 只用于"同电平不重写",不做任何周期性重发。
+    last_rumble: (u8, u8),
 }
 
 impl Relay {
@@ -38,6 +41,7 @@ impl Relay {
         Ok(Self {
             device,
             state: DsInputState::neutral(),
+            last_rumble: (0, 0),
         })
     }
 
@@ -94,8 +98,12 @@ impl Relay {
     fn forward_rumble(&mut self, data: &[u8], vendor: &mut dyn Write) -> io::Result<()> {
         let rumble = dualsense::parse_rumble(data)
             .or_else(|| dualsense::is_rumble_stop(data).then_some((0, 0)));
-        if let Some((left, right)) = rumble {
-            let frame = encode_command_frame(CMD_HAPTIC, &[left, right]);
+        if let Some(level) = rumble {
+            if level == self.last_rumble {
+                return Ok(()); // 同电平不重写:设备自己保持
+            }
+            self.last_rumble = level;
+            let frame = encode_command_frame(CMD_HAPTIC, &[level.0, level.1]);
             vendor.write_all(&frame)?;
         }
         Ok(())

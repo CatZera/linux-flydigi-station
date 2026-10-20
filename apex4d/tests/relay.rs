@@ -356,3 +356,62 @@ fn game_rumble_output_report_is_forwarded_once_as_a_haptic_command() {
     relay.pump_uhid(&mut vendor).unwrap();
     assert_eq!(vendor.frames.len(), 1, "没有新输出报文就没有新写");
 }
+
+#[test]
+fn steam_stop_report_forwards_a_stop_and_unchanged_levels_are_not_rewritten() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+    let mut vendor = RecordingVendor::default();
+
+    let mut push = |backend: &FakeUhidBackend, data: Vec<u8>| {
+        backend.push_event(UhidEvent::Output { rtype: 1, data });
+    };
+
+    // 游戏起震:(左 0x64, 右 0xC8)
+    push(&backend, ds_output(0x01, 0, 0xC8, 0x64));
+    // 同一电平再来一份:设备保持电平直到被告知,重写无意义(参考实现
+    // 只在电平变化时写)
+    push(&backend, ds_output(0x01, 0, 0xC8, 0x64));
+    // 长震动中段的 lightbar 更新(其他有效位、电机为零):不是停止,
+    // 电平保持
+    push(&backend, ds_output(0x00, 0x02, 0x00, 0x00));
+    // Steam 停止报文(无有效位 + 零电机)→ 转成 05 0F 00 00
+    push(&backend, ds_output(0x00, 0x00, 0x00, 0x00));
+    // 停止再发一遍:同样不重写
+    push(&backend, ds_output(0x00, 0x00, 0x00, 0x00));
+
+    relay.pump_uhid(&mut vendor).unwrap();
+
+    assert_eq!(
+        vendor.frames,
+        vec![
+            vec![0x05, 0x0F, 0x64, 0xC8, 0, 0, 0, 0, 0, 0, 0, 0],
+            vec![0x05, 0x0F, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0],
+        ],
+        "起震一次、停止一次;同电平与 lightbar-only 更新不产生写"
+    );
+}
+
+#[test]
+fn rumble_forwarding_writes_nothing_to_the_virtual_device_side() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+    let mut vendor = RecordingVendor::default();
+
+    backend.push_event(UhidEvent::Output {
+        rtype: 1,
+        data: ds_output(0x01, 0, 0xFF, 0xFF),
+    });
+    relay.pump_uhid(&mut vendor).unwrap();
+
+    let records = backend.records.lock().unwrap();
+    assert_eq!(
+        (
+            records.inputs.len(),
+            records.get_replies.len(),
+            records.set_replies.len()
+        ),
+        (0, 0, 0),
+        "输出报文的去向是物理手柄,不在 uhid 侧产生任何应答/输入"
+    );
+}
