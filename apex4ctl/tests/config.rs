@@ -387,3 +387,87 @@ fn dump_header_slot_round_trips() {
     let parsed = parse_dump_file(&bytes).unwrap();
     assert_eq!(parsed.slot, 7);
 }
+
+// ---------------------------------------------------------------------------
+// 工单 12:restore 前的 diff——当前(设备)vs 目标(备份)。
+// config 忽略 225..226 dataVersion(flash 保存时固件改写,笔记 06 §3.3);
+// 长度不符(v3.0 790 vs v3.1 840)是布局版本冲突,拒绝写入而非硬写。
+// ---------------------------------------------------------------------------
+
+use apex4ctl::config::RestoreDiff;
+
+/// 仅 dataVersion(225..226)不同的两份 config:不算差异(固件保存时
+/// 改写该字段,笔记 06 §3.3)。
+#[test]
+fn data_version_difference_is_ignored_by_the_config_diff() {
+    let current = golden_config_blob();
+    let mut target = current.clone();
+    target[225] = current[225] ^ 0xff;
+    target[226] = current[226] ^ 0xff;
+
+    let diff = RestoreDiff::compare(&current, &target, &factory_led_blob(), &factory_led_blob());
+
+    assert_eq!(diff.config_diff_bytes, 0);
+    assert_eq!(diff.led_diff_bytes, 0);
+    assert!(diff.is_noop(), "仅 dataVersion 不同 = 无需写入");
+    let text = diff.rendered();
+    assert!(
+        text.contains("dataVersion"),
+        "渲染要说明忽略了 dataVersion:\n{text}"
+    );
+}
+
+/// config 有一处真实差异(标题首字符)与 LED 无差异:计数 1,渲染
+/// 给出偏移、旧值→新值,并按 blob 布局解码出标题变化。
+#[test]
+fn config_diff_counts_bytes_and_shows_the_title_change() {
+    let current = golden_config_blob();
+    let mut target = current.clone();
+    // 标题区 770..790 UTF-16LE:改首字符
+    target[770] = current[770] + 1;
+
+    let diff = RestoreDiff::compare(&current, &target, &factory_led_blob(), &factory_led_blob());
+
+    assert_eq!(diff.config_diff_bytes, 1);
+    assert!(!diff.is_noop());
+    let text = diff.rendered();
+    assert!(text.contains("770"), "要给出差异偏移:\n{text}");
+    assert!(text.contains("标题"), "要解码标题变化:\n{text}");
+}
+
+/// LED 差异:计数 + 模式名解码(mode 字节 blob[8],3 = 渐变、5 = 恒亮)。
+#[test]
+fn led_diff_counts_bytes_and_names_the_mode_change() {
+    let mut target = factory_led_blob();
+    target[8] = 5; // 渐变 → 恒亮
+    target[20] ^= 0xff; // 颜色区也翻一位
+
+    let diff = RestoreDiff::compare(
+        &golden_config_blob(),
+        &golden_config_blob(),
+        &factory_led_blob(),
+        &target,
+    );
+
+    assert_eq!(diff.led_diff_bytes, 2);
+    let text = diff.rendered();
+    assert!(text.contains("渐变"), "要给出旧模式名:\n{text}");
+    assert!(text.contains("恒亮"), "要给出新模式名:\n{text}");
+}
+
+/// 长度不符 = 布局版本冲突(v3.0 790 vs v3.1 840):拒绝写入,
+/// --yes 也不放行(硬冲突,不是确认级别的问题)。
+#[test]
+fn length_mismatch_is_a_layout_conflict_not_a_diff() {
+    let v30 = golden_config_blob();
+    let mut v31 = vec![0xEEu8; 840];
+    v31[..790].copy_from_slice(&v30);
+
+    let diff = RestoreDiff::compare(&v30, &v31, &factory_led_blob(), &factory_led_blob());
+
+    assert!(diff.config_len_mismatch.is_some());
+    assert!(!diff.is_noop());
+    let text = diff.rendered();
+    assert!(text.contains("840"), "要点名两边的长度:\n{text}");
+    assert!(text.contains("拒绝"), "要说清这是拒绝写入的硬冲突:\n{text}");
+}

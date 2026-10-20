@@ -19,7 +19,8 @@ use std::io;
 use std::time::Duration;
 
 use apex4_protocol::blob::{
-    CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB, LED_BLOB_PARCELS, ParcelAssembler, parse_blob_parcel,
+    CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB, CONFIG_DATA_VERSION_OFFSET, LED_BLOB_PARCELS,
+    ParcelAssembler, parse_blob_parcel,
 };
 use apex4_protocol::command::{
     CMD_GET_DEVICE_INFO, DeviceInfo, encode_command_frame, parse_device_info,
@@ -301,4 +302,211 @@ pub fn parse_dump_file(bytes: &[u8]) -> Result<DumpFile, String> {
         config_blob: bytes[30..30 + config_len].to_vec(),
         led_blob: bytes[30 + config_len..].to_vec(),
     })
+}
+
+// ---------------------------------------------------------------------------
+// restore 前的 diff(工单 12):当前(设备)vs 目标(备份)。
+// ---------------------------------------------------------------------------
+
+/// 渲染 diff 时最多展示的差异偏移数(其余只给计数,不刷屏)。
+const DIFF_SAMPLE_LIMIT: usize = 8;
+
+/// config blob 内标题字段偏移(UTF-16LE,20 字节;笔记 06 §3.2)。
+const CONFIG_TITLE_OFFSET: usize = 770;
+
+/// LED blob 内 mode 字节偏移(笔记 06 §2)。
+const LED_MODE_OFFSET: usize = 8;
+
+/// 一次 restore 的当前 vs 目标差异。
+///
+/// config 比较忽略 dataVersion(225..226)——保存到 flash 时固件会改写
+/// 该字段(笔记 06 §3.3),它不是配置内容;LED 全量比较。长度不符
+/// (v3.0 790 vs v3.1 840)是**布局版本冲突**:硬拒绝,`--yes` 不放行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreDiff {
+    /// config 差异字节数(不含 dataVersion;长度不符时无意义,置 0)。
+    pub config_diff_bytes: usize,
+    /// LED 差异字节数。
+    pub led_diff_bytes: usize,
+    /// config 长度冲突(设备长度,备份长度);None = 长度一致。
+    pub config_len_mismatch: Option<(usize, usize)>,
+    rendered: String,
+}
+
+impl RestoreDiff {
+    /// 比较当前(设备)与目标(备份)的两组 blob 并渲染差异报告。
+    pub fn compare(
+        current_config: &[u8],
+        target_config: &[u8],
+        current_led: &[u8],
+        target_led: &[u8],
+    ) -> Self {
+        let config_len_mismatch = (current_config.len() != target_config.len())
+            .then_some((current_config.len(), target_config.len()));
+
+        // config:逐字节比(跳过 dataVersion 两字节)
+        let mut config_diff_bytes = 0;
+        let mut config_samples: Vec<usize> = Vec::new();
+        let data_version = CONFIG_DATA_VERSION_OFFSET..CONFIG_DATA_VERSION_OFFSET + 2;
+        for (offset, (now, want)) in current_config.iter().zip(target_config).enumerate() {
+            if data_version.contains(&offset) || now == want {
+                continue;
+            }
+            config_diff_bytes += 1;
+            if config_samples.len() < DIFF_SAMPLE_LIMIT {
+                config_samples.push(offset);
+            }
+        }
+
+        // LED:全量逐字节比
+        let mut led_diff_bytes = 0;
+        let mut led_samples: Vec<usize> = Vec::new();
+        for (offset, (now, want)) in current_led.iter().zip(target_led).enumerate() {
+            if now != want {
+                led_diff_bytes += 1;
+                if led_samples.len() < DIFF_SAMPLE_LIMIT {
+                    led_samples.push(offset);
+                }
+            }
+        }
+
+        let rendered = render_diff(
+            current_config,
+            target_config,
+            current_led,
+            target_led,
+            config_len_mismatch,
+            config_diff_bytes,
+            &config_samples,
+            led_diff_bytes,
+            &led_samples,
+        );
+
+        Self {
+            config_diff_bytes,
+            led_diff_bytes,
+            config_len_mismatch,
+            rendered,
+        }
+    }
+
+    /// 当前与目标是否完全一致(无写入必要)。
+    pub fn is_noop(&self) -> bool {
+        self.config_len_mismatch.is_none()
+            && self.config_diff_bytes == 0
+            && self.led_diff_bytes == 0
+    }
+
+    /// 渲染好的多行差异报告(调用方直接打印)。
+    pub fn rendered(&self) -> &str {
+        &self.rendered
+    }
+}
+
+/// 渲染差异报告:config 一节 + LED 一节,给出计数、样例偏移与可解码的
+/// 语义字段(标题、灯效模式)。
+#[allow(clippy::too_many_arguments)]
+fn render_diff(
+    current_config: &[u8],
+    target_config: &[u8],
+    current_led: &[u8],
+    target_led: &[u8],
+    config_len_mismatch: Option<(usize, usize)>,
+    config_diff_bytes: usize,
+    config_samples: &[usize],
+    led_diff_bytes: usize,
+    led_samples: &[usize],
+) -> String {
+    let mut out = String::new();
+
+    match config_len_mismatch {
+        Some((now, want)) => {
+            out.push_str(&format!(
+                "config blob:布局版本冲突——设备 {now} 字节、备份 {want} 字节(790 = v3.0、\
+                 840 = v3.1,固件布局不同不能互写),拒绝写入。\n"
+            ));
+        }
+        None => {
+            if config_diff_bytes == 0 {
+                out.push_str(&format!(
+                    "config blob:一致({} 字节,已忽略 dataVersion 225..226——保存到 flash 时固件会改写该字段)。\n",
+                    current_config.len()
+                ));
+            } else {
+                out.push_str(&format!(
+                    "config blob:{config_diff_bytes} 处字节差异(已忽略 dataVersion 225..226):\n"
+                ));
+                for &offset in config_samples {
+                    out.push_str(&format!(
+                        "  offset {offset}: {:#04x} → {:#04x}\n",
+                        current_config[offset], target_config[offset]
+                    ));
+                }
+                if config_diff_bytes > config_samples.len() {
+                    out.push_str(&format!(
+                        "  …(其余 {} 处略)\n",
+                        config_diff_bytes - config_samples.len()
+                    ));
+                }
+                let (now_title, want_title) =
+                    (config_title(current_config), config_title(target_config));
+                if now_title != want_title {
+                    out.push_str(&format!("  标题:{now_title:?} → {want_title:?}\n"));
+                }
+            }
+        }
+    }
+
+    if led_diff_bytes == 0 {
+        out.push_str(&format!("LED blob:一致({} 字节)。\n", current_led.len()));
+    } else {
+        out.push_str(&format!("LED blob:{led_diff_bytes} 处字节差异:\n"));
+        for &offset in led_samples {
+            out.push_str(&format!(
+                "  offset {offset}: {:#04x} → {:#04x}\n",
+                current_led[offset], target_led[offset]
+            ));
+        }
+        if led_diff_bytes > led_samples.len() {
+            out.push_str(&format!(
+                "  …(其余 {} 处略)\n",
+                led_diff_bytes - led_samples.len()
+            ));
+        }
+        if current_led.get(LED_MODE_OFFSET) != target_led.get(LED_MODE_OFFSET) {
+            let now = led_mode_name(current_led[LED_MODE_OFFSET]);
+            let want = led_mode_name(target_led[LED_MODE_OFFSET]);
+            out.push_str(&format!("  灯效模式:{now} → {want}\n"));
+        }
+    }
+
+    out
+}
+
+/// 解码 config blob 的标题(770..790,UTF-16LE;NUL 或 0xFFFF 填充截断)。
+fn config_title(blob: &[u8]) -> String {
+    if blob.len() < CONFIG_TITLE_OFFSET + 20 {
+        return String::new();
+    }
+    let units = blob[CONFIG_TITLE_OFFSET..CONFIG_TITLE_OFFSET + 20]
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .take_while(|&unit| unit != 0 && unit != 0xffff);
+    core::char::decode_utf16(units)
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
+}
+
+/// LED mode 字节(blob[8])到人话名(笔记 06 §2 的模式表)。
+fn led_mode_name(mode: u8) -> &'static str {
+    match mode {
+        1 => "Flow(k2 上不被支持,播放为呼吸)",
+        2 => "呼吸",
+        3 => "渐变",
+        4 => "Feedback(Vader 4 专属)",
+        5 => "恒亮",
+        6 => "关灯",
+        7 => "出厂灯效",
+        _ => "未知模式",
+    }
 }
