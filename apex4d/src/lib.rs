@@ -3,5 +3,6 @@
 pub mod discovery;
 pub mod hid;
 pub mod monitor;
+pub mod relay;
 pub mod sysfs;
 pub mod uhid;
