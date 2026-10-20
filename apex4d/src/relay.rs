@@ -2,10 +2,9 @@
 //!
 //! [`Relay`] 持有一个经 [`UhidBackend`](crate::uhid::UhidBackend) 创建的
 //! 虚拟设备,把 vendor 接口 report 0x04 的基础输入(按钮/摇杆/线性扳机/
-//! Home)实时映射进 DualSense 输入报文;同时应答内核 probe 期的
+//! Home/背键)实时映射进 DualSense 输入报文;同时应答内核 probe 期的
 //! feature report 读取(hid-playstation 靠它完成绑定)。
-//! IMU 校准中继是工单 04、背键 P1–P4 是工单 05、rumble 转发是工单 06,
-//! 都在这条管线上续。
+//! IMU 校准中继是工单 04、rumble 转发是工单 06,都在这条管线上续。
 
 use std::io;
 
@@ -107,11 +106,12 @@ impl Relay {
 ///
 /// 按钮:物理 Xbox 布局直译 PS 布局(A/B/X/Y → cross/circle/square/
 /// triangle);L2/R2 数字位或模拟量非零都算按下(参考实现行为);
-/// Home → PS(vendor 流 byte 8 bit 3,Consumer page,evdev 上读不到)。
+/// Home → PS(vendor 流 byte 8 bit 3,Consumer page,evdev 上读不到);
+/// 背键 M1..M4 → Edge bits 4–7(见函数体,参考实现默认序)。
 /// 摇杆:vendor 值 0..255、中心 0x7f;DualSense 中心 0x80——两半分别
 /// 缩放让静止位精确落 0x80(参考实现 padin.stick 的实测教训:本 pad
 /// 静止恰在范围中点下一格,单一线性映射会差半格,游戏里是慢性漂移)。
-/// 背键与 IMU 字段归工单 04/05,此处保持不动。
+/// IMU 字段归工单 04,此处保持不动。
 fn apply_vendor_input(input: &apex4_protocol::vendor_input::VendorInput, state: &mut DsInputState) {
     use apex4_protocol::dualsense as ds;
 
@@ -142,8 +142,16 @@ fn apply_vendor_input(input: &apex4_protocol::vendor_input::VendorInput, state: 
         | u8::from(input.start) * ds::OPTIONS
         | u8::from(input.l3) * ds::L3
         | u8::from(input.r3) * ds::R3;
-    // Home 走 PS 位;背键 M1..M4 → Edge bits 是工单 05
-    state.buttons2 = u8::from(input.home) * ds::PS_HOME;
+    // Home 走 PS 位;背键 M1..M4(物理左→右)按参考实现默认序映射到
+    // Edge 的 paddle-left, fn1, fn2, paddle-right(byte 10 的 bits 4–7),
+    // Steam 里即四个可独立绑定的背键。"位序≠物理序"已在解码层解决
+    //(vendor byte 7 的 bits 3,5,4,2 = M1..M4),这里只做物理序直译。
+    let [m1, m2, m3, m4] = input.paddles;
+    state.buttons2 = u8::from(input.home) * ds::PS_HOME
+        | u8::from(m1) * ds::EDGE_PADDLE_LEFT
+        | u8::from(m2) * ds::EDGE_FN1
+        | u8::from(m3) * ds::EDGE_FN2
+        | u8::from(m4) * ds::EDGE_PADDLE_RIGHT;
 }
 
 /// vendor 摇杆值(0..255、静止 0x7f)重定中心到 DualSense 的 0x80:

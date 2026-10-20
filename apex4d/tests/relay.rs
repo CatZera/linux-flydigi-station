@@ -11,7 +11,7 @@ use common::FakeUhidBackend;
 fn vendor_frame() -> [u8; 32] {
     let mut f = [0u8; 32];
     f[0] = 0x04;
-    f[7] = 0x0C; // M1 + M4(工单 05 之前不映射,仅解码)
+    f[7] = 0x0C; // M1 + M4(位序≠物理序:bits 3,2)
     f[8] = 0x08; // Home
     f[9] = 0x11; // Up + A
     f[10] = 0xA5; // Y + LB + R2(数字) + R3
@@ -171,7 +171,7 @@ fn relays_vendor_frame_into_the_exact_ds_input_report() {
     expected[7] = 0x00; // 首帧序号 0
     expected[8] = 0xA0; // hat=N(Up)+cross(A键)|triangle(Y键);本帧未按 X(square)
     expected[9] = 0x8D; // L1(LB)|L2(模拟>0)|R2(数字按下)|R3
-    expected[10] = 0x01; // PS(Home,vendor byte8 bit3)
+    expected[10] = 0xC1; // PS(Home)| paddle-left(M1)| paddle-right(M4)
     expected[33] = 0x80; // 触摸点无接触
     expected[37] = 0x80;
     expected[53] = 0x2A; // 电量满格
@@ -182,6 +182,78 @@ fn relays_vendor_frame_into_the_exact_ds_input_report() {
     drop(records);
     relay.handle_vendor(&vendor_frame()).unwrap();
     assert_eq!(backend.records.lock().unwrap().inputs[1][7], 0x01);
+}
+
+// ---------------------------------------------------------------------------
+// 背键 M1–M4 → Edge P1–P4(工单 05):byte 7 位序 ≠ 物理序的金样本对照表
+// ---------------------------------------------------------------------------
+
+/// 背键对照表:vendor byte 7 的单个位 → DS 输入报文 byte 10 的 Edge 位。
+///
+/// 位序 ≠ 物理序:物理左→右 M1..M4 = byte 7 的 bits **3,5,4,2**
+/// (参考实现按物理序按键实测两次确认,笔记 03 §1);Edge 目标按参考
+/// 实现默认序(物理左→右)paddle-left, fn1, fn2, paddle-right
+/// (config.py DEFAULTS["paddles"])。期望字节独立手写,不复用实现。
+const PADDLE_TABLE: [(u8, u8); 4] = [
+    (0x08, 0x40), // M1(bit 3)→ Edge paddle-left(0x40)
+    (0x20, 0x10), // M2(bit 5)→ Edge fn1(0x10)
+    (0x10, 0x20), // M3(bit 4)→ Edge fn2(0x20)
+    (0x04, 0x80), // M4(bit 2)→ Edge paddle-right(0x80)
+];
+
+#[test]
+fn maps_each_back_paddle_bit_to_its_edge_button() {
+    for (bit, edge) in PADDLE_TABLE {
+        let backend = FakeUhidBackend::default();
+        let mut relay = Relay::new(&backend).unwrap();
+        let mut f = [0u8; 32];
+        f[0] = 0x04;
+        f[7] = bit; // 只按这一个背键
+        relay.handle_vendor(&f).unwrap();
+        let records = backend.records.lock().unwrap();
+        assert_eq!(records.inputs.len(), 1);
+        assert_eq!(
+            records.inputs[0][10], edge,
+            "byte 7 的 bit(值 {:#04x})应映射到 Edge 位 {:#04x}——位序≠物理序",
+            bit, edge
+        );
+    }
+}
+
+#[test]
+fn four_paddles_are_independent_and_release_clears_them() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+
+    let mut f = [0u8; 32];
+    f[0] = 0x04;
+    f[7] = 0x3C; // bits 2–5 全按下 = M1+M2+M3+M4
+    relay.handle_vendor(&f).unwrap();
+    let records = backend.records.lock().unwrap();
+    assert_eq!(
+        records.inputs[0][10], 0xF0,
+        "四键齐按 = 四个 Edge 位,互不串键"
+    );
+    assert_eq!(records.inputs[0][9], 0x00, "不溢出到其他按钮字节");
+
+    // byte 7 的 bits 6/7(macOS 材料称 M5/M6;Apex 4 只有 4 个物理背键,
+    // 笔记 08 #2 未验证是否恒 0)即使置位也不映射
+    drop(records);
+    f[7] = 0xFC;
+    relay.handle_vendor(&f).unwrap();
+    let records = backend.records.lock().unwrap();
+    assert_eq!(records.inputs[1][10], 0xF0, "bits 6/7 不产生任何 Edge 位");
+
+    // 松开即清(无粘键);Home 与背键共用 byte 10 互不干扰
+    drop(records);
+    f[7] = 0x00;
+    f[8] = 0x08; // Home
+    relay.handle_vendor(&f).unwrap();
+    let records = backend.records.lock().unwrap();
+    assert_eq!(
+        records.inputs[2][10], 0x01,
+        "松开全部背键后 byte 10 只剩 PS(Home)"
+    );
 }
 
 #[test]
@@ -246,7 +318,10 @@ fn tolerates_power_on_window_of_replies_and_silence() {
     let inputs = backend.records.lock().unwrap().inputs.clone();
     assert_eq!(inputs.len(), 1, "不丢后续输入");
     assert_eq!(inputs[0][7], 0x00, "首份流式报文序号从 0 起");
-    assert_eq!(inputs[0][10], 0x01, "Home 正常映射(状态未被垃圾帧破坏)");
+    assert_eq!(
+        inputs[0][10], 0xC1,
+        "Home 与背键 M1/M4 正常映射(状态未被垃圾帧破坏)"
+    );
 }
 
 // ---------------------------------------------------------------------------
