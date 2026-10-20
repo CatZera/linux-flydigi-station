@@ -150,6 +150,18 @@ impl ParcelAssembler {
         self.parcels.keys().copied().next()
     }
 
+    /// 首 parcel 的 10 字节数据(即 blob 头 `blob[0..10]`)。
+    ///
+    /// 仅当目前最小序号是 0 或 1 时返回——任一序号口径下,这两者都是
+    /// 首 parcel;更大的序号说明承载 blob 头的 parcel 还没到,此时
+    /// 不能拿中间 parcel 的数据当头去推导包数。
+    pub fn first_parcel_data(&self) -> Option<&[u8; PARCEL_PAYLOAD_LEN]> {
+        match self.min_index() {
+            Some(0 | 1) => self.parcels.values().next(),
+            _ => None,
+        }
+    }
+
     /// 是否恰好覆盖 `expected` 个连续序号。
     pub fn is_complete(&self, expected: usize) -> bool {
         self.assemble(expected).is_some()
