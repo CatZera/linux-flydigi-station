@@ -77,7 +77,7 @@ fn run_relay_session(mut vendor: File, backend: &DevUhidBackend) -> io::Result<(
             // Ok(false)= 读端关闭;Err = 拔线(ENODEV)等——都结束会话
             otherwise => break otherwise.map(|_| ()),
         }
-        relay.pump_uhid()?;
+        relay.pump_uhid(&mut vendor)?;
         thread::sleep(RELAY_TICK);
     };
 
