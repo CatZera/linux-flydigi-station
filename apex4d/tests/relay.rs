@@ -3,6 +3,7 @@
 
 mod common;
 
+use apex4_protocol::calibration::ImuConfig;
 use apex4_protocol::dualsense::report_descriptor;
 use apex4d::relay::Relay;
 use common::FakeUhidBackend;
@@ -153,7 +154,13 @@ fn rejects_unknown_get_report_with_einval_and_acks_set_report() {
 #[test]
 fn relays_vendor_frame_into_the_exact_ds_input_report() {
     let backend = FakeUhidBackend::default();
-    let mut relay = Relay::new(&backend).unwrap();
+    // 时钟注入让时间戳确定:t0=0,第一帧 1s,第二帧 2s
+    let mut relay = Relay::with(
+        &backend,
+        step_clock(vec![0, 1_000_000, 2_000_000]),
+        ImuConfig::default(),
+    )
+    .unwrap();
 
     relay.handle_vendor(&vendor_frame()).unwrap();
 
@@ -172,6 +179,13 @@ fn relays_vendor_frame_into_the_exact_ds_input_report() {
     expected[8] = 0xA0; // hat=N(Up)+cross(A键)|triangle(Y键);本帧未按 X(square)
     expected[9] = 0x8D; // L1(LB)|L2(模拟>0)|R2(数字按下)|R3
     expected[10] = 0x01; // PS(Home,vendor byte8 bit3)
+    // IMU(工单 04):本帧 gyro raw 全零 → 物理量 0 → DS 0;
+    // accel raw (0,0,800) ≈ 平放,DS raw (−63, 8137, 1000)
+    // (期望值由参考实现独立运行得出;布局 DS X←−padX、Y←padZ、Z←padY)
+    expected[16..22].copy_from_slice(&[0, 0, 0, 0, 0, 0]);
+    expected[22..28].copy_from_slice(&[0xC1, 0xFF, 0xC9, 0x1F, 0xE8, 0x03]);
+    // 时间戳 = (1_000_000 − 0) µs × 3 = 3_000_000(⅓ µs 单位)
+    expected[28..32].copy_from_slice(&3_000_000u32.to_le_bytes());
     expected[33] = 0x80; // 触摸点无接触
     expected[37] = 0x80;
     expected[53] = 0x2A; // 电量满格
@@ -182,6 +196,93 @@ fn relays_vendor_frame_into_the_exact_ds_input_report() {
     drop(records);
     relay.handle_vendor(&vendor_frame()).unwrap();
     assert_eq!(backend.records.lock().unwrap().inputs[1][7], 0x01);
+}
+
+// ---------------------------------------------------------------------------
+// IMU 校准中继(工单 04):合成 vendor 报文 → DS 报文 16..28 字节 + 时间戳
+// ---------------------------------------------------------------------------
+
+/// 合成只带 IMU 字段的 vendor 输入帧(布局同 protocol 侧金样本):
+/// accel [11:17] 三个 int16 LE;gyro pitch [26:27]、roll [29:30]、
+/// yaw 低半 [18] 高半 [20]。
+fn imu_vendor_frame(pitch: i16, yaw: i16, roll: i16, accel: [i16; 3]) -> [u8; 32] {
+    let mut f = [0u8; 32];
+    f[0] = 0x04;
+    f[11..13].copy_from_slice(&accel[0].to_le_bytes());
+    f[13..15].copy_from_slice(&accel[1].to_le_bytes());
+    f[15..17].copy_from_slice(&accel[2].to_le_bytes());
+    f[18] = yaw.to_le_bytes()[0];
+    f[20] = yaw.to_le_bytes()[1];
+    f[26..28].copy_from_slice(&pitch.to_le_bytes());
+    f[29..31].copy_from_slice(&roll.to_le_bytes());
+    f
+}
+
+/// 序列时钟(时间边界替身):按调用次序弹出给定的 monotonic µs 值。
+fn step_clock(steps: Vec<u64>) -> impl FnMut() -> u64 {
+    let mut steps = steps.into_iter();
+    move || steps.next().unwrap_or(0)
+}
+
+#[test]
+fn relays_calibrated_imu_into_ds_report_fields() {
+    // 期望字节来自参考实现(legacy.py Reading → apex4-ds5 映射)独立
+    // 运行的输出,整条链:pad raw → deg/s 与 g → DS raw(gyro ≈16.4
+    // raw/deg/s、accel ≈8192 raw/g,从中性 0x05 blob 推导)。
+    let backend = FakeUhidBackend::default();
+    // 时钟:创建 t0=1s,第一帧 1.5s,第二帧 2.5s
+    let mut relay = Relay::with(
+        &backend,
+        step_clock(vec![1_000_000, 1_500_000, 2_500_000]),
+        ImuConfig::default(),
+    )
+    .unwrap();
+
+    relay
+        .handle_vendor(&imu_vendor_frame(1000, -500, 1000, [872, 705, -1]))
+        .unwrap();
+
+    let inputs = backend.records.lock().unwrap().inputs.clone();
+    assert_eq!(inputs.len(), 1);
+    let report = &inputs[0];
+    // gyro = (6179, −3271, −1867) raw(roll 默认符号 −1)
+    assert_eq!(&report[16..22], &[0x23, 0x18, 0x39, 0xF3, 0xB5, 0xF8]);
+    // accel = (−9086, −145, 8194) raw:DS X ← −pad X、DS Y ← pad Z、DS Z ← pad Y
+    assert_eq!(&report[22..28], &[0x82, 0xDC, 0x6F, 0xFF, 0x02, 0x20]);
+    // 时间戳单位 ⅓ µs:(1_500_000 − 1_000_000) µs × 3 = 1_500_000
+    assert_eq!(&report[28..32], &1_500_000u32.to_le_bytes());
+
+    // 时间戳随真实流逝推进(不是常数):第二帧 elapsed 1_500_000 µs × 3
+    relay
+        .handle_vendor(&imu_vendor_frame(0, 0, 0, [0, -2, 805]))
+        .unwrap();
+    let report = &backend.records.lock().unwrap().inputs[1];
+    assert_eq!(&report[28..32], &4_500_000u32.to_le_bytes());
+}
+
+#[test]
+fn roll_sign_runtime_config_flips_gyro_polarity_at_the_relay() {
+    // roll 符号是运行时配置项(ImuConfig 传入,工单 08 的配置档接这里):
+    // 默认 −1,翻成 +1 只有第三根陀螺仪轴变号(−1867 → +1867)。
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::with(
+        &backend,
+        step_clock(vec![0, 0]),
+        ImuConfig { roll_sign: 1.0 },
+    )
+    .unwrap();
+
+    relay
+        .handle_vendor(&imu_vendor_frame(1000, -500, 1000, [872, 705, -1]))
+        .unwrap();
+
+    let report = backend.records.lock().unwrap().inputs[0].clone();
+    assert_eq!(&report[20..22], &1867i16.to_le_bytes(), "roll raw 翻号");
+    assert_eq!(
+        &report[16..20],
+        &[0x23, 0x18, 0x39, 0xF3],
+        "pitch/yaw 两轴不受影响"
+    );
 }
 
 #[test]

@@ -2,15 +2,19 @@
 //!
 //! [`Relay`] 持有一个经 [`UhidBackend`](crate::uhid::UhidBackend) 创建的
 //! 虚拟设备,把 vendor 接口 report 0x04 的基础输入(按钮/摇杆/线性扳机/
-//! Home)实时映射进 DualSense 输入报文;同时应答内核 probe 期的
-//! feature report 读取(hid-playstation 靠它完成绑定)。
-//! IMU 校准中继是工单 04、背键 P1–P4 是工单 05、rumble 转发是工单 06,
-//! 都在这条管线上续。
+//! Home)与六轴 IMU(校准链见 [`apex4_protocol::calibration`])实时映射
+//! 进 DualSense 输入报文;同时应答内核 probe 期的 feature report 读取
+//! (hid-playstation 靠它完成绑定)。背键 P1–P4 是工单 05、rumble 转发
+//! 是工单 06,都在这条管线上续。
 
 use std::io;
+use std::time::Instant;
 
+use apex4_protocol::calibration::{
+    DsCalibration, ImuConfig, ds_calibration, pad_to_physical, physical_to_ds,
+};
 use apex4_protocol::dualsense::{self, DsInputState, product_id_dualsense_edge, sony_vendor_id};
-use apex4_protocol::vendor_input::{decode_input, is_command_reply};
+use apex4_protocol::vendor_input::{VendorInput, decode_input, is_command_reply};
 
 use crate::uhid::{UhidBackend, UhidDevice, UhidEvent, VirtualDeviceParams};
 
@@ -21,12 +25,34 @@ pub const DEVICE_NAME: &str = "Apex 4 (DualSense Edge)";
 pub struct Relay {
     device: Box<dyn UhidDevice>,
     state: DsInputState,
+    /// IMU 换算配置(roll 符号等,工单 08 的配置档从这里进)。
+    imu: ImuConfig,
+    /// DS 侧换算因子——从本会话服务给内核的同一份 0x05 blob 推导,
+    /// 中继的传感器 raw 与内核/SDL 读到的尺度才成对。
+    ds_cal: DsCalibration,
+    /// 单调时钟(µs),传感器时间戳与测试注入的边界。
+    clock: Box<dyn FnMut() -> u64>,
+    /// 时间戳零点:会话创建时的时钟读数。
+    t0_us: u64,
 }
 
 impl Relay {
     /// 创建虚拟 DualSense Edge(内核 hid-playstation 只凭 product id
     /// `0x0DF2` 认 Edge;描述符沿用普通 DualSense 的真机 289 字节)。
+    ///
+    /// 默认配置:真实单调时钟 + [`ImuConfig::default`](roll 符号 −1)。
     pub fn new(backend: &dyn UhidBackend) -> io::Result<Self> {
+        let start = Instant::now();
+        let clock = move || start.elapsed().as_micros() as u64;
+        Self::with(backend, clock, ImuConfig::default())
+    }
+
+    /// 全注入构造(测试注入时钟;工单 08 的配置档载入后经此传入 IMU 配置)。
+    pub fn with(
+        backend: &dyn UhidBackend,
+        clock: impl FnMut() -> u64 + 'static,
+        imu: ImuConfig,
+    ) -> io::Result<Self> {
         let params = VirtualDeviceParams {
             name: DEVICE_NAME.to_string(),
             vendor: sony_vendor_id(),
@@ -34,9 +60,15 @@ impl Relay {
             report_descriptor: dualsense::report_descriptor(),
         };
         let device = backend.create(&params)?;
+        let mut clock = Box::new(clock);
+        let t0_us = clock();
         Ok(Self {
             device,
             state: DsInputState::neutral(),
+            imu,
+            ds_cal: ds_calibration(),
+            clock,
+            t0_us,
         })
     }
 
@@ -51,7 +83,11 @@ impl Relay {
         let Some(input) = decode_input(data) else {
             return Ok(());
         };
-        apply_vendor_input(&input, &mut self.state);
+        // 传感器时间戳单位 ⅓ µs(内核把增量除以 3);零点=会话创建,
+        // 留 0 会让 motion 设备看起来死了,因子错则积分量全错缩放。
+        let elapsed_us = (self.clock)().wrapping_sub(self.t0_us);
+        let timestamp = elapsed_us.wrapping_mul(3) as u32;
+        apply_vendor_input(&input, &mut self.state, &self.imu, &self.ds_cal, timestamp);
         let report = self.state.pack();
         self.device.send_input(&report)
     }
@@ -111,8 +147,16 @@ impl Relay {
 /// 摇杆:vendor 值 0..255、中心 0x7f;DualSense 中心 0x80——两半分别
 /// 缩放让静止位精确落 0x80(参考实现 padin.stick 的实测教训:本 pad
 /// 静止恰在范围中点下一格,单一线性映射会差半格,游戏里是慢性漂移)。
-/// 背键与 IMU 字段归工单 04/05,此处保持不动。
-fn apply_vendor_input(input: &apex4_protocol::vendor_input::VendorInput, state: &mut DsInputState) {
+/// IMU:pad raw → 物理单位 → DS raw(校准常数与轴映射照抄参考实现,
+/// 详 [`apex4_protocol::calibration`]),时间戳由调用方喂(⅓ µs)。
+/// 背键 M1..M4 → Edge bits 是工单 05。
+fn apply_vendor_input(
+    input: &VendorInput,
+    state: &mut DsInputState,
+    imu: &ImuConfig,
+    ds_cal: &DsCalibration,
+    timestamp: u32,
+) {
     use apex4_protocol::dualsense as ds;
 
     state.left = (
@@ -144,6 +188,11 @@ fn apply_vendor_input(input: &apex4_protocol::vendor_input::VendorInput, state: 
         | u8::from(input.r3) * ds::R3;
     // Home 走 PS 位;背键 M1..M4 → Edge bits 是工单 05
     state.buttons2 = u8::from(input.home) * ds::PS_HOME;
+
+    let raw = physical_to_ds(&pad_to_physical(input, imu), ds_cal);
+    state.gyro = raw.gyro;
+    state.accel = raw.accel;
+    state.sensor_timestamp = timestamp;
 }
 
 /// vendor 摇杆值(0..255、静止 0x7f)重定中心到 DualSense 的 0x80:
