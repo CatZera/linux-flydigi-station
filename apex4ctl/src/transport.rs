@@ -228,13 +228,14 @@ impl CommandTransport for HidrawTransport {
         // 其余命令按字面回显等。
         let is_data_parcel = command.len() == PARCEL_FRAME_LEN && command[12] == SPECIFY_CONFIG_ID;
         let cmd = self.write_command(command)?;
-        self.wait_for_reply(&format!("命令 {cmd:#04x}"), move |frame| {
-            match command_echo(frame) {
+        self.wait_for_reply(
+            &format!("命令 {cmd:#04x}"),
+            move |frame| match command_echo(frame) {
                 Some(echo) if is_data_parcel => is_write_ack_echo(echo),
                 Some(echo) => echo == cmd,
                 None => false,
-            }
-        })
+            },
+        )
     }
 
     fn send(&mut self, command: &[u8]) -> io::Result<()> {
