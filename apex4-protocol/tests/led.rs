@@ -5,7 +5,7 @@
 //! (`ConvertLedConfigToBean` 的 k2 编码)。期望值全部为独立字面量,
 //! 不用与实现相同的方式重算。
 
-use apex4_protocol::led::{LED_BLOB_LEN, LedEffect, LedMode, Rgb};
+use apex4_protocol::led::{LED_BLOB_LEN, LedEffect, LedEncodeError, LedMode, Rgb};
 
 /// 头部 20 字节的期望值按笔记 06 §2 的表逐字节写出(On 模式:
 /// loopEnd 0,speed 50,brightness 50,rgb_num 4,mode 5,reserved 全 FF)。
@@ -136,4 +136,119 @@ fn default_copies_the_factory_profile_loop_and_colours() {
     // 组 3(最后一个激活组)同样填充;组 4 起全黑
     assert_eq!(&blob[110..113], &[0, 0, 100], "组 3 单元 0 = 蓝");
     assert_eq!(&blob[440..470], &[0; 30], "组 14 全黑");
+}
+
+/// 颜色数约束(Space Station UI,MP §12):Gradient 2–5、Breath 1–5、
+/// On 1、Default/Close 0。构造不出的组合宁可报错,不猜布局。
+#[test]
+fn colour_counts_outside_the_mode_rules_are_errors_not_guesses() {
+    let base = |mode, colors| LedEffect {
+        mode,
+        colors,
+        speed: 50,
+        brightness: 50,
+    };
+    let red = || Rgb::from_rgb8(0xff, 0x00, 0x00);
+
+    // Gradient 1 色 / 6 色:越界
+    assert_eq!(
+        base(LedMode::Gradient, vec![red()]).to_blob(),
+        Err(LedEncodeError::ColorCount {
+            mode: LedMode::Gradient,
+            got: 1
+        })
+    );
+    assert_eq!(
+        base(LedMode::Gradient, vec![red(); 6]).to_blob(),
+        Err(LedEncodeError::ColorCount {
+            mode: LedMode::Gradient,
+            got: 6
+        })
+    );
+    // Breath 6 色:越界
+    assert_eq!(
+        base(LedMode::Breath, vec![red(); 6]).to_blob(),
+        Err(LedEncodeError::ColorCount {
+            mode: LedMode::Breath,
+            got: 6
+        })
+    );
+    // On 0 色 / 2 色
+    assert_eq!(
+        base(LedMode::On, vec![]).to_blob(),
+        Err(LedEncodeError::ColorCount {
+            mode: LedMode::On,
+            got: 0
+        })
+    );
+    assert_eq!(
+        base(LedMode::On, vec![red(), red()]).to_blob(),
+        Err(LedEncodeError::ColorCount {
+            mode: LedMode::On,
+            got: 2
+        })
+    );
+    // Close/Default 不接受颜色
+    assert_eq!(
+        base(LedMode::Close, vec![red()]).to_blob(),
+        Err(LedEncodeError::ColorCount {
+            mode: LedMode::Close,
+            got: 1
+        })
+    );
+    assert_eq!(
+        base(LedMode::Default, vec![red()]).to_blob(),
+        Err(LedEncodeError::ColorCount {
+            mode: LedMode::Default,
+            got: 1
+        })
+    );
+}
+
+/// speed/brightness 是 0–100 的单字节百分比字段,越界报错。
+#[test]
+fn speed_and_brightness_out_of_range_are_errors() {
+    let mut effect = LedEffect {
+        mode: LedMode::On,
+        colors: vec![Rgb::from_rgb8(0xff, 0x00, 0x00)],
+        speed: 101,
+        brightness: 50,
+    };
+    assert_eq!(
+        effect.to_blob(),
+        Err(LedEncodeError::ValueOutOfRange {
+            field: "speed",
+            got: 101
+        })
+    );
+    effect.speed = 50;
+    effect.brightness = 200;
+    assert_eq!(
+        effect.to_blob(),
+        Err(LedEncodeError::ValueOutOfRange {
+            field: "brightness",
+            got: 200
+        })
+    );
+    // 0 与 100 都是合法端点
+    effect.brightness = 0;
+    assert!(effect.to_blob().is_ok());
+    effect.speed = 100;
+    effect.brightness = 100;
+    assert!(effect.to_blob().is_ok());
+}
+
+/// 8 位 sRGB → 百分比换算照抄参考实现 `Unit(rgb8:)` 的截断除法
+/// `Int(c) * 100 / 255`;直接百分比构造超 100 截到 100。
+#[test]
+fn rgb8_scaling_and_percent_clamp_match_the_reference() {
+    assert_eq!(
+        Rgb::from_rgb8(0xff, 0x00, 0x00),
+        Rgb::from_percent(100, 0, 0)
+    );
+    // 0x7F = 127 → 12700/255 = 49(截断)
+    assert_eq!(Rgb::from_rgb8(0x7f, 0, 0), Rgb::from_percent(49, 0, 0));
+    // 0x80 = 128 → 12800/255 = 50(截断)
+    assert_eq!(Rgb::from_rgb8(0x80, 0, 0), Rgb::from_percent(50, 0, 0));
+    assert_eq!(Rgb::from_percent(150, 0, 0), Rgb::from_percent(100, 0, 0));
 }
