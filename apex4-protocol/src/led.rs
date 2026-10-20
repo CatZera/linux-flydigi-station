@@ -238,3 +238,65 @@ impl LedEffect {
         units
     }
 }
+
+// ---------------------------------------------------------------------------
+// 分块写传输:05 E7 start + 05 33 data。
+// ---------------------------------------------------------------------------
+
+/// 每个 parcel 承载的 blob 字节数。
+pub const LED_PARCEL_LEN: usize = 10;
+
+/// 500 B LED blob 的 parcel 数。
+pub const LED_PARCEL_COUNT: usize = LED_BLOB_LEN / LED_PARCEL_LEN;
+
+/// 编码写 start 帧:`05 E7 <cfgId> <N>` 零填充至 14 字节。
+///
+/// `cfgId` 0..3 = 4 个手柄槽(4..7 是 NS 模式 profile);`parcel_count`
+/// 是即将发送的 parcel 总数(500 B blob = 50)。帧长与参考实现一致
+/// (`writeParcels` 的 header 同为 14 字节,短写在部分方言下被忽略)。
+pub fn encode_led_write_start(
+    cfg_id: u8,
+    parcel_count: u8,
+) -> [u8; crate::command::PARCEL_FRAME_LEN] {
+    let mut frame = [0u8; crate::command::PARCEL_FRAME_LEN];
+    frame[0] = crate::command::CMD_REPORT_ID;
+    frame[1] = crate::command::CMD_WRITE_LED_START;
+    frame[2] = cfg_id;
+    frame[3] = parcel_count;
+    frame
+}
+
+/// 编码一个数据 parcel 帧:`05 33 <10 B> A0 <idx>`。
+///
+/// `index` 是 **0-based** 发送序号(参考实现 `UInt8(i)`);固件 ack 里
+/// 回的序号是 1-based,相差 1,由 [`parse_led_write_ack`] 的调用方核对。
+pub fn encode_led_parcel(
+    index: u8,
+    data: &[u8; LED_PARCEL_LEN],
+) -> [u8; crate::command::PARCEL_FRAME_LEN] {
+    let mut frame = [0u8; crate::command::PARCEL_FRAME_LEN];
+    frame[0] = crate::command::CMD_REPORT_ID;
+    frame[1] = crate::command::CMD_WRITE_LED_DATA;
+    frame[2..12].copy_from_slice(data);
+    frame[12] = crate::command::SPECIFY_CONFIG_ID;
+    frame[13] = index;
+    frame
+}
+
+/// 解码一条 LED/config 分块写 ack:返回 `r[3]` 的 parcel 序号。
+///
+/// - 头包 ack 为 `0xFF`;
+/// - 数据 parcel ack 是 **1-based** 序号(实测 2026-09-01,fw 6.8.3.0,
+///   DInput;笔记 06 §1);
+/// - 回显不属于写应答族(或不是输入帧)时返回 `None`。
+pub fn parse_led_write_ack(reply: &[u8]) -> Option<u8> {
+    let echo = crate::command::command_echo(reply)?;
+    if !crate::command::is_write_ack_echo(echo) {
+        return None;
+    }
+    Some(reply[LED_ACK_INDEX_OFFSET])
+}
+
+/// 写 ack 里 parcel 序号所在的输入帧偏移(笔记 06 §1:DInput 的 ack 在
+/// `r[3]`;对照 E5 读 parcel 的序号同样在 r[3]、数据在 r[5..14])。
+pub const LED_ACK_INDEX_OFFSET: usize = 3;

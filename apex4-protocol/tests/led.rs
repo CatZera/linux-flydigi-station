@@ -252,3 +252,107 @@ fn rgb8_scaling_and_percent_clamp_match_the_reference() {
     assert_eq!(Rgb::from_rgb8(0x80, 0, 0), Rgb::from_percent(50, 0, 0));
     assert_eq!(Rgb::from_percent(150, 0, 0), Rgb::from_percent(100, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// 分块写传输:05 E7 start + 05 33 data,ack 索引 1-based、头包 0xFF。
+// 帧形态照抄参考实现 Framing.swift `DInput.writeParcels`:start 与 data
+// 都是 14 字节零填充(短写在部分方言下被固件忽略)。
+// ---------------------------------------------------------------------------
+
+use apex4_protocol::command::{
+    CMD_READ_LED_BLOB, CMD_WRITE_LED_DATA, CMD_WRITE_LED_START, PARCEL_FRAME_LEN,
+    SPECIFY_CONFIG_ID, is_write_ack_echo,
+};
+use apex4_protocol::led::{encode_led_parcel, encode_led_write_start, parse_led_write_ack};
+
+/// start 帧:`05 E7 <cfgId> <N>` 零填充至 14 字节(参考实现的 header 同长)。
+#[test]
+fn write_start_frame_is_05_e7_cfgid_n_padded_to_14_bytes() {
+    let frame = encode_led_write_start(0, 50);
+    assert_eq!(frame.len(), PARCEL_FRAME_LEN);
+    assert_eq!(
+        frame,
+        [0x05, 0xe7, 0x00, 0x32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    // 槽 2、50 parcel:cfgId 跟在 E7 后、N 跟在 cfgId 后(LED 与 config 的
+    // 参数序不同:config 是 `05 EA <N> A0 <cfgId>`,照抄不混用)
+    assert_eq!(
+        encode_led_write_start(2, 50),
+        [0x05, 0xe7, 0x02, 0x32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+}
+
+/// data 帧:`05 33 <10 B> A0 <idx>`,idx 是 0-based 发送序号
+/// (ack 里的 1-based 是固件应答侧的约定,两者差 1)。
+#[test]
+fn write_parcel_frame_carries_10_bytes_then_a0_then_zero_based_index() {
+    let data = [0x00, 0x02, 0x00, 0x00, 0x00, 0x32, 0x32, 0x04, 0x05, 0xff];
+    let frame = encode_led_parcel(0, &data);
+    assert_eq!(frame.len(), PARCEL_FRAME_LEN);
+    assert_eq!(frame[0], 0x05);
+    assert_eq!(frame[1], CMD_WRITE_LED_DATA);
+    assert_eq!(&frame[2..12], &data);
+    assert_eq!(frame[12], SPECIFY_CONFIG_ID);
+    assert_eq!(frame[13], 0, "发送侧 idx 0-based");
+
+    let next = encode_led_parcel(1, &[0xff; 10]);
+    assert_eq!(next[13], 1, "第二块 idx = 1");
+}
+
+/// 写应答判别:echo 属于写应答族 {234, 231, 51}(笔记 06 §4,DInput 实测),
+/// r[3] 是 1-based parcel 序号,头包 ack 为 0xFF。
+#[test]
+fn write_ack_yields_the_one_based_parcel_index_or_ff_header() {
+    let mut header_ack = [0u8; 32];
+    header_ack[0] = 0x04;
+    header_ack[15] = 0xe7; // echo 231
+    header_ack[3] = 0xff; // 头包 ack
+    assert_eq!(parse_led_write_ack(&header_ack), Some(0xff));
+
+    let mut parcel5 = header_ack;
+    parcel5[3] = 5;
+    assert_eq!(
+        parse_led_write_ack(&parcel5),
+        Some(5),
+        "1-based 序号原样给出"
+    );
+
+    // echo 51(0x33)/234(0xEA)同属写应答族(config 分块共用同一族)
+    let mut echo51 = header_ack;
+    echo51[15] = 51;
+    assert_eq!(parse_led_write_ack(&echo51), Some(0xff));
+    let mut echo234 = header_ack;
+    echo234[15] = 234;
+    assert_eq!(parse_led_write_ack(&echo234), Some(0xff));
+
+    // 普通输入帧(byte 15 不在回显集合)与读应答(229)都不是写应答
+    let mut plain = [0u8; 32];
+    plain[0] = 0x04;
+    plain[15] = 0x1a;
+    assert_eq!(parse_led_write_ack(&plain), None);
+    let mut read_reply = [0u8; 32];
+    read_reply[0] = 0x04;
+    read_reply[15] = 229;
+    assert_eq!(
+        parse_led_write_ack(&read_reply),
+        None,
+        "E5 读 parcel 不是写 ack"
+    );
+    // 短帧一概拒绝
+    assert_eq!(parse_led_write_ack(&header_ack[..31]), None);
+}
+
+/// 照抄守卫:写应答族与读/写命令 id 与参考实现 DInput.Cmd 逐字一致。
+#[test]
+fn led_wire_constants_match_reference_verbatim() {
+    assert_eq!(CMD_READ_LED_BLOB, 229, "0xE5");
+    assert_eq!(CMD_WRITE_LED_START, 231, "0xE7");
+    assert_eq!(CMD_WRITE_LED_DATA, 51, "0x33");
+    assert_eq!(PARCEL_FRAME_LEN, 14);
+    assert_eq!(SPECIFY_CONFIG_ID, 0xa0);
+    for echo in [234u8, 231, 51] {
+        assert!(is_write_ack_echo(echo), "{echo} 必须在写应答族里");
+    }
+    assert!(!is_write_ack_echo(229), "E5 读应答不在写应答族");
+    assert!(!is_write_ack_echo(236), "236 设备信息不在写应答族");
+}
