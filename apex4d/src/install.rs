@@ -36,3 +36,26 @@ const BIN_PLACEHOLDER: &str = "@BIN@";
 pub fn systemd_unit(exec: &str) -> String {
     include_str!("../assets/apex4d.service").replace(BIN_PLACEHOLDER, exec)
 }
+
+/// 写用户侧两份文件(无需 root):`<config_home>/systemd/user/` 下的
+/// 服务单元与 `<config_home>/environment.d/` 下的 SDL 隐身配置。
+///
+/// 幂等:同名覆盖、隐身配置不产生副本——重装/升级不破坏授权与自启。
+/// 返回写出的路径(顺序:服务单元、隐身配置)。
+pub fn install_user_files(config_home: &Path, exec: &str) -> io::Result<Vec<PathBuf>> {
+    let unit_dir = config_home.join("systemd/user");
+    fs::create_dir_all(&unit_dir)?;
+    let unit = unit_dir.join(SERVICE_NAME);
+    fs::write(&unit, systemd_unit(exec))?;
+    let hide_conf = crate::hide::ensure_hidden(&config_home.join("environment.d"))?;
+    Ok(vec![unit, hide_conf])
+}
+
+/// 把 udev 规则暂存到数据目录,供需要 root 的 `sudo cp` 使用
+/// (安装里唯一需要提权的一步,由用户照 fish 指引自己执行)。
+pub fn stage_udev_rule(data_home: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(data_home)?;
+    let staged = data_home.join(UDEV_RULES_NAME);
+    fs::write(&staged, udev_rules())?;
+    Ok(staged)
+}
