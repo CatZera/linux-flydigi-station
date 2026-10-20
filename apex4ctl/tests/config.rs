@@ -697,3 +697,141 @@ fn restore_addresses_the_requested_slot_in_every_frame() {
     assert_eq!(sent[2][4], 2, "05 EA 帧的 cfgId(第 5 字节)");
     assert_eq!(sent[82][2], 2, "05 E7 帧的 cfgId(第 3 字节)");
 }
+
+// ---------------------------------------------------------------------------
+// 工单 12:门禁与往返。--yes 是 config 写的确认门;无差异不写;
+// 布局冲突硬拒绝;dump → restore → 再 dump 字节一致(验收 4 的
+// 接缝侧:FakeTransport 脚本化应答,写帧与读回都走真实路径)。
+// ---------------------------------------------------------------------------
+
+/// 无 --yes:只做 diff 读(2 条命令),一个写帧都不发,输出明说。
+#[test]
+fn restore_without_yes_shows_the_diff_but_writes_nothing() {
+    let (target_config, target_led) = modified_target();
+
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&golden_config_blob(), 235, 0));
+    fake.react(229, parcel_frames(&factory_led_blob(), 229, 0));
+
+    let output = run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&target_config, &target_led, 0),
+            slot: 0,
+            yes: false,
+            factory: false,
+        },
+    )
+    .expect("无 --yes 是合法的 dry-run,不是错误");
+
+    let sent = fake.sent();
+    assert_eq!(
+        sent,
+        vec![
+            encode_command_frame(235, &[0]).to_vec(),
+            encode_command_frame(229, &[0]).to_vec(),
+        ],
+        "只允许 diff 读的两条命令,一个写帧都不发"
+    );
+    for expected in ["未写入", "--yes", "3 处"] {
+        assert!(
+            output.contains(expected),
+            "输出缺少 {expected:?}:\n{output}"
+        );
+    }
+}
+
+/// 当前与备份一致(仅 dataVersion 不同):--yes 也不写。
+#[test]
+fn restore_of_the_identical_state_is_a_noop_even_with_yes() {
+    let mut target = golden_config_blob();
+    target[CONFIG_DATA_VERSION_OFFSET] ^= 0xff; // 仅 dataVersion 不同
+    let target_led = factory_led_blob();
+
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&golden_config_blob(), 235, 0));
+    fake.react(229, parcel_frames(&factory_led_blob(), 229, 0));
+
+    let output = run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&target, &target_led, 0),
+            slot: 0,
+            yes: true,
+            factory: false,
+        },
+    )
+    .expect("一致状态是合法的 no-op");
+
+    assert_eq!(fake.sent().len(), 2, "只读不写");
+    assert!(
+        output.contains("无需写入"),
+        "输出要说清没有写入的必要:\n{output}"
+    );
+}
+
+/// 布局版本冲突(v3.0 设备 vs v3.1 备份):硬拒绝,--yes 不放行。
+#[test]
+fn layout_conflict_is_refused_even_with_yes() {
+    let mut v31_target = vec![0xEEu8; 840];
+    v31_target[..790].copy_from_slice(&golden_config_blob());
+
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&golden_config_blob(), 235, 0));
+    fake.react(229, parcel_frames(&factory_led_blob(), 229, 0));
+
+    let err = run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&v31_target, &factory_led_blob(), 0),
+            slot: 0,
+            yes: true,
+            factory: false,
+        },
+    )
+    .expect_err("v3.1 备份写 v3.0 设备必须拒绝");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("拒绝"), "{}", err.to_string());
+    assert_eq!(fake.sent().len(), 2, "只读不写");
+}
+
+/// 验收 4:dump → restore → 再 dump,790B + 500B 逐字节一致。
+/// 三段脚本:基线设备(有目标配置)dump 出备份;当前设备(旧配置)
+/// restore 写入;同一设备再 dump,文件字节与第一次完全一致。
+#[test]
+fn dump_restore_dump_round_trip_is_byte_identical() {
+    let (target_config, target_led) = modified_target();
+    let current_config = golden_config_blob();
+    let current_led = factory_led_blob();
+
+    // 第一段:基线设备 dump 出备份文件(与 run_config_dump 的导出路径)
+    let mut baseline = FakeTransport::new();
+    dump_script(&mut baseline, &target_config, &target_led);
+    let file1 = run_config_dump(&mut baseline, 0, 1_769_000_000)
+        .expect("基线 dump 必须成功")
+        .file_bytes;
+
+    // 第二段:当前设备(旧配置)restore 该备份
+    let parsed = parse_dump_file(&file1).expect("导出的文件必须能解析");
+    let mut fake = FakeTransport::new();
+    restore_script(&mut fake, &current_config, &current_led);
+    run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: parsed,
+            slot: 0,
+            yes: true,
+            factory: false,
+        },
+    )
+    .expect("restore 写入必须成功");
+
+    // 第三段:同一设备再 dump——设备状态已是目标(写后读回 B)
+    dump_script(&mut fake, &target_config, &target_led);
+    let file2 = run_config_dump(&mut fake, 0, 1_769_000_000)
+        .expect("恢复后再 dump 必须成功")
+        .file_bytes;
+
+    assert_eq!(file1, file2, "往返后备份文件必须逐字节一致(790B + 500B)");
+}
