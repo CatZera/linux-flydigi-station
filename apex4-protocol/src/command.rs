@@ -38,3 +38,31 @@ pub fn encode_command_frame(cmd: u8, args: &[u8]) -> [u8; COMMAND_FRAME_LEN] {
     }
     frame
 }
+
+/// 是否为 0x04 输入流帧(长度 ≥32 且 report id 为 `0x04`)。
+///
+/// 参考实现 `is_input` 判据(legacy.py L160–L161):应答与普通输入
+/// 都是这一形态,区别只在 byte 15。
+pub fn is_input_report(data: &[u8]) -> bool {
+    data.len() >= MIN_INPUT_REPORT_LEN && data[0] == INPUT_REPORT_ID
+}
+
+/// byte 是否属于已知命令回显集合 `(236, 235, 234, 231, 229, 51, 17)`
+/// (legacy.py L169,实测所得)。
+pub fn is_known_echo(byte: u8) -> bool {
+    matches!(byte, 236 | 235 | 234 | 231 | 229 | 51 | 17)
+}
+
+/// 一帧输入流数据在应答哪条命令;普通输入帧返回 `None`。
+///
+/// 判据只有一条:byte 15 落在已知回显集合里(PROTOCOL.md "Command
+/// channel")。普通输入帧的 byte 15 是加速度计 Z 高字节,偶数帧会
+/// 碰撞进集合——这是协议固有的歧义,参考实现同样接受它;消除歧义
+/// 靠等应答超时重试,不靠二次校验。
+pub fn command_echo(data: &[u8]) -> Option<u8> {
+    if !is_input_report(data) {
+        return None;
+    }
+    let echo = data[ECHO_OFFSET];
+    is_known_echo(echo).then_some(echo)
+}
