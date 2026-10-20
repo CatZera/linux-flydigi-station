@@ -6,4 +6,5 @@
 //! `flydigi-apex4-linux/docs/PROTOCOL.md`,金样本测试逐字取自其原文。
 
 pub mod discovery;
+pub mod dualsense;
 pub mod vendor_input;
