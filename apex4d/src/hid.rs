@@ -12,7 +12,7 @@ use std::path::PathBuf;
 /// 刻意不携带 VID:PID——DInput 模式四个接口共用 `04b4:2412`,
 /// 它不构成任何区分;产品字符串有线/底座不同,同样不可靠。
 /// 匹配依据只有 [`report_descriptor`](Self::report_descriptor)。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HidrawNode {
     /// 节点名,如 `hidraw5`(sysfs 目录名与 /dev 设备名相同)。
     pub name: String,
