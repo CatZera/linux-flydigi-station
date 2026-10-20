@@ -24,7 +24,8 @@ use apex4_protocol::blob::{
     parse_blob_parcel,
 };
 use apex4_protocol::command::{
-    CMD_GET_DEVICE_INFO, DeviceInfo, encode_command_frame, parse_device_info,
+    CMD_FLASH, CMD_GET_DEVICE_INFO, DeviceInfo, FLASH_SUB_RANDOM_ID, FLASH_SUB_SAVE,
+    encode_command_frame, parse_device_info, parse_random_id,
 };
 use apex4_protocol::led::{LED_PARCEL_LEN, encode_led_parcel, encode_led_write_start};
 
@@ -676,4 +677,70 @@ pub fn write_led_blob(
         encode_led_write_start(cfg_id, total as u8),
         parcels,
     )
+}
+
+// ---------------------------------------------------------------------------
+// 保存到 flash(工单 12):`05 50 02` 查随机 id → `05 50 03 <hi> <lo>`。
+// ---------------------------------------------------------------------------
+
+/// `05 50 03` 应答里成功标志所在偏移(`r[5]==1` 成功;笔记 06 §4)。
+const FLASH_SAVE_STATUS_OFFSET: usize = 5;
+
+/// 执行 `config save`(保存到 flash):查当前槽的随机 id(即 config
+/// blob 的 dataVersion),发 `05 50 03 <hi> <lo>`(id = 随机 id + 1,
+/// **BE 主机侧约定**——固件只回显两字节,字节序由主机自洽,笔记 08 #10),
+/// 等应答 `r[5]==1`。
+///
+/// 危险分级:flash 保存 = **二次确认**——第一道确认是写入
+/// (restore/led)时的 `--yes`,本命令的 `--yes` 是二次确认(第二道、最终)。
+/// 无 `--yes` 只解释语义,不发任何字节:**不保存则断电/重启丢失**。
+pub fn run_config_save(
+    transport: &mut dyn CommandTransport,
+    slot: u8,
+    yes: bool,
+) -> io::Result<String> {
+    if !yes {
+        return Ok(
+            "尚未保存到 flash:当前写入的配置(config + LED)在**断电/重启后会丢失**。\n\
+             这是二次确认(第二道,第一道是写入时的 --yes):要把当前配置固化进 flash,\
+             请执行 apex4ctl config save --yes。\n\
+             保存动作会改写 config blob 的 dataVersion(225..226),属预期行为。"
+                .to_string(),
+        );
+    }
+
+    // 查随机 id:05 50 02 <slot> → payload [50, 02, hi, lo, slot] 在 r[3..]
+    let reply = transport.transact_payload_echo(
+        &encode_command_frame(CMD_FLASH, &[FLASH_SUB_RANDOM_ID, slot]),
+        &[CMD_FLASH, FLASH_SUB_RANDOM_ID],
+    )?;
+    let (hi, lo) = parse_random_id(&reply).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "随机 id 应答无法解析(payload 回显不是 50 02 或帧形态不对)",
+        )
+    })?;
+
+    // id = 随机 id + 1(u16 回绕,BE 拆回两字节)
+    let id = (u16::from_be_bytes([hi, lo])).wrapping_add(1);
+    let [save_hi, save_lo] = id.to_be_bytes();
+
+    let reply = transport.transact_payload_echo(
+        &encode_command_frame(CMD_FLASH, &[FLASH_SUB_SAVE, save_hi, save_lo]),
+        &[CMD_FLASH, FLASH_SUB_SAVE],
+    )?;
+    if reply[FLASH_SAVE_STATUS_OFFSET] != 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "保存到 flash 失败:应答状态字节 r[5] = {:#04x}(期望 0x01)",
+                reply[FLASH_SAVE_STATUS_OFFSET]
+            ),
+        ));
+    }
+
+    Ok(format!(
+        "已保存到 flash(随机 id {hi:02x}{lo:02x} → 保存 id {save_hi:02x}{save_lo:02x},\
+         BE 主机侧约定)。\n当前配置(config + LED)自此断电/重启后保持。"
+    ))
 }

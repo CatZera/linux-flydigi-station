@@ -835,3 +835,108 @@ fn dump_restore_dump_round_trip_is_byte_identical() {
 
     assert_eq!(file1, file2, "往返后备份文件必须逐字节一致(790B + 500B)");
 }
+
+// ---------------------------------------------------------------------------
+// 工单 12:保存到 flash(`05 50 02` 查随机 id → `05 50 03 <hi> <lo>`,
+// id = 随机 id + 1,BE 主机侧约定;应答 r[5]==1 为成功,笔记 06 §4)。
+// 危险分级:flash 保存 = 二次确认(第一道是写入时的 --yes)。
+// ---------------------------------------------------------------------------
+
+use apex4ctl::config::run_config_save;
+
+/// `05 50 02 <slot>` 的应答:payload 回显 `[50, 02, hi, lo, cfg]` 在 r[3..]。
+fn random_id_reply(hi: u8, lo: u8, slot: u8) -> Vec<u8> {
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[3] = 0x50;
+    reply[4] = 0x02;
+    reply[5] = hi;
+    reply[6] = lo;
+    reply[7] = slot;
+    reply.to_vec()
+}
+
+/// `05 50 03` 的应答:payload 回显 `[50, 03, ...]`,r[5]==1 成功。
+fn save_reply(status: u8) -> Vec<u8> {
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[3] = 0x50;
+    reply[4] = 0x03;
+    reply[5] = status;
+    reply.to_vec()
+}
+
+/// 无 --yes:一个字节都不发,输出把"断电丢失"与"第二道确认"说清。
+#[test]
+fn save_without_yes_explains_the_power_loss_semantics_and_sends_nothing() {
+    let mut fake = FakeTransport::new();
+
+    let output = run_config_save(&mut fake, 0, false).expect("无 --yes 是合法 dry-run");
+
+    assert!(fake.sent().is_empty(), "一个字节都不该发");
+    for expected in ["断电", "丢失", "二次确认", "--yes"] {
+        assert!(
+            output.contains(expected),
+            "输出缺少 {expected:?}:\n{output}"
+        );
+    }
+}
+
+/// 带 --yes:先 `05 50 02 <slot>` 查随机 id,再 `05 50 03 <hi> <lo>`
+/// 保存,id = 随机 id + 1(BE 约定:0xabcd + 1 = 0xabce)。
+#[test]
+fn save_queries_the_random_id_then_saves_with_id_plus_one() {
+    let mut fake = FakeTransport::new();
+    fake.push_reply(random_id_reply(0xab, 0xcd, 0));
+    fake.push_reply(save_reply(1));
+
+    let output = run_config_save(&mut fake, 0, true).expect("成功保存");
+
+    assert_eq!(
+        fake.sent(),
+        vec![
+            encode_command_frame(0x50, &[0x02, 0]).to_vec(),
+            encode_command_frame(0x50, &[0x03, 0xab, 0xce]).to_vec(),
+        ],
+        "查询帧 05 50 02 <slot>;保存帧 05 50 03 <hi> <lo> = 随机 id+1(BE)"
+    );
+    for expected in ["已保存", "flash", "断电"] {
+        assert!(
+            output.contains(expected),
+            "输出缺少 {expected:?}:\n{output}"
+        );
+    }
+}
+
+/// id 进位:随机 id 0xffff + 1 = 0x0000(u16 回绕,纯主机侧算术)。
+#[test]
+fn save_id_plus_one_wraps_at_u16_boundary() {
+    let mut fake = FakeTransport::new();
+    fake.push_reply(random_id_reply(0xff, 0xff, 3));
+    fake.push_reply(save_reply(1));
+
+    run_config_save(&mut fake, 3, true).expect("回绕 id 同样保存成功");
+
+    assert_eq!(
+        fake.sent()[1],
+        encode_command_frame(0x50, &[0x03, 0x00, 0x00]).to_vec()
+    );
+    assert_eq!(
+        fake.sent()[0][3],
+        3,
+        "查询帧 05 50 02 <slot>,slot 在第 4 字节"
+    );
+}
+
+/// 保存应答 r[5] != 1:失败要报错,不能当成功。
+#[test]
+fn save_failure_status_is_an_error() {
+    let mut fake = FakeTransport::new();
+    fake.push_reply(random_id_reply(0xab, 0xcd, 0));
+    fake.push_reply(save_reply(0)); // r[5] = 0:失败
+
+    let err = run_config_save(&mut fake, 0, true).expect_err("失败状态必须报错");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("保存"), "{}", err.to_string());
+}
