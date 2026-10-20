@@ -23,9 +23,12 @@ pub struct HidrawNode {
 }
 
 /// 打开后的 hidraw 设备句柄:输入流读取与命令写入共用一个节点。
-pub trait HidDevice: Read + Write {}
+///
+/// `Send` 是命令通道的要求:apex4ctl 的真实传输在读线程里独立扫
+/// 输入流(真实 File 与测试假件都满足)。
+pub trait HidDevice: Read + Write + Send {}
 
-impl<T: Read + Write> HidDevice for T {}
+impl<T: Read + Write + Send> HidDevice for T {}
 
 /// hidraw 节点集合的来源(系统边界,测试注入假实现)。
 pub trait HidrawSource {
