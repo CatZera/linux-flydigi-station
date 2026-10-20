@@ -11,9 +11,10 @@ use std::io;
 
 use apex4_protocol::led::{
     DEFAULT_BRIGHTNESS, DEFAULT_SPEED, LED_PARCEL_COUNT, LED_PARCEL_LEN, LedEffect, LedMode, Rgb,
-    encode_led_parcel, encode_led_write_start, parse_led_write_ack,
+    encode_led_parcel, encode_led_write_start,
 };
 
+use crate::blob_write::write_blob_parcels;
 use crate::transport::CommandTransport;
 
 /// 手柄配置槽 0..=3(cfgId 4..7 是 NS 模式 profile,属于 config 工单的
@@ -45,51 +46,21 @@ pub fn run_led(transport: &mut dyn CommandTransport, request: &LedRequest) -> io
         .to_blob()
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("灯效参数不合法:{e}")))?;
 
-    // start:05 E7 <cfgId> <N>,头包 ack 必须是 0xFF
-    let reply = transport.transact(&encode_led_write_start(
-        request.slot,
-        LED_PARCEL_COUNT as u8,
-    ))?;
-    let ack = parse_led_write_ack(&reply).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("LED 写 start 的应答不是写 ack(回显 {:02x?})", reply.get(15),),
-        )
-    })?;
-    if ack != 0xff {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("LED 写头包 ack 必须是 0xFF,实际 {ack:#04x}"),
-        ));
-    }
-
-    // 逐 parcel 发送并核对 1-based ack 序号:丢失/乱序立即报错
-    for (index, chunk) in blob.chunks_exact(LED_PARCEL_LEN).enumerate() {
-        let mut data = [0u8; LED_PARCEL_LEN];
-        data.copy_from_slice(chunk);
-        let reply = transport.transact(&encode_led_parcel(index as u8, &data))?;
-        let ack = parse_led_write_ack(&reply).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "第 {} 块的应答不是写 ack(回显 {:02x?})",
-                    index + 1,
-                    reply.get(15)
-                ),
-            )
-        })?;
-        let expected = index as u8 + 1;
-        if ack != expected {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "LED 写第 {} 块的 ack 序号不符:期望 {expected}(1-based),实际 {ack:#04x}\
-                     ——ack 丢失或乱序,写入终止",
-                    index + 1
-                ),
-            ));
-        }
-    }
+    // 分块写:start + 逐 parcel 核对 1-based ack(共用循环见 blob_write)
+    let parcels = blob
+        .chunks_exact(LED_PARCEL_LEN)
+        .enumerate()
+        .map(|(index, chunk)| {
+            let mut data = [0u8; LED_PARCEL_LEN];
+            data.copy_from_slice(chunk);
+            encode_led_parcel(index as u8, &data)
+        });
+    write_blob_parcels(
+        transport,
+        "LED 写",
+        encode_led_write_start(request.slot, LED_PARCEL_COUNT as u8),
+        parcels,
+    )?;
 
     Ok(format!(
         "灯效已写入槽 {}:{},速度 {},亮度 {}\n分块写完成:{}/{} 块,ack 序列核对通过(1-based,头包 0xFF),立即生效。\n注意:断电重启后本次设置会丢失;断电保持需要随后\"保存到 flash\"(05 50 03,由 config save 子命令提供,见 docs/verified.md)。",

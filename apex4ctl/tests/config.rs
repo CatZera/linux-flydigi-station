@@ -471,3 +471,229 @@ fn length_mismatch_is_a_layout_conflict_not_a_diff() {
     assert!(text.contains("840"), "要点名两边的长度:\n{text}");
     assert!(text.contains("拒绝"), "要说清这是拒绝写入的硬冲突:\n{text}");
 }
+
+// ---------------------------------------------------------------------------
+// 工单 12:restore 写路径。帧序:diff 读(05 EB / 05 E5)→ config 写
+// (05 EA start + 79×05 22)→ LED 写(05 E7 start + 50×05 33)。
+// ack 家族 {234,231,51}、头包 0xFF、数据包 1-based(笔记 06 §4)。
+// ---------------------------------------------------------------------------
+
+use apex4_protocol::blob::{
+    CONFIG_DATA_VERSION_OFFSET, encode_config_parcel, encode_config_write_start,
+};
+use apex4_protocol::led::{encode_led_parcel, encode_led_write_start};
+use apex4ctl::config::{DumpFile, RestoreRequest, run_config_restore};
+
+/// 一条写 ack:echo 与序号可注入(r[15]=echo、r[3]=序号)。
+fn write_ack(echo: u8, index: u8) -> Vec<u8> {
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[15] = echo;
+    reply[3] = index;
+    reply.to_vec()
+}
+
+/// 一次完整写事务的 ack 流:头包 0xFF + 1..=count(1-based)。
+fn write_acks(echo: u8, count: usize) -> Vec<Vec<u8>> {
+    std::iter::once(write_ack(echo, 0xff))
+        .chain((1..=count as u8).map(|i| write_ack(echo, i)))
+        .collect()
+}
+
+/// 构造一份目标备份(直接构造 DumpFile,不经导出路径)。
+fn dump_of(config: &[u8], led: &[u8], slot: u8) -> DumpFile {
+    DumpFile {
+        slot,
+        device_type: 84,
+        mac: [0x07, 0xce, 0x96, 0x54],
+        firmware: [0x35, 0x68],
+        dumped_at_unix: 1_769_000_000,
+        config_blob: config.to_vec(),
+        led_blob: led.to_vec(),
+    }
+}
+
+/// 与金样本有三处差异的目标 config(标题首字符 + 键表一字节 +
+/// 摇杆曲线一字节),LED 改 mode 与一个颜色字节。
+fn modified_target() -> (Vec<u8>, Vec<u8>) {
+    let mut config = golden_config_blob();
+    config[770] += 1; // 标题首字符
+    config[50] ^= 0x01; // 键表区
+    config[109] = 1; // 摇杆曲线 quick
+    let mut led = factory_led_blob();
+    led[8] = 5; // 渐变 → 恒亮
+    led[20] ^= 0xff; // 颜色区
+    (config, led)
+}
+
+/// 脚本化设备:当前(旧)blob 可读,写 ack 走文档族回显。
+fn restore_script(fake: &mut FakeTransport, current_config: &[u8], current_led: &[u8]) {
+    fake.react(235, parcel_frames(current_config, 235, 0));
+    fake.react(229, parcel_frames(current_led, 229, 0));
+    fake.react(234, write_acks(234, 79));
+    fake.react(231, write_acks(231, 50));
+}
+
+/// 完整 --yes 往返:diff 读 2 条命令 + config 写 1+79 帧 + LED 写
+/// 1+50 帧,共 133 帧;关键帧逐字节断言(写帧字节序是验收核心)。
+#[test]
+fn restore_with_yes_writes_config_then_led_with_exact_frame_bytes() {
+    let (target_config, target_led) = modified_target();
+    let current_config = golden_config_blob();
+    let current_led = factory_led_blob();
+
+    let mut fake = FakeTransport::new();
+    restore_script(&mut fake, &current_config, &current_led);
+
+    let output = run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&target_config, &target_led, 0),
+            slot: 0,
+            yes: true,
+            factory: false,
+        },
+    )
+    .expect("完整 ack 脚本必须写成功");
+
+    let sent = fake.sent();
+    assert_eq!(
+        sent.len(),
+        2 + 1 + 79 + 1 + 50,
+        "diff 读 2 + config 1+79 + LED 1+50"
+    );
+
+    // diff 读:当前 config、当前 LED(读序 config 先,避开陷阱 2)
+    assert_eq!(sent[0], encode_command_frame(235, &[0]).to_vec());
+    assert_eq!(sent[1], encode_command_frame(229, &[0]).to_vec());
+
+    // config 写 start:05 EA <N=79> A0 <slot 0>(参数序与 LED 写相反)
+    assert_eq!(sent[2], encode_config_write_start(79, 0).to_vec());
+    // 第 1 个数据帧:05 22 <blob[0..10]> A0 00(发送侧 0-based)
+    assert_eq!(
+        sent[3],
+        encode_config_parcel(0, &target_config[0..10].try_into().unwrap()).to_vec()
+    );
+    // 最后一个数据帧:idx 78、blob[780..790]
+    assert_eq!(
+        sent[3 + 78],
+        encode_config_parcel(78, &target_config[780..790].try_into().unwrap()).to_vec()
+    );
+
+    // LED 写 start:05 E7 <slot 0> <N=50>(LED 参数序:cfgId 在前)
+    assert_eq!(sent[82], encode_led_write_start(0, 50).to_vec());
+    assert_eq!(
+        sent[83],
+        encode_led_parcel(0, &target_led[0..10].try_into().unwrap()).to_vec()
+    );
+    assert_eq!(
+        sent[132],
+        encode_led_parcel(49, &target_led[490..500].try_into().unwrap()).to_vec()
+    );
+
+    // 输出:diff 摘要 + 断电丢失提示 + flash 保存指引(第二道确认)
+    for expected in ["3 处", "断电", "config save", "--yes"] {
+        assert!(
+            output.contains(expected),
+            "输出缺少 {expected:?}:\n{output}"
+        );
+    }
+}
+
+/// config 写的 ack 家族是 {234,231,51}(笔记 06 §4):start ack 回 234、
+/// 数据 ack 夹杂 231/51 也必须被接受(族匹配,不盯字面 echo)。
+#[test]
+fn config_write_accepts_the_documented_ack_family() {
+    let (target_config, target_led) = modified_target();
+
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&golden_config_blob(), 235, 0));
+    fake.react(229, parcel_frames(&factory_led_blob(), 229, 0));
+    // config 写 ack:头包 234/0xFF,数据包 1..=79 轮换 234/231/51
+    let mut mixed = vec![write_ack(234, 0xff)];
+    for i in 1..=79u8 {
+        let echo = [234u8, 231, 51][usize::from(i) % 3];
+        mixed.push(write_ack(echo, i));
+    }
+    fake.react(234, mixed);
+    fake.react(231, write_acks(231, 50));
+
+    run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&target_config, &target_led, 0),
+            slot: 0,
+            yes: true,
+            factory: false,
+        },
+    )
+    .expect("文档族内的 ack 回显都必须被接受");
+}
+
+/// config 写数据 ack 乱序(等第 6 块时来了 5):立即报错终止,
+/// 错误点名 config 与期望序号——LED 写的核对纪律在 config 写同样成立。
+#[test]
+fn out_of_order_config_ack_fails_the_restore_immediately() {
+    let (target_config, target_led) = modified_target();
+
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&golden_config_blob(), 235, 0));
+    fake.react(229, parcel_frames(&factory_led_blob(), 229, 0));
+    // config 写 ack:头包 + 1..=5 后跟一个错位的 5(乱序/上一轮残留)
+    let mut acks = write_acks(234, 5);
+    acks.push(write_ack(234, 5));
+    fake.react(234, acks);
+
+    let err = run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&target_config, &target_led, 0),
+            slot: 0,
+            yes: true,
+            factory: false,
+        },
+    )
+    .expect_err("乱序 ack 必须报错");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    let message = err.to_string();
+    assert!(
+        message.contains("config"),
+        "错误要点名 config 写:\n{message}"
+    );
+    assert!(message.contains("第 6 块"), "错误要指明第几块:\n{message}");
+    // 立即终止:LED 写一帧都不发
+    let sent = fake.sent();
+    assert_eq!(
+        sent.len(),
+        2 + 1 + 6,
+        "diff 读 2 + config start + 6 块后停止"
+    );
+    assert_ne!(sent.last().unwrap()[1], 0xe7, "LED start 不得发出");
+}
+
+/// 槽位:请求槽 2 时,读命令与两个写 start 帧的 cfgId 全部跟随。
+#[test]
+fn restore_addresses_the_requested_slot_in_every_frame() {
+    let (target_config, target_led) = modified_target();
+
+    let mut fake = FakeTransport::new();
+    restore_script(&mut fake, &golden_config_blob(), &factory_led_blob());
+
+    run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&target_config, &target_led, 0),
+            slot: 2,
+            yes: true,
+            factory: false,
+        },
+    )
+    .expect("槽 2 的写事务同样成立");
+
+    let sent = fake.sent();
+    assert_eq!(sent[0][2], 2, "05 EB 的 cfgId");
+    assert_eq!(sent[1][2], 2, "05 E5 的 cfgId");
+    assert_eq!(sent[2][4], 2, "05 EA 帧的 cfgId(第 5 字节)");
+    assert_eq!(sent[82][2], 2, "05 E7 帧的 cfgId(第 3 字节)");
+}

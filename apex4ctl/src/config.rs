@@ -20,12 +20,15 @@ use std::time::Duration;
 
 use apex4_protocol::blob::{
     CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB, CONFIG_DATA_VERSION_OFFSET, LED_BLOB_PARCELS,
-    ParcelAssembler, parse_blob_parcel,
+    PARCEL_PAYLOAD_LEN, ParcelAssembler, encode_config_parcel, encode_config_write_start,
+    parse_blob_parcel,
 };
 use apex4_protocol::command::{
     CMD_GET_DEVICE_INFO, DeviceInfo, encode_command_frame, parse_device_info,
 };
+use apex4_protocol::led::{LED_PARCEL_LEN, encode_led_parcel, encode_led_write_start};
 
+use crate::blob_write::write_blob_parcels;
 use crate::transport::CommandTransport;
 
 /// 最后一个 parcel 到达后、再次排空输入队列前的等待窗口。
@@ -509,4 +512,168 @@ fn led_mode_name(mode: u8) -> &'static str {
         7 => "出厂灯效",
         _ => "未知模式",
     }
+}
+
+// ---------------------------------------------------------------------------
+// restore 写路径(工单 12):diff 展示 → --yes 门禁 → config 写 +
+// LED 写 → 提示 flash 保存(独立命令,二次确认)。
+// ---------------------------------------------------------------------------
+
+/// restore 可写的最大槽位(0–3 = 手柄配置档,4–7 = NS 模式 profile;
+/// 与 dump 的槽位口径一致)。
+pub const RESTORE_SLOT_MAX: u8 = 7;
+
+/// 一次 `config restore` 请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreRequest {
+    /// 已解析的备份文件内容(目标状态)。
+    pub dump: DumpFile,
+    /// 目标槽(CLI 层已解析:默认 = dump.slot,`--slot` 覆盖)。
+    pub slot: u8,
+    /// 是否确认写入(危险分级:config 写 = 需确认,`--yes` 是这道门)。
+    pub yes: bool,
+    /// 基线恢复(恢复出厂)模式:k2 旧方言**没有**设备端恢复出厂命令
+    /// (笔记 06 §6),本命令是把用户自备的出厂基线 dump 写回去;
+    /// 仅影响文案与帮助语义,写路径与普通 restore 完全一致。
+    pub factory: bool,
+}
+
+/// 执行 `config restore`:读当前 config + LED → diff 展示 →(有 `--yes`
+/// 且存在差异时)写 config(`05 EA` + `05 22`)与 LED(`05 E7` +
+/// `05 33`),返回渲染好的多行文本。
+///
+/// 门禁与硬拒绝:
+/// - 无 `--yes`:只 diff 不写(输出明说);
+/// - 当前与目标一致(忽略 dataVersion):`--yes` 也不写;
+/// - 长度不符(v3.0 790 vs v3.1 840):布局版本冲突,**硬拒绝**
+///   (`--yes` 不放行——这不是确认级别的问题,是固件布局不能互写)。
+///
+/// 写入**不落 flash**:断电/重启丢失;保存是独立的 `config save`
+/// 命令(第二道确认),输出必须说清。
+pub fn run_config_restore(
+    transport: &mut dyn CommandTransport,
+    request: &RestoreRequest,
+) -> io::Result<String> {
+    if request.slot > RESTORE_SLOT_MAX {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "槽位必须在 0–{RESTORE_SLOT_MAX}(0–3 = 手柄配置档,4–7 = NS 模式 profile),实际 {}",
+                request.slot
+            ),
+        ));
+    }
+
+    // diff 读:当前 config、当前 LED(读序 config 先,避开"LED 读后
+    // 同 id 的 config 读返回上一次"的陷阱,笔记 06 §5 陷阱 2)
+    let current_config = read_config_blob(transport, request.slot)?;
+    let current_led = read_led_blob(transport, request.slot)?;
+    let diff = RestoreDiff::compare(
+        &current_config,
+        &request.dump.config_blob,
+        &current_led,
+        &request.dump.led_blob,
+    );
+
+    let mut out = String::new();
+    if request.factory {
+        out.push_str(&format!(
+            "恢复出厂(基线回写):k2 旧方言无设备端恢复出厂命令,本操作是把出厂基线备份\
+             (导出于 unix {})原样写回槽 {}。\n",
+            request.dump.dumped_at_unix, request.slot
+        ));
+    } else {
+        out.push_str(&format!(
+            "目标:槽 {},备份导出于 unix {}\n",
+            request.slot, request.dump.dumped_at_unix
+        ));
+    }
+    out.push_str("当前 vs 备份差异:\n");
+    out.push_str(diff.rendered());
+
+    if let Some((now, want)) = diff.config_len_mismatch {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "布局版本冲突:设备 config blob {now} 字节、备份 {want} 字节\
+                 (790 = v3.0、840 = v3.1,固件布局不同不能互写)——拒绝写入,\
+                 即使 --yes 也不放行"
+            ),
+        ));
+    }
+
+    if !request.yes {
+        out.push_str(
+            "未写入:以上差异仅展示。确认后加 --yes 才会把备份写入\
+             (危险分级:config 写 = 需确认)。\n",
+        );
+        return Ok(out);
+    }
+    if diff.is_noop() {
+        out.push_str("当前配置与备份一致,无需写入。\n");
+        return Ok(out);
+    }
+
+    // 写 config,再写 LED(DInput 通道;config→LED 的顺序与 Space Station
+    // 一致,XInput 的"写 config 等 500 ms 再写 LED"quirk 不在本通道)。
+    write_config_blob(transport, request.slot, &request.dump.config_blob)?;
+    write_led_blob(transport, request.slot, &request.dump.led_blob)?;
+
+    out.push_str(&format!(
+        "已写入槽 {}:config blob({} 块)+ LED blob({} 块),ack 序列核对通过。\n\
+         注意:写入尚未保存到 flash——**断电/重启后本次恢复会丢失**;确认生效后\
+         执行 apex4ctl config save --yes 保存到 flash(第二道确认)。\n",
+        request.slot,
+        request.dump.config_blob.len().div_ceil(PARCEL_PAYLOAD_LEN),
+        request.dump.led_blob.len() / LED_PARCEL_LEN,
+    ));
+    Ok(out)
+}
+
+/// 整写 config blob:`05 EA <N> A0 <cfgId>` + N × `05 22 <10 B> A0 <idx>`
+/// (笔记 06 §4;N 按 blob 长度推导,790 → 79、840 → 84,不写死)。
+pub fn write_config_blob(
+    transport: &mut dyn CommandTransport,
+    cfg_id: u8,
+    blob: &[u8],
+) -> io::Result<()> {
+    let total = blob.len().div_ceil(PARCEL_PAYLOAD_LEN);
+    let parcels = blob
+        .chunks_exact(PARCEL_PAYLOAD_LEN)
+        .enumerate()
+        .map(|(index, chunk)| {
+            let mut data = [0u8; PARCEL_PAYLOAD_LEN];
+            data.copy_from_slice(chunk);
+            encode_config_parcel(index as u8, &data)
+        });
+    write_blob_parcels(
+        transport,
+        "config 写",
+        encode_config_write_start(total as u8, cfg_id),
+        parcels,
+    )
+}
+
+/// 整写 LED blob:复用工单 10 的写路径(`05 E7 <cfgId> <N>` +
+/// 50 × `05 33 <10 B> A0 <idx>`),restore 原样写回备份的 500 B。
+pub fn write_led_blob(
+    transport: &mut dyn CommandTransport,
+    cfg_id: u8,
+    blob: &[u8],
+) -> io::Result<()> {
+    let total = blob.len() / LED_PARCEL_LEN;
+    let parcels = blob
+        .chunks_exact(LED_PARCEL_LEN)
+        .enumerate()
+        .map(|(index, chunk)| {
+            let mut data = [0u8; LED_PARCEL_LEN];
+            data.copy_from_slice(chunk);
+            encode_led_parcel(index as u8, &data)
+        });
+    write_blob_parcels(
+        transport,
+        "LED 写",
+        encode_led_write_start(cfg_id, total as u8),
+        parcels,
+    )
 }
