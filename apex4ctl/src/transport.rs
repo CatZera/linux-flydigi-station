@@ -27,6 +27,20 @@ pub trait CommandTransport {
     /// 集合 `(EC,EB,EA,E7,E5,33,11)` 内时使用)。
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>>;
 
+    /// 排空输入队列里尚未消费的帧,丢弃之。
+    ///
+    /// blob 读的防护动作(笔记 07 §8 陷阱 1):读完一个 blob 后设备可能
+    /// 再吐 1–2 个旧 parcel,不排空会被下一次读的组装器吃掉(串槽)。
+    /// 每次 blob 读收尾(最后 parcel 后约 30 ms)排空一次。
+    fn drain_pending(&mut self);
+
+    /// 不发新命令,等下一条回显为 `cmd` 的应答帧。
+    ///
+    /// blob 读 = 一条命令换一串 parcel 应答:首条经 [`Self::transact`]
+    /// 取回,后续 parcel 逐条经此方法等待;回显不符的帧(普通输入流)
+    /// 一律跳过。
+    fn wait_reply(&mut self, cmd: u8) -> io::Result<Vec<u8>>;
+
     /// 只写不等回显:发一条命令帧后立即返回。
     ///
     /// 给不回显的命令用——典型是 `05 0F` 震动(参考实现 fire-and-forget,
@@ -78,6 +92,8 @@ fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
 pub struct FakeTransport {
     sent_frames: Vec<Vec<u8>>,
     replies: std::collections::VecDeque<Vec<u8>>,
+    /// 命令 → 应答流脚本:该命令发出时才入队(设备的应答跟着命令走)。
+    reactions: std::collections::HashMap<u8, std::collections::VecDeque<Vec<u8>>>,
 }
 
 impl FakeTransport {
@@ -90,6 +106,14 @@ impl FakeTransport {
         self.replies.push_back(reply);
     }
 
+    /// 预设"命令 → 应答流":当 `transact` 写出第 2 字节等于 `cmd` 的
+    /// 命令时,这批应答才进入队列。这是"一条命令换一串应答"(blob
+    /// parcel 流)的脚本形态——排空队列不会误伤尚未触发的应答,正如
+    /// 真机上排空丢不掉设备对将来命令的应答。
+    pub fn react(&mut self, cmd: u8, replies: impl IntoIterator<Item = Vec<u8>>) {
+        self.reactions.entry(cmd).or_default().extend(replies);
+    }
+
     /// 已写出的全部命令帧(断言用)。
     pub fn sent(&self) -> &[Vec<u8>] {
         &self.sent_frames
@@ -99,9 +123,31 @@ impl FakeTransport {
 impl CommandTransport for FakeTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
         self.sent_frames.push(command.to_vec());
+        if command.len() >= 2 {
+            if let Some(frames) = self.reactions.remove(&command[1]) {
+                self.replies.extend(frames);
+            }
+        }
         self.replies
             .pop_front()
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "假传输层:应答已耗尽(设备静默)"))
+    }
+
+    fn drain_pending(&mut self) {
+        self.replies.clear();
+    }
+
+    fn wait_reply(&mut self, cmd: u8) -> io::Result<Vec<u8>> {
+        // 与真实实现同语义:跳过回显不符的帧,取下一条对齐的应答
+        while let Some(reply) = self.replies.pop_front() {
+            if command_echo(&reply) == Some(cmd) {
+                return Ok(reply);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "假传输层:应答已耗尽(设备静默)",
+        ))
     }
 
     fn send(&mut self, command: &[u8]) -> io::Result<()> {
@@ -246,6 +292,17 @@ impl CommandTransport for HidrawTransport {
         self.write_command(command)?;
         self.wait_for_reply(&format!("payload 回显 {echo:02x?}"), |frame| {
             is_payload_echo(frame, echo)
+        })
+    }
+
+    fn drain_pending(&mut self) {
+        // 非阻塞排空读线程已交付的全部帧;此后到达的帧不受影响
+        while self.frames_rx.try_recv().is_ok() {}
+    }
+
+    fn wait_reply(&mut self, cmd: u8) -> io::Result<Vec<u8>> {
+        self.wait_for_reply(&format!("parcel 回显 {cmd:#04x}"), |frame| {
+            command_echo(frame) == Some(cmd)
         })
     }
 }

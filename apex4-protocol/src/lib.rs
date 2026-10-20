@@ -5,6 +5,8 @@
 //! 协议事实的唯一来源是调研仓库的
 //! `flydigi-apex4-linux/docs/PROTOCOL.md`,金样本测试逐字取自其原文。
 
+pub mod blob;
+pub mod calibration;
 pub mod command;
 pub mod discovery;
 pub mod dualsense;
