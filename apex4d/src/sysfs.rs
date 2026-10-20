@@ -7,6 +7,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use crate::hid::{HidDevice, HidrawNode, HidrawSource};
@@ -28,6 +29,16 @@ impl SysfsHidrawSource {
             sysfs_root: sysfs_root.into(),
             dev_root: dev_root.into(),
         }
+    }
+
+    /// 以读写 + 非阻塞打开节点(中继会话用:主循环轮询驱动,
+    /// 阻塞读会饿死 uhid 侧的 feature 应答)。打开失败由调用方处理。
+    pub fn open_nonblocking(&self, node: &HidrawNode) -> io::Result<fs::File> {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&node.dev_path)
     }
 }
 

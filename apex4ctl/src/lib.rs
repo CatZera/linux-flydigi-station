@@ -6,4 +6,7 @@
 
 pub mod config;
 pub mod info;
+pub mod led;
+pub mod rumble;
+pub mod sleep;
 pub mod transport;

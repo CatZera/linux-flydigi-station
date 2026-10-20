@@ -12,7 +12,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use apex4_protocol::command::{CMD_GET_DEVICE_INFO, encode_command_frame};
+use apex4_protocol::command::{
+    CMD_GET_DEVICE_INFO, CMD_HAPTIC, CMD_SLEEP_TIME, SLEEP_SUB_GET, encode_command_frame,
+};
 use apex4ctl::transport::{CommandTransport, HidrawTransport};
 use apex4d::arbitration::DeviceClaim;
 use apex4d::hid::{HidDevice, HidrawNode, HidrawSource};
@@ -34,6 +36,13 @@ const REAL_REPLY_236: [u8; 32] = [
 const PLAIN_INPUT_FRAME: [u8; 32] = [
     0x04, 0xfe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1a,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+/// `05 F2 03`(睡眠时间读)的实测应答形态:payload 回显 `f2 03` 在偏移 3,
+/// 值 15 在 byte 5;byte 15 = 0,不走 byte-15 回显(protocol 测试同款样本)。
+const REPLY_F2_GET: [u8; 32] = [
+    0x04, 0xff, 0xf0, 0xf2, 0x03, 0x0f, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0,
 ];
 
 /// 参考实现 `read_device_info` 实发的命令帧(legacy.py L142)。
@@ -201,8 +210,85 @@ fn malformed_command_frames_are_rejected_before_touching_the_device() {
     ] {
         let err = transport.transact(&bad).expect_err("坏帧必须被拒绝");
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        let err = transport.send(&bad).expect_err("只写路径同样拒绝坏帧");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
     assert!(pad.written().is_empty(), "坏帧一个字节都不该写出去");
+}
+
+/// 只写不等回显的发送路径(参考实现把 `05 0F` 当 fire-and-forget:0x0F
+/// 不在 byte-15 回显集合里,走 transact 必然白等 2s 超时)。设备一个字
+/// 节都不推时 send 也必须立即成功。
+#[test]
+fn send_writes_the_frame_without_waiting_for_any_reply() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+    // 注意:不 push 任何帧——设备静默
+    let mut transport = HidrawTransport::open(&source, test_claim("send"))
+        .unwrap()
+        .with_timeout(Duration::from_secs(2));
+
+    let rumble = encode_command_frame(CMD_HAPTIC, &[0x80, 0xff]);
+    let started = std::time::Instant::now();
+    transport
+        .send(&rumble)
+        .expect("只写路径不等任何应答,必须立刻成功");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "send 不得等待应答期限(耗时 {:?})",
+        started.elapsed()
+    );
+    assert_eq!(pad.written(), vec![rumble.to_vec()]);
+}
+
+/// payload 回显事务(F2 族):应答不走 byte-15 回显,以偏移 3 的 payload
+/// 前缀对齐。普通输入帧照常跳过,直到等来匹配帧。
+#[test]
+fn payload_echo_transact_scans_until_prefix_matches() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&REPLY_F2_GET);
+
+    let mut transport = HidrawTransport::open(&source, test_claim("payload"))
+        .unwrap()
+        .with_timeout(Duration::from_secs(2));
+
+    let command = encode_command_frame(CMD_SLEEP_TIME, &[SLEEP_SUB_GET]);
+    let reply = transport
+        .transact_payload_echo(&command, &[0xf2, 0x03])
+        .expect("必须在流中等到 payload 回显对齐的应答");
+
+    assert_eq!(reply, REPLY_F2_GET.to_vec());
+    assert_eq!(pad.written(), vec![command.to_vec()]);
+}
+
+/// payload 回显事务在设备静默时按注入期限超时,不挂在默认 2s 上。
+#[test]
+fn payload_echo_silence_times_out_with_the_configured_deadline() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+    let mut transport = HidrawTransport::open(&source, test_claim("payload-timeout"))
+        .unwrap()
+        .with_timeout(Duration::from_millis(100));
+
+    let command = encode_command_frame(CMD_SLEEP_TIME, &[SLEEP_SUB_GET]);
+    let started = std::time::Instant::now();
+    let err = transport
+        .transact_payload_echo(&command, &[0xf2, 0x03])
+        .expect_err("设备静默必须超时报错");
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 #[test]
@@ -271,4 +357,75 @@ fn wait_reply_streams_parcels_and_drain_clears_the_queue() {
     transport.drain_pending();
     let err = transport.wait_reply(235).expect_err("排空后必须静默超时");
     assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+}
+
+// ---------------------------------------------------------------------------
+// LED 分块写帧:05 33 data 帧长 14 字节,其 ack 的回显是 231(E7,
+// start 命令的 id)而不是 51——transact 必须按写应答族等应答。
+// ---------------------------------------------------------------------------
+
+use apex4_protocol::command::SPECIFY_CONFIG_ID;
+use apex4_protocol::led::{LED_PARCEL_LEN, encode_led_parcel};
+
+/// LED data 命令(05 33)的 ack 回显 231:等 {234, 231, 51} 族而不是
+/// 字面 51,普通输入帧照旧跳过。
+#[test]
+fn parcel_data_command_waits_for_the_write_ack_family() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+
+    // 设备行为:两条普通输入帧后夹带第 5 块(1-based)的写 ack
+    let mut ack = [0u8; 32];
+    ack[0] = 0x04;
+    ack[15] = 0xe7; // 回显 231,不是 51
+    ack[3] = 5;
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&ack);
+
+    let mut transport = HidrawTransport::open(&source, test_claim("parcel"))
+        .expect("假设备必须被发现并打开")
+        .with_timeout(Duration::from_secs(2));
+
+    let mut data = [0u8; LED_PARCEL_LEN];
+    data[0] = 0x00;
+    data[1] = 0x02;
+    let frame = encode_led_parcel(4, &data); // 发送侧 0-based:第 5 块
+
+    let reply = transport
+        .transact(&frame)
+        .expect("必须在流中等到写应答族的 ack");
+    assert_eq!(reply, ack.to_vec());
+    assert_eq!(pad.written(), vec![frame.to_vec()]);
+}
+
+/// 14 字节分块帧必须在 byte 0 有 05 前缀、byte 12 有 A0 标记;
+/// 形态不对的一个字节都不许写到设备。
+#[test]
+fn malformed_parcel_frames_are_rejected_before_touching_the_device() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+    let mut transport = HidrawTransport::open(&source, test_claim("parcel-malformed"))
+        .unwrap()
+        .with_timeout(Duration::from_millis(200));
+
+    let mut bad = encode_led_parcel(0, &[0u8; LED_PARCEL_LEN]);
+    bad[12] = SPECIFY_CONFIG_ID + 1; // A0 标记被破坏
+    let err = transport.transact(&bad).expect_err("坏分块帧必须被拒绝");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+    let mut bad_prefix = encode_led_parcel(0, &[0u8; LED_PARCEL_LEN]);
+    bad_prefix[0] = 0xa5; // XInput 方言前缀
+    let err = transport
+        .transact(&bad_prefix)
+        .expect_err("坏前缀必须被拒绝");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+    assert!(pad.written().is_empty(), "坏帧一个字节都不该写出去");
 }

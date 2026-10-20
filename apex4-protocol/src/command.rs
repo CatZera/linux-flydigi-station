@@ -13,6 +13,22 @@ pub const CMD_REPORT_ID: u8 = 0x05;
 /// 命令帧总长:12 字节,不足零填充。
 pub const COMMAND_FRAME_LEN: usize = 12;
 
+/// 分块写帧总长:14 字节(`05 <cmd> <10 B 数据> A0 <idx>` 或 start 帧
+/// 零填充到同长;参考实现 Framing.swift `DInput.writeParcels`)。
+pub const PARCEL_FRAME_LEN: usize = 14;
+
+/// 分块帧里的"指定配置槽"标记字节。
+pub const SPECIFY_CONFIG_ID: u8 = 0xa0;
+
+/// 读 LED blob 命令(`05 E5 <cfgId>`,229)。
+pub const CMD_READ_LED_BLOB: u8 = 229;
+
+/// 写 LED blob start 命令(`05 E7 <cfgId> <N>`,231)。
+pub const CMD_WRITE_LED_START: u8 = 231;
+
+/// 写 LED blob 数据命令(`05 33 <10 B> A0 <idx>`,51)。
+pub const CMD_WRITE_LED_DATA: u8 = 51;
+
 /// 输入流 report id(`04` 系,命令应答也住在这里)。
 pub const INPUT_REPORT_ID: u8 = 0x04;
 
@@ -24,6 +40,28 @@ pub const ECHO_OFFSET: usize = 15;
 
 /// 设备信息命令(236 = `0xEC`)。
 pub const CMD_GET_DEVICE_INFO: u8 = 236;
+
+/// 震动命令(15 = `0x0F`),参考实现 `CMD_HAPTIC`(legacy.py L40–L45)。
+///
+/// 参数 `[left, right]` 各 0..255,写 DInput vendor 接口;`[0, 0]` 即停震
+/// (XInput 变体有显式停震 `A5 12 00 00`,mac protocol.md §3 L57,DInput
+/// 按同构默认,实机待验)。参考实现把本命令当 fire-and-forget:0x0F 不在
+/// 回显集合里,不应等应答。
+pub const CMD_HAPTIC: u8 = 0x0f;
+
+/// 睡眠时间/屏幕设置命令族(242 = `0xF2`)。
+///
+/// 材料对该族子命令的分工说法不一(笔记 08 #9):sleep 读 = `05 F2 03`、
+/// 写 = `05 F2 02 <t>` 有两处独立出处且一处标 "set verified"
+/// (mac protocol.md §3 L54、SS4 分析 §4.2 L138),作为本实现的默认;
+/// status bar 的读写方向材料冲突,不在本族实现范围,实机再裁决。
+pub const CMD_SLEEP_TIME: u8 = 0xf2;
+
+/// 睡眠时间**读**子命令:`05 F2 03`。
+pub const SLEEP_SUB_GET: u8 = 0x03;
+
+/// 睡眠时间**写**子命令:`05 F2 02 <t>`。
+pub const SLEEP_SUB_SET: u8 = 0x02;
 
 /// DeviceType 84 = Apex 4。
 pub const DEVICE_TYPE_APEX4: u8 = 84;
@@ -125,16 +163,52 @@ pub fn is_known_echo(byte: u8) -> bool {
     matches!(byte, 236 | 235 | 234 | 231 | 229 | 51 | 17)
 }
 
+/// byte 是否属于**写应答族** `{234, 231, 51}`(`05 EA`/`05 E7`/`05 33`
+/// 的 ack 回显标签;笔记 06 §4,DInput 实测)。config 与 LED 的分块写
+/// 共用这一族:LED 的 start/data ack 实测都回 231,config 的 ack
+/// 实测落在族内。读应答(229/235)与设备信息(236)都不在族里。
+pub fn is_write_ack_echo(byte: u8) -> bool {
+    matches!(byte, 234 | 231 | 51)
+}
+
 /// 一帧输入流数据在应答哪条命令;普通输入帧返回 `None`。
 ///
 /// 判据只有一条:byte 15 落在已知回显集合里(PROTOCOL.md "Command
-/// channel")。普通输入帧的 byte 15 是加速度计 Z 高字节,偶数帧会
-/// 碰撞进集合——这是协议固有的歧义,参考实现同样接受它;消除歧义
-/// 靠等应答超时重试,不靠二次校验。
+/// channel")。普通输入帧的 byte 15 是加速度计 Z 的低字节(Z 是
+/// bytes 15:16 的 int16 LE),偶数帧会碰撞进集合——这是协议固有的
+/// 歧义,参考实现同样接受它;消除歧义靠等应答超时重试,不靠二次校验。
 pub fn command_echo(data: &[u8]) -> Option<u8> {
     if !is_input_report(data) {
         return None;
     }
     let echo = data[ECHO_OFFSET];
     is_known_echo(echo).then_some(echo)
+}
+
+/// 一帧输入流数据是否为 payload 回显在**偏移 3** 的应答。
+///
+/// F2 族(睡眠时间等)的应答不走 byte-15 回显:实测样本的命令族回显在
+/// `r[3]`、子命令回显在 `r[4]`(mac protocol.md §3 L54 "`r[3]=242,
+/// r[4]=3/4`";§11 L318–L319 实测 `05 F2 03` 应答 payload = `f2 03 0f ff`)。
+/// `prefix` 即期望的 `r[3..]` 前缀(如 `[0xF2, 0x03]`);前缀长于帧可读
+/// 部分时不可能匹配。
+///
+/// 与 byte-15 回显判别一样,这是协议固有的模糊匹配:普通输入帧理论上
+/// 可能撞上前缀,甄别靠等待期限内的顺序与调用方语义,不做二次校验。
+pub fn is_payload_echo(data: &[u8], prefix: &[u8]) -> bool {
+    is_input_report(data) && data[3..].starts_with(prefix)
+}
+
+/// 解码一条 `05 F2 03`(睡眠时间读)应答,返回睡眠时间原始值。
+///
+/// `reply` 是完整输入帧(report id `0x04` 计为偏移 0)。判据:payload
+/// 回显 `r[3]=0xF2`、`r[4]=0x03`;值取 `r[5]`——由实测样本 `f2 03 0f ff`
+/// 与 GUI 观测值 15 的对应**推导**而来(mac protocol.md §3 L60 的 XInput
+/// 读值 `r[17]` observed 15 同值旁证),单位推测为分钟,实机待验
+/// (docs/verified.md)。
+pub fn parse_sleep_time(reply: &[u8]) -> Option<u8> {
+    if !is_payload_echo(reply, &[CMD_SLEEP_TIME, SLEEP_SUB_GET]) {
+        return None;
+    }
+    Some(reply[5])
 }

@@ -1,0 +1,316 @@
+//! 中继管线接缝测试(spec Testing Decisions #2):
+//! 注入合成 vendor 报文 → 断言发出的虚拟 DS 输入报文与 feature 应答。
+
+mod common;
+
+use apex4_protocol::dualsense::report_descriptor;
+use apex4d::relay::Relay;
+use common::FakeUhidBackend;
+
+/// 合成一帧 vendor 输入(与 protocol 侧金样本同一布局)。
+fn vendor_frame() -> [u8; 32] {
+    let mut f = [0u8; 32];
+    f[0] = 0x04;
+    f[7] = 0x0C; // M1 + M4(工单 05 之前不映射,仅解码)
+    f[8] = 0x08; // Home
+    f[9] = 0x11; // Up + A
+    f[10] = 0xA5; // Y + LB + R2(数字) + R3
+    f[15] = 0x20;
+    f[16] = 0x03;
+    f[17] = 0x40; // 右摇杆 X = 64
+    f[18] = 0x34;
+    f[19] = 0xC0; // 右摇杆 Y = 192
+    f[20] = 0xF1;
+    f[21] = 0x7F; // 左摇杆 X = 127(中心)
+    f[22] = 0x60; // 左摇杆 Y = 96
+    f[23] = 0x7F; // L2 = 127
+    f[24] = 0x00; // R2 = 0
+    f
+}
+
+#[test]
+fn creates_a_dualsense_edge_with_the_real_descriptor() {
+    let backend = FakeUhidBackend::default();
+    let relay = Relay::new(&backend).expect("假后端创建应成功");
+    drop(relay);
+
+    let records = backend.records.lock().unwrap();
+    let creates = &records.creates;
+    assert_eq!(creates.len(), 1, "Relay 启动即创建虚拟设备");
+    let params = &creates[0];
+    // hid-playstation 只凭 product id 0x0DF2 认 Edge;
+    // 描述符沿用普通 DualSense 的 289 字节真机描述符
+    assert_eq!(params.product, 0x0DF2);
+    assert_eq!(params.vendor, 0x054C);
+    assert_eq!(params.report_descriptor, report_descriptor());
+    assert!(
+        params.name.contains("DualSense Edge"),
+        "名字自述身份:{}",
+        params.name
+    );
+}
+
+// ---------------------------------------------------------------------------
+// feature report 应答 golden(内核 probe 契约:带 id 前缀、精确长度)
+// ---------------------------------------------------------------------------
+
+use apex4d::uhid::UhidEvent;
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn answers_kernel_get_report_with_exact_golden_bytes() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+
+    // hid-playstation probe 期读三表;0x09 配对信息 20 字节(含 id)
+    backend.push_event(UhidEvent::GetReport {
+        id: 5,
+        rnum: 0x09,
+        rtype: 0,
+    });
+    relay.pump_uhid().unwrap();
+
+    let records = backend.records.lock().unwrap();
+    assert_eq!(records.get_replies.len(), 1);
+    let (id, err, data) = &records.get_replies[0];
+    assert_eq!((*id, *err), (5, 0));
+    let mut expected = vec![0x09];
+    expected.extend_from_slice(&unhex("74e7d63a53350825001e00ee74d0bc00000000"));
+    assert_eq!(data.len(), 20, "长度精确——差一字即 expected 20 got 19");
+    assert_eq!(data, &expected);
+
+    // 0x05 校准表:41 字节、id 前缀恰好一次、偏移字段全零(中性重写)
+    drop(records);
+    backend.push_event(UhidEvent::GetReport {
+        id: 6,
+        rnum: 0x05,
+        rtype: 0,
+    });
+    relay.pump_uhid().unwrap();
+    let records = backend.records.lock().unwrap();
+    let (id, err, data) = &records.get_replies[1];
+    assert_eq!((*id, *err), (6, 0));
+    assert_eq!(data.len(), 41);
+    assert_eq!(data[0], 0x05, "report id 是第一个字节");
+    assert_eq!(&data[1..7], &[0, 0, 0, 0, 0, 0], "校准偏移已归零");
+
+    // 0x20 固件信息:65 字节
+    drop(records);
+    backend.push_event(UhidEvent::GetReport {
+        id: 7,
+        rnum: 0x20,
+        rtype: 0,
+    });
+    relay.pump_uhid().unwrap();
+    let records = backend.records.lock().unwrap();
+    let (_, err, data) = &records.get_replies[2];
+    assert_eq!(*err, 0);
+    assert_eq!(data.len(), 65);
+    assert_eq!(data[0], 0x20);
+}
+
+#[test]
+fn rejects_unknown_get_report_with_einval_and_acks_set_report() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+
+    backend.push_event(UhidEvent::GetReport {
+        id: 9,
+        rnum: 0x99,
+        rtype: 0,
+    });
+    backend.push_event(UhidEvent::SetReport {
+        id: 11,
+        rnum: 0x01,
+        rtype: 1,
+        data: vec![0x02, 0x40],
+    });
+    relay.pump_uhid().unwrap();
+
+    let records = backend.records.lock().unwrap();
+    assert_eq!(
+        records.get_replies,
+        vec![(9, 0xFFFF, Vec::new())],
+        "未知 rnum 回 -EINVAL、零数据"
+    );
+    assert_eq!(
+        records.set_replies,
+        vec![(11, 0)],
+        "SET_REPORT 必须应答否则内核阻塞"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 中继管线 golden:合成 vendor 报文 → 断言发出的虚拟 DS 输入报文
+// ---------------------------------------------------------------------------
+
+#[test]
+fn relays_vendor_frame_into_the_exact_ds_input_report() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+
+    relay.handle_vendor(&vendor_frame()).unwrap();
+
+    let records = backend.records.lock().unwrap();
+    assert_eq!(records.inputs.len(), 1, "一帧输入 → 恰一份 DS 报文");
+
+    let mut expected = [0u8; 64];
+    expected[0] = 0x01;
+    expected[1] = 0x80; // 左 X:vendor 0x7F 中心 → 精确 0x80
+    expected[2] = 0x61; // 左 Y:vendor 0x60=96 → 下半缩放 97
+    expected[3] = 0x41; // 右 X:vendor 0x40=64 → 65
+    expected[4] = 0xC0; // 右 Y:vendor 0xC0=192 → 192
+    expected[5] = 0x7F; // L2 模拟直传
+    expected[6] = 0x00; // R2 模拟 0
+    expected[7] = 0x00; // 首帧序号 0
+    expected[8] = 0xA0; // hat=N(Up)+cross(A键)|triangle(Y键);本帧未按 X(square)
+    expected[9] = 0x8D; // L1(LB)|L2(模拟>0)|R2(数字按下)|R3
+    expected[10] = 0x01; // PS(Home,vendor byte8 bit3)
+    expected[33] = 0x80; // 触摸点无接触
+    expected[37] = 0x80;
+    expected[53] = 0x2A; // 电量满格
+    expected[54] = 0x0C;
+    assert_eq!(records.inputs[0], expected);
+
+    // 下一帧序号 +1
+    drop(records);
+    relay.handle_vendor(&vendor_frame()).unwrap();
+    assert_eq!(backend.records.lock().unwrap().inputs[1][7], 0x01);
+}
+
+#[test]
+fn stick_extremes_hold_and_sequence_wraps_at_256() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+
+    let mut f = [0u8; 32];
+    f[0] = 0x04;
+    f[21] = 0x00; // 左 X 打到底
+    f[22] = 0xFF; // 左 Y 打到顶
+    f[17] = 0x7E; // 右 X = 126(中心下一格)
+    f[19] = 0xFE; // 右 Y = 254
+    relay.handle_vendor(&f).unwrap();
+
+    let first = backend.records.lock().unwrap().inputs[0].clone();
+    assert_eq!((first[1], first[2]), (0x00, 0xFF), "端点保持 0/255");
+    assert_eq!(
+        (first[3], first[4]),
+        (127, 254),
+        "126→127(下半),254→254(上半)"
+    );
+
+    // 1000 Hz 流的常态:连续几百帧序号 u8 回绕
+    for _ in 0..300 {
+        relay.handle_vendor(&f).unwrap();
+    }
+    let inputs = &backend.records.lock().unwrap().inputs;
+    assert_eq!(inputs.len(), 301);
+    assert_eq!(inputs[300][7], 44, "第 301 帧序号 = 300 mod 256 = 44");
+}
+
+// ---------------------------------------------------------------------------
+// 上电初期:先应答命令、数秒后才开始流式——不误报、不丢后续输入
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tolerates_power_on_window_of_replies_and_silence() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+
+    // 窗口一:只有命令应答帧(byte 15 命令回显)
+    let mut reply = vendor_frame();
+    reply[15] = 0xEC; // GET_DEVICE_INFO 回显
+    relay.handle_vendor(&reply).unwrap();
+    let mut reply2 = vendor_frame();
+    reply2[15] = 0x33; // LED 分块回显
+    relay.handle_vendor(&reply2).unwrap();
+
+    // 窗口二:其他形态的字节(hidraw 上同节点可能出现)
+    relay.handle_vendor(&[0x05, 0x00, 0x00]).unwrap(); // 非 0x04
+    relay.handle_vendor(&reply[..16]).unwrap(); // 短帧
+
+    assert_eq!(
+        backend.records.lock().unwrap().inputs.len(),
+        0,
+        "上电窗口内没有任何输入报文发出,也没有错误"
+    );
+
+    // 流式开始后输入即刻流动,且未被窗口期帧污染(seq 从 0 起)
+    relay.handle_vendor(&vendor_frame()).unwrap();
+    let inputs = backend.records.lock().unwrap().inputs.clone();
+    assert_eq!(inputs.len(), 1, "不丢后续输入");
+    assert_eq!(inputs[0][7], 0x00, "首份流式报文序号从 0 起");
+    assert_eq!(inputs[0][10], 0x01, "Home 正常映射(状态未被垃圾帧破坏)");
+}
+
+// ---------------------------------------------------------------------------
+// 会话排空:非阻塞 vendor 读 → 中继(主循环每拍调用)
+// ---------------------------------------------------------------------------
+
+use std::collections::VecDeque;
+use std::io::{ErrorKind, Read};
+
+/// 模拟非阻塞 hidraw 读:先排队帧,排空后 WouldBlock,或宣告 EOF(Ok(0))。
+struct FakeVendorStream {
+    chunks: VecDeque<Vec<u8>>,
+    eof: bool,
+}
+
+impl Read for FakeVendorStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.eof {
+            return Ok(0);
+        }
+        match self.chunks.pop_front() {
+            Some(chunk) => {
+                buf[..chunk.len()].copy_from_slice(&chunk);
+                Ok(chunk.len())
+            }
+            None => Err(std::io::Error::new(ErrorKind::WouldBlock, "无数据")),
+        }
+    }
+}
+
+#[test]
+fn drain_vendor_relays_a_batch_then_reports_backpressure_and_eof() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+
+    // 一拍内的批量:命令应答帧被跳过,两帧输入各出一份 DS 报文
+    let mut stream = FakeVendorStream {
+        chunks: VecDeque::from(vec![
+            {
+                let mut reply = vendor_frame();
+                reply[15] = 0xEC; // 上电窗口的命令应答
+                reply.to_vec()
+            },
+            vendor_frame().to_vec(),
+            {
+                let mut f = vendor_frame();
+                f[9] = 0x00; // 松开 dpad/A
+                f.to_vec()
+            },
+        ]),
+        eof: false,
+    };
+
+    relay.drain_vendor(&mut stream).unwrap();
+    assert_eq!(backend.records.lock().unwrap().inputs.len(), 2);
+
+    // 排空后 WouldBlock = 本拍结束、会话继续
+    assert!(
+        relay.drain_vendor(&mut stream).unwrap(),
+        "WouldBlock 不结束会话"
+    );
+    assert_eq!(backend.records.lock().unwrap().inputs.len(), 2);
+
+    // 内核侧关闭(EOF)= 会话结束
+    stream.eof = true;
+    assert!(!relay.drain_vendor(&mut stream).unwrap(), "EOF 结束会话");
+}
