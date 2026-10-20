@@ -7,7 +7,7 @@
 
 use apex4_protocol::calibration::{
     ACCEL_BIAS, ACCEL_LSB_PER_G, GYRO_DEG_PER_LSB, GYRO_SIGN_PITCH, GYRO_SIGN_YAW, ImuConfig,
-    ds_calibration, pad_to_physical,
+    ds_calibration, pad_to_physical, physical_to_ds,
 };
 use apex4_protocol::vendor_input::decode_input;
 
@@ -78,6 +78,55 @@ fn ds_factors_derive_from_the_served_neutral_blob() {
 
     assert_eq!(ds.accel_raw_per_g, [8197.0, 8191.0, 8199.0]); // ≈8192/g
     assert_eq!(ds.accel_bias, [0, 0, 0], "中性重写后 DS 侧偏移为 0");
+}
+
+#[test]
+fn physical_units_map_to_ds_raw_golden() {
+    // 期望值由参考实现(legacy.py Reading → apex4-ds5 L586-593)独立
+    // 运行得出,换算链:ds_gyro[dst] = round(gyro_deg_s[src]*gyro_f[dst]),
+    // ds_accel[dst] = round(accel_g[src]*accel_f[dst] + bias[dst]),
+    // 默认轴映射 gyro "pitch,yaw,roll" 恒等、accel "-x,z,y"
+    // (DS X ← −pad X、DS Y ← pad Z、DS Z ← pad Y)。
+    let ds = ds_calibration();
+
+    let moving = decode_input(&imu_frame(1000, -500, 1000, [872, 705, -1])).unwrap();
+    let raw = physical_to_ds(&pad_to_physical(&moving, &ImuConfig::default()), &ds);
+    assert_eq!(raw.gyro, [6179, -3271, -1867]);
+    assert_eq!(raw.accel, [-9086, -145, 8194]);
+
+    // 静置帧:陀螺仪 raw 为 0(不是漂移小常数);平放重力几乎全在
+    // DS Y(pad Z,脸朝上)+0.12g 的后仰分量进 DS Z(pad Y)
+    let resting = decode_input(&imu_frame(0, 0, 0, [0, -2, 805])).unwrap();
+    let raw = physical_to_ds(&pad_to_physical(&resting, &ImuConfig::default()), &ds);
+    assert_eq!(raw.gyro, [0, 0, 0]);
+    assert_eq!(raw.accel, [-63, 8189, 980]);
+}
+
+#[test]
+fn roll_sign_config_flips_only_the_roll_axis() {
+    // roll 符号是运行时配置项(文档矛盾、未实机裁决):默认 −1,
+    // 翻成 +1 只有第三根陀螺仪轴变号。
+    let ds = ds_calibration();
+    let moving = decode_input(&imu_frame(1000, -500, 1000, [872, 705, -1])).unwrap();
+
+    let flipped = physical_to_ds(
+        &pad_to_physical(&moving, &ImuConfig { roll_sign: 1.0 }),
+        &ds,
+    );
+    assert_eq!(flipped.gyro, [6179, -3271, 1867]);
+    assert_eq!(flipped.accel, [-9086, -145, 8194], "accel 不随 roll 配置变");
+}
+
+#[test]
+fn absurd_raw_readings_saturate_instead_of_overflowing() {
+    // pad 原始 i16 打满 → 12353 deg/s → DS 侧远超 i16;就地饱和到
+    // i16 范围(与 DsInputState::pack 的 clamp 同界:−32768..32767),
+    // 不得回绕成反号。
+    let ds = ds_calibration();
+    let saturated = decode_input(&imu_frame(32767, 32767, 32767, [32767, 32767, 32767])).unwrap();
+    let raw = physical_to_ds(&pad_to_physical(&saturated, &ImuConfig::default()), &ds);
+    assert_eq!(raw.gyro, [32767, 32767, -32768]);
+    assert_eq!(raw.accel, [-32768, 32767, 32767]);
 }
 
 #[test]

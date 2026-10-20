@@ -143,3 +143,51 @@ pub fn ds_calibration() -> DsCalibration {
         accel_bias,
     }
 }
+
+// ---------------------------------------------------------------------------
+// 物理单位 → DS 输入报文 raw(轴映射)
+// ---------------------------------------------------------------------------
+
+/// 映射进 DS 输入报文偏移 16..28 的传感器 raw 值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DsImuRaw {
+    /// 陀螺仪三轴 raw(报文偏移 16..22,顺序即 DS 硬件序)。
+    pub gyro: [i16; 3],
+    /// 加速度计三轴 raw(报文偏移 22..28)。
+    pub accel: [i16; 3],
+}
+
+/// 轴映射:pad 的 (pitch, yaw, roll) → DS 陀螺仪三轴,恒等(参考实现
+/// 默认 `gyro_map = "pitch,yaw,roll"`);pad 的 X/Z/Y → DS 加速度计
+/// (X, Y, Z),即参考实现默认 `accel_map = "-x,z,y"`。
+///
+/// 加速度计映射的理由(参考实现注释):SDL 把真 DualSense 的传感器轴
+/// 按硬件序交给游戏(+X 右、+Y 上——静置读 +1 g、+Z 朝玩家),而
+/// Apex 4 平放脸朝上时重力落在它的 Z 上 → pad Z 是"上"轴,进 DS 的
+/// Y;剩下两个符号源自校准姿势的标记而非测量。
+const ACCEL_MAP: [(usize, f64); 3] = [(0, -1.0), (2, 1.0), (1, 1.0)];
+
+/// 物理单位 → DS 输入报文 raw(参考实现 `apex4-ds5` 主循环的映射):
+///
+/// - `ds_gyro[dst] = round(gyro_deg_s[dst] * gyro_raw_per_deg_s[dst])`
+///   (gyro 恒等映射,符号已在 [`pad_to_physical`] 里进了物理量);
+/// - `ds_accel[dst] = round(accel_g[src] * sign * accel_raw_per_g[dst])
+///   + accel_bias[dst]`(先乘尺度再加 DS 侧 bias;中性 blob 下 bias 为 0)。
+///
+/// 舍入:Python 参考用 banker's rounding,Rust `f64::round` 为四舍五入
+/// (半数远离零)——只在与精确 .5 相差一个 ulp 时可分,这些不可通约
+/// 的尺度实际打不到那里。超界就地饱和到 i16(参考实现的 struct.pack
+/// 在这里会抛错,饱和是移植的防御选择,与 `DsInputState::pack` 同界)。
+pub fn physical_to_ds(reading: &ImuReading, ds: &DsCalibration) -> DsImuRaw {
+    let to_i16 = |v: f64| v.round().clamp(-32768.0, 32767.0) as i16;
+    let gyro = [
+        to_i16(reading.gyro_deg_s[0] * ds.gyro_raw_per_deg_s[0]),
+        to_i16(reading.gyro_deg_s[1] * ds.gyro_raw_per_deg_s[1]),
+        to_i16(reading.gyro_deg_s[2] * ds.gyro_raw_per_deg_s[2]),
+    ];
+    let accel = std::array::from_fn(|dst| {
+        let (src, sign) = ACCEL_MAP[dst];
+        to_i16(reading.accel_g[src] * sign * ds.accel_raw_per_g[dst] + ds.accel_bias[dst] as f64)
+    });
+    DsImuRaw { gyro, accel }
+}
