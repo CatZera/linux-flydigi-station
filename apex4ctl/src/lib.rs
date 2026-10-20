@@ -5,4 +5,6 @@
 //! [`transport`] 的 hidraw 实现承担(spec Testing Decisions #3)。
 
 pub mod info;
+pub mod rumble;
+pub mod sleep;
 pub mod transport;
