@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use apex4ctl::config::run_config_dump;
+use apex4ctl::fdgprofile::{ProfileLayout, export_fdg_from_dump, import_fdg_profile};
 use apex4ctl::info::run_info;
 use apex4ctl::install::{resolve_exec, run_install};
 use apex4ctl::led::{led_usage, parse_led_args, run_led};
@@ -216,10 +217,13 @@ fn try_systemctl(args: &[&str]) -> bool {
         .is_ok_and(|out| out.status.success())
 }
 
-/// `apex4ctl config <子命令>`:MVP 只做 dump(纯读、无风险)。
+/// `apex4ctl config <子命令>`:dump(纯读)、import-fdg / export-fdg
+/// (纯文件转换,不连设备)。
 fn cmd_config(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("dump") => cmd_config_dump(&args[1..]),
+        Some("import-fdg") => cmd_config_import_fdg(&args[1..]),
+        Some("export-fdg") => cmd_config_export_fdg(&args[1..]),
         Some(other) => {
             eprintln!("apex4ctl: 未知 config 子命令:{other}");
             print_config_usage();
@@ -271,6 +275,120 @@ fn cmd_config_dump(args: &[String]) -> ExitCode {
     })
 }
 
+/// 默认输出路径:与输入同目录、同主干、换扩展名(不覆盖输入本身)。
+fn sibling_with_extension(input: &std::path::Path, ext: &str) -> std::path::PathBuf {
+    let mut out = input.to_path_buf();
+    out.set_extension(ext);
+    out
+}
+
+/// `apex4ctl config import-fdg <.fdgprofile> [槽位] [输出]`:把 mac/
+/// Windows 社区分享的 `.fdgprofile`(原始 config blob)包成可 restore
+/// 的 `.ap4dump`。纯文件转换,不需要手柄在位。
+fn cmd_config_import_fdg(args: &[String]) -> ExitCode {
+    if args.is_empty() || args.len() > 3 {
+        eprintln!(
+            "apex4ctl: 用法:config import-fdg <.fdgprofile 文件> [槽位] [输出文件],实际 {args:?}"
+        );
+        return ExitCode::FAILURE;
+    }
+    let input = std::path::PathBuf::from(&args[0]);
+    let slot: u8 = match args.get(1).map(|s| s.as_str()).unwrap_or("0").parse() {
+        Ok(slot) if slot <= 7 => slot,
+        _ => {
+            eprintln!("apex4ctl: 槽位必须是 0..=7(0–3 = 手柄配置档,4–7 = NS 模式 profile)");
+            return ExitCode::FAILURE;
+        }
+    };
+    let output = args
+        .get(2)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| sibling_with_extension(&input, "ap4dump"));
+
+    let fdg = match std::fs::read(&input) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            eprintln!("apex4ctl: 读取 {} 失败:{e}", input.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let dumped_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let imported = match import_fdg_profile(&fdg, slot, dumped_at) {
+        Ok(imported) => imported,
+        Err(e) => {
+            eprintln!("apex4ctl: {} 不是可导入的 .fdgprofile:{e}", input.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(e) = std::fs::write(&output, &imported.file_bytes) {
+        eprintln!("apex4ctl: 写入 {} 失败:{e}", output.display());
+        return ExitCode::FAILURE;
+    }
+
+    let mut summary = format!(
+        "已导入 {} → {}\n  config blob: {} 字节,槽位 {slot}\n  可用 config restore(工单 12)写回设备",
+        input.display(),
+        output.display(),
+        imported.config_len,
+    );
+    if imported.layout == ProfileLayout::V31 {
+        summary.push_str(
+            "\n  注意:v3.1 布局(840 字节)未在本固件出现(仅 SDK 存在),已按头内长度导入,restore 效果未验证",
+        );
+    }
+    summary.push_str(
+        "\n  注意:.fdgprofile 不含灯效数据,备份档 LED 段为出厂默认渐变——restore 后该槽灯效会回到出厂状态",
+    );
+    println!("{summary}");
+    ExitCode::SUCCESS
+}
+
+/// `apex4ctl config export-fdg <.ap4dump> [输出]`:从备份档取出 config
+/// blob,存成社区通用的 `.fdgprofile`(原始 blob 本身)。纯文件转换,
+/// 不需要手柄在位。
+fn cmd_config_export_fdg(args: &[String]) -> ExitCode {
+    if args.is_empty() || args.len() > 2 {
+        eprintln!("apex4ctl: 用法:config export-fdg <.ap4dump 文件> [输出文件],实际 {args:?}");
+        return ExitCode::FAILURE;
+    }
+    let input = std::path::PathBuf::from(&args[0]);
+    let output = args
+        .get(1)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| sibling_with_extension(&input, "fdgprofile"));
+
+    let dump = match std::fs::read(&input) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            eprintln!("apex4ctl: 读取 {} 失败:{e}", input.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let exported = match export_fdg_from_dump(&dump) {
+        Ok(exported) => exported,
+        Err(e) => {
+            eprintln!("apex4ctl: {} 不是可导出的 .ap4dump:{e}", input.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(e) = std::fs::write(&output, &exported.fdg_bytes) {
+        eprintln!("apex4ctl: 写入 {} 失败:{e}", output.display());
+        return ExitCode::FAILURE;
+    }
+
+    println!(
+        "已导出 {} → {}\n  config blob: {} 字节(来自槽位 {} 的备份)\n  .fdgprofile = 原始 config blob 本身,与 mac 项目空间站的格式互认",
+        input.display(),
+        output.display(),
+        exported.config_len,
+        exported.slot,
+    );
+    ExitCode::SUCCESS
+}
+
 fn print_usage() {
     println!(
         "apex4ctl {} —— Flydigi Apex 4 配置管理
@@ -289,17 +407,38 @@ fn print_usage() {
                    导出配置档备份:790B config blob + 500B LED blob + 元数据(格式见 docs/dump-format.md);
                    槽位 0–3 = 手柄配置档、4–7 = NS 模式,默认 0;文件省略时用
                    apex4-config-槽位-时间戳.ap4dump;restore(工单 12)与 .fdgprofile
-                   互导(工单 13)以该文件为地基 [纯读,无风险]",
+                   互导(工单 13)以该文件为地基 [纯读,无风险]
+  config import-fdg <.fdgprofile> [槽位] [输出]
+                   社区配置档导入:.fdgprofile(原始 config blob,v3.0=790B/v3.1=840B,
+                   按头识别)包成可 restore 的 .ap4dump;纯文件转换不连设备。
+                   限制:.fdgprofile 不含灯效数据,LED 段为出厂默认渐变;仅支持
+                   Apex 4 的配置档(其他飞智型号未验证)[纯文件操作]
+  config export-fdg <.ap4dump> [输出]
+                   社区配置档导出:取出备份档的 config blob 存为 .fdgprofile,
+                   与 mac 项目空间站的格式互认;纯文件转换不连设备 [纯文件操作]",
         env!("CARGO_PKG_VERSION")
     );
 }
 
 fn print_config_usage() {
     println!(
-        "用法:apex4ctl config dump [槽位] [文件]
+        "用法:apex4ctl config <子命令>
 
-dump:导出当前配置档(790B config blob + 500B LED blob + 元数据)为
-备份文件,供 restore(工单 12)与 .fdgprofile 互导(工单 13)使用。
-纯读操作,不改动手柄任何状态。"
+dump [槽位] [文件]
+    导出当前配置档(790B config blob + 500B LED blob + 元数据)为备份文件,
+    供 restore(工单 12)与 .fdgprofile 互导使用。纯读操作,不改动手柄任何状态。
+
+import-fdg <.fdgprofile 文件> [槽位] [输出文件]
+    把 mac/Windows 社区分享的 .fdgprofile(原始 config blob 本身)包成可
+    restore 的 .ap4dump。长度按头识别(v3.0 = 790B、v3.1 = 840B),与头
+    不符按损坏文件拒绝。纯文件转换,手柄不必在位。
+    限制:.fdgprofile 不含灯效数据,生成的备份档 LED 段为出厂默认渐变
+    (restore 后该槽灯效回到出厂状态);mac/固件元数据记 0;仅支持
+    Apex 4 配置档(其他飞智型号未验证)。
+
+export-fdg <.ap4dump 文件> [输出文件]
+    取出备份档 offset 30 起的 config blob,存为 .fdgprofile(原始 blob,
+    无包装),与 mac 项目(飞智空间站 macOS 移植)的格式互认。
+    纯文件转换,手柄不必在位。"
     );
 }

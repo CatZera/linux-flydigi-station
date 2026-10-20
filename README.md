@@ -13,6 +13,10 @@ replacement for the Flydigi Space Station + driver.
 
 - 需求 spec:`.scratch/mvp/spec.md`
 - 实机验证记录:`docs/verified.md`(随开发建立)
+- 配置档备份格式:`docs/dump-format.md`;`apex4ctl config import-fdg` / `export-fdg`
+  与 mac/Windows 社区的 `.fdgprofile`(原始 config blob)互导,纯文件转换;
+  限制:`.fdgprofile` 不含灯效数据,导入生成的备份档 LED 段为出厂默认渐变,
+  且仅支持 Apex 4 的配置档(其他飞智型号未验证)
 - 协议参考:Apex 4 报文/命令/校准常数均已在真实硬件上测得,详见仓库 `AGENTS.md` 指向的调研材料
 
 ## 安装(一次装好,永久生效)
