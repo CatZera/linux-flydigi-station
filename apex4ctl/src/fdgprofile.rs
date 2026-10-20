@@ -37,6 +37,7 @@ pub enum ProfileLayout {
 }
 
 /// 一次成功导入的结果。
+#[derive(Debug)]
 pub struct FdgImport {
     /// 完整的 v1 `.ap4dump` 文件字节,可直接写盘、供 restore 使用。
     pub file_bytes: Vec<u8>,

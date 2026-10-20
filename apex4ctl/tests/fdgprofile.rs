@@ -104,3 +104,42 @@ fn import_accepts_an_840b_v31_fdgprofile_by_header() {
     assert_eq!(imported.config_len, 840);
     assert_eq!(imported.layout, ProfileLayout::V31);
 }
+
+// ---- 拒绝路径:长度不在已知集合、或与头部版本矛盾,都是损坏文件 ----
+
+/// 长度不是 790/840(如截断的 700B):InvalidData,错误要说明观察到
+/// 的长度与两个已知配对,让用户能判断文件怎么了。
+#[test]
+fn import_rejects_an_unknown_length() {
+    let err = import_fdg_profile(&vec![0xffu8; 700], 0, 1).expect_err("700B 必须被拒绝");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    let msg = err.to_string();
+    assert!(msg.contains("700"), "错误要指出观察到的长度:{msg}");
+    assert!(
+        msg.contains("790") && msg.contains("840"),
+        "错误要给出已知配对:{msg}"
+    );
+}
+
+/// 头长矛盾:790B 文件配 v3.1 头(01 03)——版本说 840、文件是 790,
+/// 自相矛盾,宁可拒绝也不猜按哪个为准。
+#[test]
+fn import_rejects_a_version_length_mismatch() {
+    let mut fdg = vec![0xffu8; 790];
+    fdg[0] = 0x01;
+    fdg[1] = 0x03; // v3.1 头配 790B:矛盾
+    let err = import_fdg_profile(&fdg, 0, 1).expect_err("头长矛盾必须被拒绝");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    let msg = err.to_string();
+    assert!(
+        msg.contains("790") && msg.contains("[01, 03]"),
+        "错误要指出两个观察事实:{msg}"
+    );
+}
+
+/// 连 2 字节版本头都不够的文件:直接拒绝,不越界读。
+#[test]
+fn import_rejects_a_file_shorter_than_the_version_header() {
+    let err = import_fdg_profile(&[0x00], 0, 1).expect_err("过短文件必须被拒绝");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+}
