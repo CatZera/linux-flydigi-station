@@ -172,3 +172,34 @@ fn config_parcel_count_comes_from_the_first_parcel_header() {
     let unknown_version = [0x00, 0x02, 0x50, 0, 0, 0, 0, 0, 0, 0];
     assert_eq!(config_parcel_count(&unknown_version), 0x50);
 }
+
+/// 包数推导的两级口径:0 号 parcel 到达前,只有 1 号且数据长得像 v3 头
+/// 时给临时值(79/84);0 号一到,以它的完整规则(含未知版本退回
+/// packageCount)为权威。中间 parcel 永远推不出包数。
+#[test]
+fn expected_parcels_upgrade_from_provisional_to_authoritative() {
+    let mut asm = ParcelAssembler::new();
+    // 只有中间号:不可知
+    asm.add(parcel(5, 0x50)).unwrap();
+    assert_eq!(asm.expected_config_parcels(), None);
+
+    // 1 号先到、数据是 v3.0 头形态:临时 79
+    let mut header = parcel(1, 0);
+    header.data = [0x00, 0x03, 0x4d, 0xff, 0, 0, 0, 0, 0, 0];
+    asm.add(header).unwrap();
+    assert_eq!(asm.expected_config_parcels(), Some(79));
+
+    // 1 号数据不是 v3 头形态(0-based 流的中间包):仍不可知
+    let mut mid = parcel(1, 0);
+    mid.data = [0xff, 0xff, 0x0a, 0, 0, 0, 0, 0, 0, 0];
+    let mut other = ParcelAssembler::new();
+    other.add(parcel(3, 0)).unwrap();
+    other.add(mid).unwrap();
+    assert_eq!(other.expected_config_parcels(), None);
+
+    // 0 号到达:权威(这里是未知版本 → packageCount 0x0a)
+    let mut zero = parcel(0, 0);
+    zero.data = [0x00, 0x02, 0x0a, 0, 0, 0, 0, 0, 0, 0];
+    other.add(zero).unwrap();
+    assert_eq!(other.expected_config_parcels(), Some(0x0a));
+}

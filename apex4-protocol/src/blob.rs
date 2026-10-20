@@ -150,14 +150,22 @@ impl ParcelAssembler {
         self.parcels.keys().copied().next()
     }
 
-    /// 首 parcel 的 10 字节数据(即 blob 头 `blob[0..10]`)。
+    /// 从已收 parcel 推导 config 包数;尚不可知时返回 `None`。
     ///
-    /// 仅当目前最小序号是 0 或 1 时返回——任一序号口径下,这两者都是
-    /// 首 parcel;更大的序号说明承载 blob 头的 parcel 还没到,此时
-    /// 不能拿中间 parcel 的数据当头去推导包数。
-    pub fn first_parcel_data(&self) -> Option<&[u8; PARCEL_PAYLOAD_LEN]> {
-        match self.min_index() {
-            Some(0 | 1) => self.parcels.values().next(),
+    /// 0 号 parcel 的数据在任何口径下都是 blob 头,是**权威**来源
+    /// (完整 [`config_parcel_count`] 规则,含未知版本退回 packageCount)。
+    /// 0 号未到而 1 号已在时,仅当 1 号数据长得像 v3 头(`00 03`/`01 03`)
+    /// 才给**临时**包数 79/84——此时流可能是 1-based(笔记 06 §4)或
+    /// 0-based 但 0 号还在路上(乱序);临时值只会是 79/84,不可能把
+    /// 短前缀误判成完整,0 号真到达后下一轮推导自动升级为权威值。
+    pub fn expected_config_parcels(&self) -> Option<usize> {
+        if let Some(header) = self.parcels.get(&0) {
+            return Some(config_parcel_count(header));
+        }
+        let candidate = self.parcels.get(&1)?;
+        match (candidate[0], candidate[1]) {
+            (0, 3) => Some(CONFIG_PARCELS_V30),
+            (1, 3) => Some(CONFIG_PARCELS_V31),
             _ => None,
         }
     }

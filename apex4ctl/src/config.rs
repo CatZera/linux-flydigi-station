@@ -19,7 +19,7 @@ use std::io;
 use std::time::Duration;
 
 use apex4_protocol::blob::{
-    CMD_READ_CONFIG_BLOB, ParcelAssembler, config_parcel_count, parse_blob_parcel,
+    CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB, LED_BLOB_PARCELS, ParcelAssembler, parse_blob_parcel,
 };
 use apex4_protocol::command::encode_command_frame;
 
@@ -36,6 +36,14 @@ const TRAILING_PARCEL_WINDOW: Duration = Duration::from_millis(30);
 /// 不写死;序号 0-based/1-based 两种口径都接受(连续覆盖即可)。
 pub fn read_config_blob(transport: &mut dyn CommandTransport, cfg_id: u8) -> io::Result<Vec<u8>> {
     read_blob_stream(transport, CMD_READ_CONFIG_BLOB, cfg_id, None)
+}
+
+/// 读 LED blob:发一条 `05 E5 <cfgId>`,收齐 50 个 parcel(500 B)。
+///
+/// LED blob(V2.0)长度固定 500 B;V3.0 可变长布局未在 k2 上出现
+/// (笔记 06 §2),按固定 50 包处理。
+pub fn read_led_blob(transport: &mut dyn CommandTransport, cfg_id: u8) -> io::Result<Vec<u8>> {
+    read_blob_stream(transport, CMD_READ_LED_BLOB, cfg_id, Some(LED_BLOB_PARCELS))
 }
 
 /// parcel 流读循环:`expected = None` 时(config)包数按首 parcel 头推导,
@@ -61,29 +69,27 @@ fn read_blob_stream(
     let mut asm = ParcelAssembler::new();
     asm.add(first).map_err(parcel_conflict_error)?;
 
-    let expected = loop {
-        if let Some(fixed) = fixed_expected {
-            break fixed;
-        }
-        // config:只有当最小序号是首 parcel(0 或 1,两种口径)时,它的
-        // 数据才是 blob 头,才可推导包数;头未到就继续收
-        if let Some(header) = asm.first_parcel_data() {
-            break config_parcel_count(header);
-        }
-        let reply = transport.wait_reply(cmd)?;
-        add_reply(&mut asm, &reply, cmd)?;
+    // 包数:LED 固定;config 每收一个 parcel 重推一次(0 号 parcel 到达
+    // 前可能只有 1 号给的临时值,到达后自动升级为权威值)
+    let mut expected = match fixed_expected {
+        Some(fixed) => Some(fixed),
+        None => asm.expected_config_parcels(),
     };
-
     loop {
-        if asm.is_complete(expected) {
-            break;
+        if let Some(exp) = expected {
+            if asm.is_complete(exp) {
+                break;
+            }
+            fail_if_overrun(&asm, exp)?;
         }
-        fail_if_overrun(&asm, expected)?;
         let reply = transport.wait_reply(cmd)?;
         add_reply(&mut asm, &reply, cmd)?;
+        if fixed_expected.is_none() {
+            expected = asm.expected_config_parcels();
+        }
     }
     let blob = asm
-        .assemble(expected)
+        .assemble(expected.expect("能判定完整就必有包数"))
         .expect("is_complete 之后 assemble 必然成功");
 
     // 陷阱 1 防护:真机上尾随 parcel 在最后应答后仍可能到一两条,
