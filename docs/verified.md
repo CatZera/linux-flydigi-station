@@ -7,52 +7,107 @@
 字节级行为已由接缝测试覆盖的部分在"离线覆盖"列注明(基于调研材料
 记录的真实报文金样本),它不能替代实机验证。
 
-## DInput 命令(`05 <cmd>`,12 字节零填充;应答在输入流 byte 15 回显对齐)
-
-| 命令 | 功能 | 离线覆盖 | 实机验证 |
-|---|---|---|---|
-| `05 EC`(236) | 设备信息:DeviceType(84=Apex 4)/MAC/固件/电量 0–5 级(6=充电)/CPU(2=wch ch573)/连接(0=底座,1=有线)/传感器 | 帧编码、回显判别、236 解码、CLI 渲染 | 待验证 |
-| `05 11`(17) | dongle 版本(全零 = 有线) | — | 待验证(工单 09) |
-| `05 0F <L> <R>` | 震动 | 帧编码、CLI 启动/停震两帧序列(FakeTransport);中继转发(工单 06):DS 输出报文解析(USB 0x02/BT 0x31、位掩码有效位、flag2)、Steam 停止报文判据(无有效位+零电机)、Output 事件 → 恰一条 05 0F 帧、同电平不重写、lightbar-only 不产写(接缝测试,合成报文) | 待验证(工单 06/09):真机双电机按强度震动、`00 00` 确为停震(现按 XInput `A5 12 00 00` 的同构默认,若固件自动停震则该帧应无害)、12 字节零填充形态(参考实现实发 4 字节亦有效)、Steam 关闭后无残留震动(停止报文路径) |
-| `05 F2 03` / `05 F2 02 <t>` | 睡眠时间 读/写 | 帧编码、payload 回显判别(偏移 3 前缀 `f2 03`)、读应答值解码(byte 5 = 15,推导)、CLI 读写(FakeTransport) | 待验证(工单 09):①读写方向(按 mac protocol.md L54 + SS4 L138 双源同向默认:读 03/写 02,一处标 set verified;status bar 用法材料冲突待实机裁决)②值位置 byte 5 与"分钟"单位系由观测样本推导 ③写应答形状(`r[4]=4`?)未确认,故写默认只发不等应答 ④读走 payload 对齐(0xF2 不在 byte-15 回显集合) |
-| `05 F5 01` | 模块版本 | — | 待验证 |
-| `05 EB <cfgId>`(235) | 读 config blob(790B,79 包) | parcel 解码、序号/粘包组装、包数按头推导、尾随/乱序/缺包样本、CLI 编排 | 待验证(工单 11) |
-| `05 EA <N> A0 <cfgId>`(234)/ `05 22 <10B> A0 <idx>`(34) | 写 config blob(start 14B + 79 parcel;注意参数序与 LED 写相反:N 在前、A0 标记随后、cfgId 第 5 字节) | 帧编码(金样本逐字节)、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF;混合族回显样本)、restore 全流程(diff 读→config 写→LED 写,133 帧逐字节断言)、乱序/丢失 ack 终止、槽位贯穿、门禁(--yes / 一致 no-op / 布局冲突硬拒绝)、dump→restore→dump 字节一致 | 待验证(工单 12,验收 4):真机往返 790B+500B 逐字节一致;ack 时序与 LED 同款但未见实测记录;v3.1(84 包)未在本固件出现 |
-| `05 E5 <cfgId>`(229) | 读 LED blob(500B) | 帧编码(读命令走 12B 短命令形态)、parcel 解码与组装(同 config 读路径)、dump 编排 | 待验证(工单 10/11) |
-| `05 E7 <cfgId> <N>` / `05 33 <10B> A0 <idx>` | 写 LED blob(start 14B + 50 parcel) | 帧编码、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF)、blob 布局(On/Breath/Gradient/Close/Default)、CLI 全流程与失败路径;工单 12 起与 config 写共用传输循环(blob_write),start 帧亦按族等 | 待验证(工单 10) |
-| `05 50 02 <cfgId>` | 查随机 id(即 config blob dataVersion 225..226;payload `[80,2,hi,lo,cfg]` 在 r[3..]) | 帧编码、payload 回显判别、hi/lo 解码(r[5]/r[6])、save 编排 | 待验证(工单 12):应答形状按笔记 06 §4/MP L52 推定 |
-| `05 50 03 <hi> <lo>` | 保存到 flash(id = 随机 id + 1,BE 主机侧约定;应答 `r[5]==1` 成功) | 帧编码(id+1 算术含 u16 回绕)、r[5]==1 判定、二次确认门禁(--yes 才发字节)、断电丢失提示 | **待验证(工单 12;led/config 断电保持均依赖此命令)——实测尤其重要:①不保存时断电丢失是否如实发生 ②保存后断电重启配置保持 ③保存后 dataVersion(225..226)被固件改写(笔记 06 §3.3,再次 diff 时忽略) ④`r[5]==1` 成功判据 ⑤字节序为纯主机侧约定(固件只回显,笔记 08 #10),BE/LE 任选但需保持** |
-| `05 50 05 <slot>` | 切换激活配置 | — | 待验证(restore 后如需切换激活槽,依赖此命令;工单 12 未实现) |
-| `05 ED` | 模式切换 → XInput(触发重枚举) | — | 待验证 |
-
-## 中继管线(非命令)
-
-| 行为 | 离线覆盖 | 实机验证 |
-|---|---|---|
-| 背键 M1–M4 → Edge P1–P4:vendor byte 7 bits 3,5,4,2(物理左→右)→ DS 输入报文 byte 10 的 paddle-left(0x40)/fn1(0x10)/fn2(0x20)/paddle-right(0x80) | 中继接缝金样本:单位置位对照表、四键独立不串键、松开即清、bits 6/7(M5/M6)不映射、与 Home 同字节共存 | 待验证(工单 05):①evtest/Steam 里四键独立可辨 ②Steam(识别为 Edge)可为 P1–P4 绑定功能并生效 ③物理序 bits 3,5,4,2 与 macOS 材料逻辑序 M1..M4=bits 2..5 的对齐(笔记 08 #2,可用 CLI 一次按键测试裁决) |
-
-记录格式(验证后追加):
+记录格式(验证后追加,并同时在总览表对应行填模式/固件版本/结果):
 
 ```
 - YYYY-MM-DD `05 EC` 底座 固件 6.8.3.x:字段全部按表解码,电量 4/5,连接 0。by <who>
 ```
 
+<a id="master"></a>
+## 待验总览(统一清单)
+
+工单 14 把各工单累积的实机待验项对账合并成一张表(统一结构:
+命令/操作、模式、固件版本、结果)。插上手柄后按
+[`docs/acceptance.md`](acceptance.md) 的 runbook 逐项执行;一项通过后:
+
+1. 在下表对应行填"模式/固件版本/结果"(结果异常同样如实记);
+2. 在文末对应详节追加一行记录(格式见上)。
+
+| 编号 | 验证项 | 命令/操作 | 模式 | 固件版本 | 结果 | 详节 |
+|---|---|---|---|---|---|---|
+| <a id="acc1"></a>A1 | 安装落位后非 root 可跑守护进程(hidraw/uhid 无 EACCES) | `apex4ctl install` + root 两步;普通用户 `apex4d` 冒烟 | — | — | 待验证 | [工单 08](#sec-08) |
+| A2 | `udevadm trigger --subsystem-match=misc` 即时生效(/dev/uhid ACL 立即带 uaccess) | 装规则后不重启机器:`getfacl /dev/uhid` | — | — | 待验证 | [工单 08](#sec-08) |
+| A3 | USB 有线插入 → 用户服务自启 → 虚拟 DualSense Edge 创建 → Steam 识别(spec 验收 1 部署链) | 插线;`journalctl --user -u apex4d -f`;Steam 控制器列表 | — | — | 待验证 | [工单 08](#sec-08) |
+| A4 | SDL2/SDL3 游戏只见虚拟手柄(无双重输入) | 重启 Steam 后设备列表/游戏内 | — | — | 待验证 | [工单 08](#sec-08) |
+| A5 | `--no-hide` 调试路径与默认自愈 | `apex4d --no-hide` → 重启 Steam;再 `systemctl --user restart apex4d` | — | — | 待验证 | [工单 08](#sec-08) |
+| A6 | 2.4G 底座发现与中继(与有线同 VID:PID `04b4:2412`、产品字符串不同,识别不靠名字) | 底座插入;中继工作;`apex4ctl info` 连接=0 | — | — | 待验证 | [工单 01/02](#sec-relay) |
+| R1 | 基本输入逐项正确:按键/hat/摇杆/线性扳机/Home(vendor 流 byte 8 bit 3 → DS PS 键) | `evtest` 虚拟 Edge 节点;Steam | — | — | 待验证 | [工单 03](#sec-relay) |
+| R2 | 陀螺仪可用:Steam gyro-to-mouse 光标跟随;DS 原生六轴游戏内可用(spec 故事 8) | Steam 控制器设置开 gyro-to-mouse 转动手柄 | — | — | 待验证 | [工单 04](#sec-04) |
+| R3 | 静止读数参考:平放脸朝上 accel ≈(0, +0.12, +1) g、gyro ≈ 0;若有常值偏移优先怀疑 blob 服务链 | Steam 运动传感器读数/游戏内观测 | — | — | 待验证 | [工单 04](#sec-04) |
+| R4 | roll 符号裁决(默认 −1;文档间矛盾,游戏内翻转 `ImuConfig::roll_sign` 对照) | 支持陀螺仪的游戏内翻转对照 | — | — | 待验证 | [工单 04](#sec-04) |
+| R5 | 背键 M1–M4 → Edge P1–P4:evtest 四键独立可辨、Steam 绑定生效、物理序 bits 3,5,4,2 对齐(笔记 08 #2) | `evtest` + Steam P1–P4 绑定;CLI 单键测试 | — | — | 待验证 | [工单 05](#sec-relay) |
+| R6 | 震动转发:真机双马达按强度震动、Steam 停止报文后无残留 | 游戏内震动/退出震动场景 | — | — | 待验证 | [`05 0F` 行](#cmd-table) |
+| <a id="acc2"></a>C1 | `apex4ctl info` 字段全对:DeviceType 84/MAC/固件/电量 0–5 级(6=充电)/CPU/连接类型/传感器(spec 验收 2) | `apex4ctl info`(有线时连接=1) | — | — | 待验证 | [`05 EC` 行](#cmd-table) |
+| C2 | 震动测试:双马达按强度、`00 00` 确为停震、12 字节零填充形态、Steam 关闭后无残留 | `apex4ctl rumble <左> <右>` | — | — | 待验证 | [`05 0F` 行](#cmd-table) |
+| C3 | 睡眠时间:读/写方向(读 03/写 02)、值在 byte 5 且单位为分钟、设置后手柄按新时间休眠 | `apex4ctl sleep`;`apex4ctl sleep <分钟>` 后等待观测 | — | — | 待验证 | [`05 F2` 行](#cmd-table) |
+| <a id="acc3"></a>C4 | 灯效写入立即生效(DInput 通道;非激活槽是否即时可见) | `apex4ctl led <预设>` | — | — | 待验证 | [工单 10](#sec-10) |
+| C5 | LED 写 ack 时序实测:头包 0xFF + 50 个 1-based 序号与推演一致;乱序/丢失 ack 的"报错终止"语义 | 写入过程观测(日志/抓包) | — | — | 待验证 | [工单 10](#sec-10) |
+| C6 | config dump 读全:790B 完整拼装(79 包,序号/粘包) | `apex4ctl config dump` | — | — | 待验证 | [`05 EB` 行](#cmd-table) |
+| <a id="acc4"></a>C7 | **验收 4(核心)**:`dump → restore --yes → 再 dump` 真机往返 790B + 500B 逐字节一致 | `apex4ctl config dump` / `restore --yes`;`cmp` 两份 dump | — | — | 待验证 | [工单 12](#sec-12) |
+| C8 | flash 保存断电语义:**不保存 → 断电丢失如实发生;`save --yes` 后断电保持**;保存改写 dataVersion;`r[5]==1` 判据;id=随机 id+1 的 BE 拆字节 | `apex4ctl config save --yes`;断电重启再 dump/看灯 | — | — | 待验证 | [工单 12](#sec-12) |
+| C9 | `05 50 02` 查随机 id 应答形状(payload `[80,2,hi,lo,cfg]` 在 r[3..]) | save 执行时的 id 查询观测(日志/抓包) | — | — | 待验证 | [`05 50 02` 行](#cmd-table) |
+| C10 | 恢复出厂(基线回写)后再 dump 与基线一致(k2 无设备端恢复出厂命令) | `apex4ctl config restore --factory <基线>` → `dump` → `cmp` | — | — | 待验证 | [工单 12](#sec-12) |
+| <a id="acc5"></a>L1 | 睡眠→唤醒后中继自动恢复:陀螺仪/背键/震动继续工作 | `systemctl suspend`;唤醒后 evtest/游戏 | — | — | 待验证 | [工单 07](#sec-07) |
+| L2 | USB 拔插 ≥5 次:每次自动恢复、无人工干预、`ls /dev/hidraw*` 与 evdev 无残留失效虚拟设备 | 拔插循环 | — | — | 待验证 | [工单 07](#sec-07) |
+| L3 | 手柄开关机 ≥5 次:每次自动恢复、无残留 | 开关机循环 | — | — | 待验证 | [工单 07](#sec-07) |
+| L4 | 全过程无残留震动:游戏震动中拔线/开关机/`systemctl --user stop apex4d`,马达立即停 | 震动中执行上述操作 | — | — | 待验证 | [工单 07](#sec-07) |
+| L5 | 上电静默窗口:刚插上/刚开机数秒无流,不误报离线、不重复建虚拟设备(日志只有一次"找到 Apex 4") | 刚插入看 `journalctl --user -u apex4d` | — | — | 待验证 | [工单 07](#sec-07) |
+| L6 | 手柄不在 ≥10 分钟:进程稳定空转、内存无增长(journal 无刷屏) | `journalctl --user -u apex4d` 观察 | — | — | 待验证 | [工单 07](#sec-07) |
+| L7 | dongle 形态 pad 关机静默:会话保持、读数冻结——冻结值是否需要中性化待裁决 | 底座连接 + pad 关机观测 | — | — | 待验证 | [工单 07](#sec-07) |
+| L8 | SIGTERM 实测:`systemctl --user stop apex4d` 退出码 0、日志出现"已退出(震动已清零、虚拟设备已销毁)" | `systemctl --user stop apex4d` | — | — | 待验证 | [工单 07](#sec-07) |
+| F1 | 真实 `.fdgprofile` 样本:解析与布局解释与 Windows/mac 空间站导出的真实文件对拍 | `apex4ctl config import-fdg <真实样本>` | — | — | 待验证 | [工单 13](#sec-13) |
+| F2 | v3.1 布局(840 B):本固件未出现;真机为 v3.1 固件时实测导入与 restore 效果 | `import-fdg` + `restore`(仅 v3.1 固件适用) | — | — | 待验证 | [工单 13](#sec-13) |
+
+以下详节保持各工单累积的原样(离线覆盖的证据与推导),只在需要处
+补对账发现的漏项。
+
+<a id="cmd-table"></a>
+## DInput 命令(`05 <cmd>`,12 字节零填充;应答在输入流 byte 15 回显对齐)
+
+| 命令 | 功能 | 离线覆盖 | 实机验证 |
+|---|---|---|---|
+| `05 EC`(236) | 设备信息:DeviceType(84=Apex 4)/MAC/固件/电量 0–5 级(6=充电)/CPU(2=wch ch573)/连接(0=底座,1=有线)/传感器 | 帧编码、回显判别、236 解码、CLI 渲染 | 待验证(总览 C1) |
+| `05 11`(17) | dongle 版本(全零 = 有线) | — | 待验证(未实装 CLI;随 A6 底座形态裁决) |
+| `05 0F <L> <R>` | 震动 | 帧编码、CLI 启动/停震两帧序列(FakeTransport);中继转发(工单 06):DS 输出报文解析(USB 0x02/BT 0x31、位掩码有效位、flag2)、Steam 停止报文判据(无有效位+零电机)、Output 事件 → 恰一条 05 0F 帧、同电平不重写、lightbar-only 不产写(接缝测试,合成报文) | 待验证(总览 C2/R6):真机双电机按强度震动、`00 00` 确为停震(现按 XInput `A5 12 00 00` 的同构默认,若固件自动停震则该帧应无害)、12 字节零填充形态(参考实现实发 4 字节亦有效)、Steam 关闭后无残留震动(停止报文路径) |
+| `05 F2 03` / `05 F2 02 <t>` | 睡眠时间 读/写 | 帧编码、payload 回显判别(偏移 3 前缀 `f2 03`)、读应答值解码(byte 5 = 15,推导)、CLI 读写(FakeTransport) | 待验证(总览 C3):①读写方向(按 mac protocol.md L54 + SS4 L138 双源同向默认:读 03/写 02,一处标 set verified;status bar 用法材料冲突待实机裁决)②值位置 byte 5 与"分钟"单位系由观测样本推导 ③写应答形状(`r[4]=4`?)未确认,故写默认只发不等应答 ④读走 payload 对齐(0xF2 不在 byte-15 回显集合) |
+| `05 F5 01` | 模块版本 | — | 待验证(未实装 CLI) |
+| `05 EB <cfgId>`(235) | 读 config blob(790B,79 包) | parcel 解码、序号/粘包组装、包数按头推导、尾随/乱序/缺包样本、CLI 编排 | 待验证(总览 C6) |
+| `05 EA <N> A0 <cfgId>`(234)/ `05 22 <10B> A0 <idx>`(34) | 写 config blob(start 14B + 79 parcel;注意参数序与 LED 写相反:N 在前、A0 标记随后、cfgId 第 5 字节) | 帧编码(金样本逐字节)、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF;混合族回显样本)、restore 全流程(diff 读→config 写→LED 写,133 帧逐字节断言)、乱序/丢失 ack 终止、槽位贯穿、门禁(--yes / 一致 no-op / 布局冲突硬拒绝)、dump→restore→dump 字节一致 | 待验证(总览 C7/C10):真机往返 790B+500B 逐字节一致;ack 时序与 LED 同款但未见实测记录;v3.1(84 包)未在本固件出现 |
+| `05 E5 <cfgId>`(229) | 读 LED blob(500B) | 帧编码(读命令走 12B 短命令形态)、parcel 解码与组装(同 config 读路径)、dump 编排 | 待验证(随 C6/C7) |
+| `05 E7 <cfgId> <N>` / `05 33 <10B> A0 <idx>` | 写 LED blob(start 14B + 50 parcel) | 帧编码、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF)、blob 布局(On/Breath/Gradient/Close/Default)、CLI 全流程与失败路径;工单 12 起与 config 写共用传输循环(blob_write),start 帧亦按族等 | 待验证(总览 C4/C5) |
+| `05 50 02 <cfgId>` | 查随机 id(即 config blob dataVersion 225..226;payload `[80,2,hi,lo,cfg]` 在 r[3..]) | 帧编码、payload 回显判别、hi/lo 解码(r[5]/r[6])、save 编排 | 待验证(总览 C9):应答形状按笔记 06 §4/MP L52 推定 |
+| `05 50 03 <hi> <lo>` | 保存到 flash(id = 随机 id + 1,BE 主机侧约定;应答 `r[5]==1` 成功) | 帧编码(id+1 算术含 u16 回绕)、r[5]==1 判定、二次确认门禁(--yes 才发字节)、断电丢失提示 | 待验证(总览 C8)——实测尤其重要:①不保存时断电丢失是否如实发生 ②保存后断电重启配置保持 ③保存后 dataVersion(225..226)被固件改写(笔记 06 §3.3,再次 diff 时忽略) ④`r[5]==1` 成功判据 ⑤字节序为纯主机侧约定(固件只回显,笔记 08 #10),BE/LE 任选但需保持 |
+| `05 50 05 <slot>` | 切换激活配置 | — | 待验证(restore 后如需切换激活槽,依赖此命令;工单 12 未实现) |
+| `05 ED` | 模式切换 → XInput(触发重枚举) | — | 待验证(MVP 不用 XInput 通道) |
+
+<a id="sec-relay"></a>
+## 中继管线(非命令)
+
+| 行为 | 离线覆盖 | 实机验证 |
+|---|---|---|
+| 背键 M1–M4 → Edge P1–P4:vendor byte 7 bits 3,5,4,2(物理左→右)→ DS 输入报文 byte 10 的 paddle-left(0x40)/fn1(0x10)/fn2(0x20)/paddle-right(0x80) | 中继接缝金样本:单位置位对照表、四键独立不串键、松开即清、bits 6/7(M5/M6)不映射、与 Home 同字节共存 | 待验证(总览 R5):①evtest/Steam 里四键独立可辨 ②Steam(识别为 Edge)可为 P1–P4 绑定功能并生效 ③物理序 bits 3,5,4,2 与 macOS 材料逻辑序 M1..M4=bits 2..5 的对齐(笔记 08 #2,可用 CLI 一次按键测试裁决) |
+| 基本输入:按键/hat/摇杆/线性扳机/Home(vendor byte 8 bit 3,Consumer page)→ DS 报文对应字段(Home → PS 位) | 中继接缝金样本:整帧 vendor→DS 报文逐字节、摇杆极值保持与序列时间戳回绕、内核 GET_REPORT feature 应答精确字节(工单 03/04 累积) | 待验证(总览 R1):evtest 逐项 + Steam;Home 在虚拟设备上表现为 PS 键,Steam 大拇指模式可用(spec 故事 15) |
+| 2.4G 底座发现:与有线同 `04b4:2412`、产品字符串不同,识别只靠报表描述符前缀 `06 a0 ff` | 发现接缝:同 VID:PID 多接口中按描述符前缀定位 vendor 接口(工单 01) | 待验证(总览 A6):底座插入同样被发现、中继工作、`05 EC` 连接=0、`05 11` dongle 版本非零 |
+
+<a id="sec-04"></a>
 ## 待实机验证 / 待定(工单 04 IMU 校准中继)
 
 手柄未插,以下各项全部待实机裁决;接缝测试已覆盖换算链字节级行为
 (pad raw → deg/s 与 g → DS raw,期望值由参考实现独立运行对照)。
 
 - Steam 开 gyro-to-mouse 转动手柄光标跟随;支持 DS 六轴的游戏内
-  陀螺仪可用(spec 用户故事 8,工单 04 首条验收)。
+  陀螺仪可用(spec 用户故事 8,工单 04 首条验收)。(总览 R2)
 - 静止读数:平放脸朝上 accel 应 ≈(0, +0.12, +1) g(Y 的 +0.12 是
   弧形底面后仰 ~7° 的真实姿态)、陀螺仪 ≈0(PROTOCOL.md 实测静置
   30 s 陀螺仪精确为零);若 DS 侧读数有常值偏移,优先怀疑 blob
-  服务链而非 pad 常数。
+  服务链而非 pad 常数。(总览 R3)
 - **roll 符号裁决**(笔记 08 #1):默认 −1(参考实现 GYRO_SIGN);
   文档间矛盾(PROTOCOL.md 标 unconfirmed,参考实现注释称游戏里
   确认过)。实机在游戏里翻转 `ImuConfig::roll_sign` 对照,若默认
   反了,改默认值并更新守卫测试的"默认值"断言(常数本身不动)。
+  (总览 R4)
 
+<a id="sec-08"></a>
 ## 待实机验证 / 待定(工单 08 安装与 SDL 隐身)
 
 手柄未插,以下各项全部待实机裁决;离线覆盖已在接缝测试固定:
@@ -66,29 +121,33 @@ WantedBy=default.target)+ `systemd-analyze verify`;environment.d
 
 - 安装规则后非 root 运行守护进程:hidraw 读写与 /dev/uhid 打开不再
   EACCES(装完 root 两步后以普通用户跑 `apex4d` 冒烟,或看服务日志)。
+  (总览 A1)
 - USB 有线插入 → 用户服务自动创建虚拟 DualSense Edge → Steam 识别
   (spec 验收 1 的部署链路):`journalctl --user -u apex4d -f` 观察会话
-  建立,Steam 控制器列表出现虚拟手柄。
+  建立,Steam 控制器列表出现虚拟手柄。(总览 A3)
 - `udevadm trigger --subsystem-match=misc` 的即时生效语义:不重启
   机器,装完规则后 /dev/uhid 权限立即带 ACL(uaccess 命中)。
+  (总览 A2)
 - SDL2 与 SDL3 游戏默认只看到虚拟手柄(无双重输入):重启 Steam 后
-  设备列表/游戏内验证。
+  设备列表/游戏内验证。(总览 A4)
 - `--no-hide` 调试路径:`apex4d --no-hide` 启动一次 → 重启 Steam →
   物理手柄重新可见;恢复隐身 = 重启服务(默认启动自愈写回 hint)。
+  (总览 A5)
 
+<a id="sec-10"></a>
 ## 待实机验证 / 待定(工单 10 灯效)
 
 手柄未插,以下各项全部待实机裁决;接缝测试已覆盖字节级行为。
 
 - `apex4ctl led <预设>` 实际生效:写入后灯效立即变化(DInput 通道;
   文档依据 mac protocol.md §3——仅 XInput 有"单独写 LED 被 ack 但被
-  忽略"的 quirk,DInput 不受影响)。
+  忽略"的 quirk,DInput 不受影响)。(总览 C4)
 - ack 时序实测:头包 0xFF + 50 个 1-based 序号是否与 FakeTransport
   推演一致;乱序/丢失 ack 的重发语义未实测,当前实现选择"报错终止"
-  而非重试(参考实现只数 ack 不核对序号,我们更严格)。
+  而非重试(参考实现只数 ack 不核对序号,我们更严格)。(总览 C5)
 - 断电重启后灯效丢失(不保存 flash 的预期行为),以及随后执行
-  `05 50 03` 保存后断电保持——与工单 12 联测。
-- 写非激活槽(如槽 2 激活时写槽 0)是否即时可见。
+  `05 50 03` 保存后断电保持——与工单 12 联测。(总览 C8)
+- 写非激活槽(如槽 2 激活时写槽 0)是否即时可见。(总览 C4)
 
 ### 不提供的预设(布局文档不足以构造,不猜)
 
@@ -101,6 +160,7 @@ WantedBy=default.target)+ `systemd-analyze verify`;environment.d
 - 两者在 `apex4ctl led --help` 中不出现;若实测推翻,再加预设并补
   金样本测试。
 
+<a id="sec-12"></a>
 ## 待实机验证(工单 12 config restore / save / 恢复出厂)
 
 手柄未插,以下各项全部待实机裁决;接缝测试(FakeTransport 脚本化
@@ -108,17 +168,17 @@ WantedBy=default.target)+ `systemd-analyze verify`;environment.d
 
 - **验收 4(核心)**:`dump → restore --yes → 再 dump` 真机往返
   790B + 500B 逐字节一致。接缝侧已钉死(同一脚本三段式);实机重点
-  是写路径 ack 时序与设备端是否有写后改写行为。
+  是写路径 ack 时序与设备端是否有写后改写行为。(总览 C7)
 - config 写 ack 时序:`05 EA` start 头包 ack 是否 0xFF、数据 ack 是否
   1-based、回显是否落在 {234,231,51} 族(笔记 06 §4 实测记录来自
   mac 项目;乱序/丢失 ack 我们选择"报错终止"而非重试,与 LED 同款)。
 - **flash 保存(尤其重要,断电丢失风险)**:restore/led 写入后不保存
   → 断电重启后配置确实回退;执行 `config save --yes` 后断电重启保持;
   保存动作改写 dataVersion(225..226,再次 diff 时自动忽略);应答
-  `r[5]==1` 成功判据;保存 id = 随机 id + 1 的 BE 拆字节。
+  `r[5]==1` 成功判据;保存 id = 随机 id + 1 的 BE 拆字节。(总览 C8)
 - `05 50 02 <cfgId>`(查随机 id)应答形状:payload `[80,2,hi,lo,cfg]`
   在 r[3..] 系按笔记 06 §4/MP L52 推定;若实测形状不同,save 前的
-  id 查询需改走"读 blob 取 225..226"路线(数据同源)。
+  id 查询需改走"读 blob 取 225..226"路线(数据同源)。(总览 C9)
 - diff 忽略字段的实测确认:除 dataVersion 外设备是否还有写后自改的
   字节(若有,加入忽略清单并在 dump-format.md 记录)。
 
@@ -131,8 +191,9 @@ openflydigi 的命令 175(全槽重置)属新方言(VID 0x37D7),对 k2 未
 的语义是**基线回写**:把用户自备的出厂基线备份(首次拿到新手柄时
 `config dump` 导出)原样写回,写路径与普通 restore 完全一致,不虚
 构任何设备端命令字节。无基线文件时明确报错。待实机项:基线回写后
-再 dump 与基线一致(同验收 4)。
+再 dump 与基线一致(同验收 4)。(总览 C10)
 
+<a id="sec-07"></a>
 ## 生命周期韧性(工单 07)
 
 状态机与拆台顺序已由接缝测试覆盖(`apex4d/tests/lifecycle.rs`,
@@ -142,7 +203,7 @@ openflydigi 的命令 175(全槽重置)属新方言(VID 0x37D7),对 k2 未
 (hidraw5→hidraw7)与同名重枚举;接入失败安静重试;SIGTERM 路径
 拆台;1000 拍空转无累积(≥10 分钟实况的短时等价)。
 
-以下各项需要真机(手柄插入后)验证:
+以下各项需要真机(手柄插入后)验证(对应总览 L1–L8):
 
 - [ ] 睡眠→唤醒后中继自动恢复,陀螺仪/背键/震动继续工作
       (宿主睡眠后 vendor 节点/句柄存活形态待观测:读错误走拆台重接,
@@ -161,12 +222,13 @@ openflydigi 的命令 175(全槽重置)属新方言(VID 0x37D7),对 k2 未
 - [ ] SIGTERM 实测:`systemctl --user stop apex4d` 退出码 0、日志出现
       "已退出(震动已清零、虚拟设备已销毁)"。
 
+<a id="sec-13"></a>
 ## `.fdgprofile` 互导(工单 13;纯文件转换,不涉设备命令)
 
 `apex4ctl config import-fdg` / `export-fdg` 是离线格式转换,没有新的
 wire 命令,字节级行为全部由接缝测试覆盖(金样本按笔记 06 §2/§3 的
 偏移表手工构造,与实现独立;往返一致有专门测试)。待实机/真实样本
-裁决的项:
+裁决的项(总览 F1/F2):
 
 - **真实 `.fdgprofile` 样本**:解析与布局解释基于 mac 项目的成文实测
   (笔记 06 §3.2:"`.fdgprofile` = 原始 790 字节 blob 本身");尚未用
