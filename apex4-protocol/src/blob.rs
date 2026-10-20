@@ -5,6 +5,9 @@
 //! 全部 parcel;每条 parcel 应答混在 0x04 输入流里,判据是 byte 15 的
 //! 命令回显,序号在 `r[3]`,10 字节数据在 `r[5..14]`。
 
+use std::collections::BTreeMap;
+use std::fmt;
+
 use crate::command::{ECHO_OFFSET, is_input_report};
 
 /// parcel 载荷长度(字节)。
@@ -39,4 +42,100 @@ pub fn parse_blob_parcel(reply: &[u8], echo: u8) -> Option<BlobParcel> {
         index: reply[PARCEL_INDEX_OFFSET],
         data,
     })
+}
+
+/// 同序号收到内容不同的两个 parcel:数据流自相矛盾,宁可报错也不任选。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParcelConflict {
+    /// 冲突的 parcel 序号。
+    pub index: u8,
+    /// 先收到的数据。
+    pub existing: [u8; PARCEL_PAYLOAD_LEN],
+    /// 后收到的数据。
+    pub received: [u8; PARCEL_PAYLOAD_LEN],
+}
+
+impl fmt::Display for ParcelConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "parcel {} 重复且数据不一致:先 {:02x?} 后 {:02x?}",
+            self.index, self.existing, self.received
+        )
+    }
+}
+
+impl std::error::Error for ParcelConflict {}
+
+/// parcel 组装器:按序号收集乱序到达的 parcel,拼回完整 blob。
+///
+/// 完整性判据是"恰好 `expected` 个**连续**序号"(跨度 = 个数),不假设
+/// 0-based 还是 1-based——两种口径在材料间并存(见 [`BlobParcel::index`]),
+/// 连续覆盖对两种口径同样成立。同序号重复数据一致时去重(尾随 parcel
+/// 陷阱的读内侧防护),不一致时报 [`ParcelConflict`]。
+#[derive(Debug, Default)]
+pub struct ParcelAssembler {
+    parcels: BTreeMap<u8, [u8; PARCEL_PAYLOAD_LEN]>,
+}
+
+impl ParcelAssembler {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 记录一个 parcel。返回 `Err` 表示同序号数据冲突。
+    pub fn add(&mut self, parcel: BlobParcel) -> Result<(), ParcelConflict> {
+        match self.parcels.entry(parcel.index) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(parcel.data);
+            }
+            std::collections::btree_map::Entry::Occupied(slot) => {
+                if *slot.get() != parcel.data {
+                    return Err(ParcelConflict {
+                        index: parcel.index,
+                        existing: *slot.get(),
+                        received: parcel.data,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 已收到的不同序号个数。
+    pub fn len(&self) -> usize {
+        self.parcels.len()
+    }
+
+    /// 是否一个 parcel 都没收到。
+    pub fn is_empty(&self) -> bool {
+        self.parcels.is_empty()
+    }
+
+    /// 目前最小的序号(首 parcel 候选,携带 blob 头,用于推导包数)。
+    pub fn min_index(&self) -> Option<u8> {
+        self.parcels.keys().copied().next()
+    }
+
+    /// 是否恰好覆盖 `expected` 个连续序号。
+    pub fn is_complete(&self, expected: usize) -> bool {
+        self.assemble(expected).is_some()
+    }
+
+    /// 完整时按序号升序拼出 blob 字节;不完整返回 `None`。
+    pub fn assemble(&self, expected: usize) -> Option<Vec<u8>> {
+        if expected == 0 || self.parcels.len() != expected {
+            return None;
+        }
+        let min = self.min_index()?;
+        let max = *self.parcels.keys().next_back()?;
+        if usize::from(max) - usize::from(min) + 1 != expected {
+            return None; // 序号有洞:缺包
+        }
+        let mut blob = Vec::with_capacity(expected * PARCEL_PAYLOAD_LEN);
+        for data in self.parcels.values() {
+            blob.extend_from_slice(data);
+        }
+        Some(blob)
+    }
 }

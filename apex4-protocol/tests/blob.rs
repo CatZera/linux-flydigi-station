@@ -5,7 +5,86 @@
 //! parcel 应答混在 0x04 输入流里,`r[15]` 回显 = 读命令,序号在 `r[3]`,
 //! 10 字节数据在 `r[5..14]`。样例帧按该布局构造,偏移不得改动。
 
-use apex4_protocol::blob::parse_blob_parcel;
+use apex4_protocol::blob::{ParcelAssembler, parse_blob_parcel};
+
+/// 用序号字面量构造 parcel(每个 parcel 的数据填成可区分的字面值)。
+fn parcel(index: u8, fill: u8) -> apex4_protocol::blob::BlobParcel {
+    apex4_protocol::blob::BlobParcel {
+        index,
+        data: [fill; 10],
+    }
+}
+
+/// 乱序到达的 parcel 按序号升序拼装(材料注明 parcel 可能乱序,
+/// mac BlobAssembler 同样按序号重排)。期望值是手写的独立字面量,
+/// 不是按实现方式重算的。
+#[test]
+fn assembler_orders_out_of_order_parcels_by_index() {
+    let mut asm = ParcelAssembler::new();
+    // 到达顺序 3,0,4,1,2;数据按序号填 0x30,0x00,0x40,0x10,0x20
+    asm.add(parcel(3, 0x30)).unwrap();
+    asm.add(parcel(0, 0x00)).unwrap();
+    asm.add(parcel(4, 0x40)).unwrap();
+    asm.add(parcel(1, 0x10)).unwrap();
+    asm.add(parcel(2, 0x20)).unwrap();
+
+    assert!(asm.is_complete(5), "5 个连续序号必须判定完整");
+    let blob = asm.assemble(5).unwrap();
+    let mut expected = Vec::new();
+    for fill in [0x00u8, 0x10, 0x20, 0x30, 0x40] {
+        expected.extend_from_slice(&[fill; 10]);
+    }
+    assert_eq!(blob, expected);
+}
+
+/// 覆盖检查只看"连续跨度 = 包数":0-based(0..N-1)与 1-based(1..N)
+/// 两种口径都接受——材料间口径冲突(写 ack 实测 1-based,mac 读路径
+/// 按原样 0-based),读侧不做假设,两种都算完整。
+#[test]
+fn completeness_accepts_both_index_bases() {
+    let mut base1 = ParcelAssembler::new();
+    for index in 1..=5u8 {
+        base1.add(parcel(index, index)).unwrap();
+    }
+    assert!(base1.is_complete(5));
+    assert_eq!(base1.assemble(5).unwrap().len(), 50);
+
+    let mut base0 = ParcelAssembler::new();
+    for index in 0..5u8 {
+        base0.add(parcel(index, index)).unwrap();
+    }
+    assert!(base0.is_complete(5));
+}
+
+/// 缺包(4 个不同序号、跨度 5)不算完整,assemble 返回 None。
+#[test]
+fn missing_parcel_keeps_the_blob_incomplete() {
+    let mut asm = ParcelAssembler::new();
+    for index in [0u8, 1, 3, 4] {
+        asm.add(parcel(index, index)).unwrap();
+    }
+    assert_eq!(asm.len(), 4);
+    assert!(!asm.is_complete(5), "缺 2 号包:序号不连续");
+    assert!(asm.assemble(5).is_none());
+}
+
+/// 尾随 parcel(读完 blob 后设备再吐最后序号一次,笔记 07 §8 陷阱 1)
+/// 会造成同序号重复:数据一致 = 无害去重;数据不一致 = 冲突报错,
+/// 绝不静默任选其一。
+#[test]
+fn duplicate_index_is_deduped_when_identical_and_rejected_when_conflicting() {
+    let mut asm = ParcelAssembler::new();
+    for index in 0..5u8 {
+        asm.add(parcel(index, index)).unwrap();
+    }
+    // 同序号同数据:容忍
+    asm.add(parcel(4, 4)).unwrap();
+    assert!(asm.is_complete(5));
+
+    // 同序号不同数据:冲突
+    let conflict = asm.add(parcel(4, 0xEE)).unwrap_err();
+    assert_eq!(conflict.index, 4);
+}
 
 /// 构造一条 parcel 应答帧(模拟设备行为):`04 ff f0 <idx> 00 <10B> <echo>`。
 /// byte 15 回显、序号 r[3]、数据 r[5..14] 三个偏移是协议事实。
