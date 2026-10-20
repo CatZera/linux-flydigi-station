@@ -34,7 +34,7 @@ https://github.com/Jackwmtr/flydigi-apex4-linux    (MIT, Copyright (c) 2026 Jack
 
 --------------------------------------------------------------------------------
 openflydigi
-https://github.com/nikitalita/openflydigi    (MIT, Copyright (c) 2026 Mikalai Kaliaha)
+https://github.com/mkaliaha/openflydigi    (MIT, Copyright (c) 2026 Mikalai Kaliaha)
 
 经 flydigi-apex4-linux 携带的 _ds5 模块(MIT,同一作者)移植:
 
@@ -77,8 +77,44 @@ DualSense 输入/输出报文布局的原始出处(ps5.hpp),经上述两条链�
     SOFTWARE.
 
 --------------------------------------------------------------------------------
-预留:space-station-mac、openflydigi(直连移植)
-命令通道与配置档工单(02 / 09–12)开始从这两个项目(MIT)移植时,
-在此按同样格式登记移植范围。
+--------------------------------------------------------------------------------
+flydigi-space-station-mac
+https://github.com/uiltonlopes/flydigi-space-station-mac    (MIT, Copyright (c) 2026 Uilton Lopes and contributors)
 
+命令事实与配置档布局的成文出处(其 docs/protocol.md 与
+docs/spacestation4-analysis.md,均为该项目的真机实测记录)。工单
+02 / 09–13 移植的**事实**(不是代码——该项目为 Swift,本仓库为
+Rust,无代码搬运):
+
+  * DInput 命令族表与语义:`05 EC` 设备信息字段、`05 0F` 震动
+    (XInput 停震默认 `A5 12 00 00` 的出处,本仓库按同构默认推导
+    DInput 停震)、`05 F2` 睡眠读写方向(§3 L54,与 SS4 分析
+    §4.2 L138 双源互证)、`05 EB` / `05 EA` + `05 22` config 读写、
+    `05 E5` / `05 E7` + `05 33` LED 读写、`05 50 02` / `05 50 03`
+    flash 族(随机 id 查询 / 保存)、写应答族 {234,231,51} 与
+    头包 0xFF、数据包 1-based 的 ack 时序(§4)。
+  * config blob(790 B,v3.0;840 B,v3.1 仅 SDK 存在)与 LED blob
+    (500 B,V2.0)的逐字节布局:LED 五种模式(On/Breath/Gradient/
+    Close/Default)的单元与 loopEnd 规则、config 标题区 770..790 的
+    UTF-16LE 编码、dataVersion 225..226 会在 flash 保存时被固件改写
+    (§3.3,diff 必须忽略)、config 与 LED 分块写 start 帧的参数序
+    相反(N 在前、A0 标记随后)。
+  * `.fdgprofile` 文件就是原始 config blob 本身(§3.2)——工单 13
+    互导的格式基础。
+  * 固件版本 nibble 展开格式(SS4 分析 §6)。
+  * 边界事实:XInput 通道才有"单独写 LED 被 ack 但被忽略"的 quirk
+    (§3;本项目不用 XInput 通道,该事实仅用于排除误判)。
+  * k2 无文档化的"恢复出厂"wire 命令(SS4 的 `ResetMappingConfig
+    4127` 是 IPC 不是设备命令)——`config restore --factory` 采用
+    基线回写语义的决策依据。
+
+--------------------------------------------------------------------------------
+openflydigi(直连移植):无
+工单 09–13 复查确认:除经 flydigi-apex4-linux 携带的 _ds5 链(见上)
+外,未从 openflydigi 直接移植任何代码。其仓库仅作方言对照:命令 175
+(全槽重置)属新方言(VID 0x37D7),对 k2 未验证,明确不搬用。
+
+--------------------------------------------------------------------------------
 flydigi-vader5(GPL-2.0)仅作架构参考,未移植任何代码,不适用上表。
+工单 14 复查:仓库源码中无任何 vader5 来源内容(仅允许且仅存在架构
+层面的参考声明)。
