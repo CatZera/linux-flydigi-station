@@ -140,12 +140,10 @@ pub fn export_fdg_from_dump(dump: &[u8]) -> io::Result<FdgExport> {
     })
 }
 
-/// v1 dump 头部的结构化读取结果。
+/// v1 dump 头部的结构化读取结果(`led_len` 只参与校验,不随结果带出)。
 struct DumpHeader {
     slot: u8,
     config_len: usize,
-    #[allow(dead_code)] // 校验用;取段时由调用方按 config_len 切
-    led_len: usize,
 }
 
 /// 读取并校验 v1 dump 头(docs/dump-format.md 读取端必校验项 1–3):
@@ -212,6 +210,5 @@ fn parse_dump_header(dump: &[u8]) -> io::Result<DumpHeader> {
     Ok(DumpHeader {
         slot: dump[10],
         config_len,
-        led_len,
     })
 }
