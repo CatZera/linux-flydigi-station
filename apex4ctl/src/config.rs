@@ -1,0 +1,232 @@
+//! `apex4ctl config` 子命令:配置档(config blob + LED blob)的读路径
+//! 与备份文件(dump)。
+//!
+//! 传输事实(笔记 06 §1/§4):读 = 一条命令换一串 parcel 应答——
+//! config `05 EB <cfgId>`(790 B = 79 parcel)、LED `05 E5 <cfgId>`
+//! (500 B = 50 parcel);判据 = byte 15 回显 + `r[3]` 序号,10 B 数据
+//! 在 `r[5..14]`。
+//!
+//! 读期间三个已测陷阱的防护(笔记 06 §5、笔记 07 §8):
+//! 1. 尾随 parcel:每次 blob 读收尾时等 30 ms 再排空输入队列
+//!    ([`CommandTransport::drain_pending`])——保证下一次读开读时队列里
+//!    没有上一次的同回显残留(参考实现"读前排空"的等价承担方式:
+//!    真机应答只在本命令之后到达,收尾排空已覆盖间隔);
+//! 2. LED 读后紧接同 id 的 config 读会返回上一次的 config——dump 的
+//!    读序固定为 config 先、LED 后,避开该陷阱;
+//! 3. 游标 ≠ 激活槽:读只按调用方指定的槽进行,不碰激活状态。
+
+use std::io;
+use std::time::Duration;
+
+use apex4_protocol::blob::{
+    CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB, LED_BLOB_PARCELS, ParcelAssembler, parse_blob_parcel,
+};
+use apex4_protocol::command::{
+    CMD_GET_DEVICE_INFO, DeviceInfo, encode_command_frame, parse_device_info,
+};
+
+use crate::transport::CommandTransport;
+
+/// 最后一个 parcel 到达后、再次排空输入队列前的等待窗口。
+/// 尾随 parcel 在真机上滞后到达(笔记 07 §8 陷阱 1),参考实现同样
+/// 等待 30 ms 后丢弃残留。
+const TRAILING_PARCEL_WINDOW: Duration = Duration::from_millis(30);
+
+/// 读 config blob:发一条 `05 EB <cfgId>`,收齐 parcel 流并拼装。
+///
+/// 包数按首 parcel 头推导(v3.0 → 79、v3.1 → 84、未知退回 packageCount),
+/// 不写死;序号 0-based/1-based 两种口径都接受(连续覆盖即可)。
+pub fn read_config_blob(transport: &mut dyn CommandTransport, cfg_id: u8) -> io::Result<Vec<u8>> {
+    read_blob_stream(transport, CMD_READ_CONFIG_BLOB, cfg_id, None)
+}
+
+/// 读 LED blob:发一条 `05 E5 <cfgId>`,收齐 50 个 parcel(500 B)。
+///
+/// LED blob(V2.0)长度固定 500 B;V3.0 可变长布局未在 k2 上出现
+/// (笔记 06 §2),按固定 50 包处理。
+pub fn read_led_blob(transport: &mut dyn CommandTransport, cfg_id: u8) -> io::Result<Vec<u8>> {
+    read_blob_stream(transport, CMD_READ_LED_BLOB, cfg_id, Some(LED_BLOB_PARCELS))
+}
+
+/// parcel 流读循环:`expected = None` 时(config)包数按首 parcel 头推导,
+/// `Some(n)` 时(LED)包数固定。
+fn read_blob_stream(
+    transport: &mut dyn CommandTransport,
+    cmd: u8,
+    cfg_id: u8,
+    fixed_expected: Option<usize>,
+) -> io::Result<Vec<u8>> {
+    // 一条命令换一串应答:首条经 transact,其余经 wait_reply。
+    // 注意开读前不排空:真机上设备的应答只在本命令之后到达,排空动作
+    // 由上一次读的收尾(最后 parcel 后等 30 ms 再排)承担,保证任何
+    // 时刻开读,队列里都没有上一次的同回显残留 parcel。
+    let first = transport.transact(&encode_command_frame(cmd, &[cfg_id]))?;
+    let first = parse_blob_parcel(&first, cmd).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("命令 {cmd:#04x} 的应答不是 parcel 形态(回显或帧长不对)"),
+        )
+    })?;
+
+    let mut asm = ParcelAssembler::new();
+    asm.add(first).map_err(parcel_conflict_error)?;
+
+    // 包数:LED 固定;config 每收一个 parcel 重推一次(0 号 parcel 到达
+    // 前可能只有 1 号给的临时值,到达后自动升级为权威值)
+    let mut expected = match fixed_expected {
+        Some(fixed) => Some(fixed),
+        None => asm.expected_config_parcels(),
+    };
+    loop {
+        if let Some(exp) = expected {
+            if asm.is_complete(exp) {
+                break;
+            }
+            fail_if_overrun(&asm, exp)?;
+        }
+        let reply = transport.wait_reply(cmd)?;
+        add_reply(&mut asm, &reply, cmd)?;
+        if fixed_expected.is_none() {
+            expected = asm.expected_config_parcels();
+        }
+    }
+    let blob = asm
+        .assemble(expected.expect("能判定完整就必有包数"))
+        .expect("is_complete 之后 assemble 必然成功");
+
+    // 陷阱 1 防护:真机上尾随 parcel 在最后应答后仍可能到一两条,
+    // 等一个窗口再排空,免得污染下一次读
+    std::thread::sleep(TRAILING_PARCEL_WINDOW);
+    transport.drain_pending();
+
+    Ok(blob)
+}
+
+/// 把一条 parcel 应答记入组装器;帧形态不对或序号冲突都是协议错误。
+fn add_reply(asm: &mut ParcelAssembler, reply: &[u8], cmd: u8) -> io::Result<()> {
+    let parcel = parse_blob_parcel(reply, cmd).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("命令 {cmd:#04x} 的应答不是 parcel 形态(回显或帧长不对)"),
+        )
+    })?;
+    asm.add(parcel).map_err(parcel_conflict_error)
+}
+
+/// 序号覆盖已不可能收敛到 expected 个连续包时立刻报错,不等超时。
+fn fail_if_overrun(asm: &ParcelAssembler, expected: usize) -> io::Result<()> {
+    if asm.len() > expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "parcel 数超出预期 {expected}(收到 {} 个不同序号)",
+                asm.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn parcel_conflict_error(conflict: apex4_protocol::blob::ParcelConflict) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, conflict.to_string())
+}
+
+// ---- dump 备份文件(工单 12 restore / 工单 13 .fdgprofile 的地基) ----
+//
+// 格式成文于 docs/dump-format.md,此处为权威实现;多字节整数一律 LE:
+//
+// ```text
+// offset  size  field
+// 0       8     magic "APX4DUMP"
+// 8       2     格式版本(当前 1)
+// 10      1     slot(导出的 cfgId)
+// 11      1     device_type(DeviceType,84 = Apex 4)
+// 12      4     mac(236 应答原始 4 字节)
+// 16      2     firmware(236 应答原始两字节)
+// 18      8     dump 时间,unix 秒(u64)
+// 26      2     config blob 长度
+// 28      2     LED blob 长度
+// 30      ..    config blob 原始字节
+// ..      ..    LED blob 原始字节
+// ```
+
+/// dump 文件魔数 `"APX4DUMP"`。
+pub const DUMP_MAGIC: [u8; 8] = *b"APX4DUMP";
+
+/// dump 文件格式版本。
+pub const DUMP_FORMAT_VERSION: u16 = 1;
+
+/// dump 文件固定头部长度。
+pub const DUMP_HEADER_LEN: usize = 30;
+
+/// 一次成功导出的结果。
+pub struct ConfigDump {
+    /// 完整备份文件字节,可直接写盘。
+    pub file_bytes: Vec<u8>,
+    /// 建议文件名(含槽号与时间戳,不覆盖旧备份)。
+    pub file_name: String,
+    /// config blob 字节数(790 = v3.0、840 = v3.1)。
+    pub config_len: usize,
+    /// LED blob 字节数(V2.0 固定 500)。
+    pub led_len: usize,
+}
+
+/// 执行 `config dump`:读设备信息(元数据)、config blob、LED blob,
+/// 编码成备份文件字节。
+///
+/// 读序固定 info → config → LED:config 先于 LED,避开"LED 读后紧接
+/// 同 id 的 config 读返回上一次 config"的陷阱(笔记 06 §5)。
+/// `dumped_at_unix` 由调用方注入(SystemTime),保证同状态同时间两次
+/// 导出逐字节一致。
+pub fn run_config_dump(
+    transport: &mut dyn CommandTransport,
+    cfg_id: u8,
+    dumped_at_unix: u64,
+) -> io::Result<ConfigDump> {
+    let info = read_device_info(transport)?;
+    let config = read_config_blob(transport, cfg_id)?;
+    let led = read_led_blob(transport, cfg_id)?;
+
+    let file_bytes = encode_dump_file(&info, cfg_id, dumped_at_unix, &config, &led);
+    let file_name = format!("apex4-config-slot{cfg_id}-{dumped_at_unix}.ap4dump");
+    Ok(ConfigDump {
+        file_bytes,
+        file_name,
+        config_len: config.len(),
+        led_len: led.len(),
+    })
+}
+
+/// 读设备信息(05 EC):dump 元数据的设备/固件来源。
+fn read_device_info(transport: &mut dyn CommandTransport) -> io::Result<DeviceInfo> {
+    let reply = transport.transact(&encode_command_frame(CMD_GET_DEVICE_INFO, &[]))?;
+    parse_device_info(&reply).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "设备信息应答无法解析(回显不是 236 或帧形态不对)",
+        )
+    })
+}
+
+/// 按成文格式编码备份文件(布局见本节开头的表)。
+fn encode_dump_file(
+    info: &DeviceInfo,
+    cfg_id: u8,
+    dumped_at_unix: u64,
+    config: &[u8],
+    led: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DUMP_HEADER_LEN + config.len() + led.len());
+    out.extend_from_slice(&DUMP_MAGIC);
+    out.extend_from_slice(&DUMP_FORMAT_VERSION.to_le_bytes());
+    out.push(cfg_id);
+    out.push(info.device_type);
+    out.extend_from_slice(&info.mac);
+    out.extend_from_slice(&info.firmware);
+    out.extend_from_slice(&dumped_at_unix.to_le_bytes());
+    out.extend_from_slice(&(config.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(led.len() as u16).to_le_bytes());
+    out.extend_from_slice(config);
+    out.extend_from_slice(led);
+    out
+}
