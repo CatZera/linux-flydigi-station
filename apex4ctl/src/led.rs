@@ -63,7 +63,7 @@ pub fn run_led(transport: &mut dyn CommandTransport, request: &LedRequest) -> io
     )?;
 
     Ok(format!(
-        "灯效已写入槽 {}:{},速度 {},亮度 {}\n分块写完成:{}/{} 块,ack 序列核对通过(1-based,头包 0xFF),立即生效。\n注意:断电重启后本次设置会丢失;断电保持需要随后\"保存到 flash\"(05 50 03,由 config save 子命令提供,见 docs/verified.md)。",
+        "灯效已写入槽 {}:{},速度 {},亮度 {}\n分块写完成:{}/{} 块,ack 序列核对通过(1-based,头包 0xFF),立即生效。\n注意:断电重启后本次设置会丢失;断电保持需要随后\"保存到 flash\"(05 50 03,由 config save 子命令提供)。",
         request.slot,
         effect_summary(&request.effect),
         request.effect.speed,
@@ -242,6 +242,6 @@ pub fn led_usage() -> String {
 
 颜色形态 #RRGGBB(如 #ff0033),写入后立即生效。
 断电语义:本次写入断电重启后会丢失;需要断电保持请随后执行
-\"保存到 flash\"(05 50 03,由 config save 子命令提供,开发中)。"
+\"保存到 flash\"(05 50 03):apex4ctl config save --yes(二次确认)。"
         .to_string()
 }
