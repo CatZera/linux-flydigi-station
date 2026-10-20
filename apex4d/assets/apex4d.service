@@ -1,0 +1,13 @@
+[Unit]
+Description=apex4d - Flydigi Apex 4 as a virtual DualSense Edge
+# 故意不等手柄:中继容忍设备缺席,插上即接入;这样睡眠唤醒、开关机
+# 循环里虚拟手柄都能活下来。
+
+[Service]
+# @BIN@ 由安装器替换成守护进程的绝对路径(apex4ctl install)。
+ExecStart=@BIN@
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

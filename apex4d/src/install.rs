@@ -18,8 +18,21 @@ use std::path::{Path, PathBuf};
 /// 73-seat-late.rules 消费,编号 99- 的文件等于静默无效。
 pub const UDEV_RULES_NAME: &str = "72-apex4d.rules";
 
+/// systemd 用户服务名(`systemctl --user enable apex4d` 依赖它)。
+pub const SERVICE_NAME: &str = "apex4d.service";
+
 /// udev 规则全文(与 `assets/72-apex4d.rules` 同一文件,include 进
 /// 二进制,`apex4ctl install` 暂存出来供 sudo cp)。
 pub fn udev_rules() -> &'static str {
     include_str!("../assets/72-apex4d.rules")
+}
+
+/// 服务单元模板里的 ExecStart 占位符(用 `@BIN@` 而不是 `%…%`,
+/// 避开 systemd 自身的 % 说明符)。
+const BIN_PLACEHOLDER: &str = "@BIN@";
+
+/// 服务单元全文:模板(与 `assets/apex4d.service` 同一文件)把
+/// ExecStart 占位符替换成守护进程的绝对路径。
+pub fn systemd_unit(exec: &str) -> String {
+    include_str!("../assets/apex4d.service").replace(BIN_PLACEHOLDER, exec)
 }
