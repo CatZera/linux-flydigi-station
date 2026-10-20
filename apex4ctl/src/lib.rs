@@ -6,4 +6,5 @@
 
 pub mod info;
 pub mod rumble;
+pub mod sleep;
 pub mod transport;
