@@ -59,6 +59,8 @@ fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
 pub struct FakeTransport {
     sent_frames: Vec<Vec<u8>>,
     replies: std::collections::VecDeque<Vec<u8>>,
+    /// 命令 → 应答流脚本:该命令发出时才入队(设备的应答跟着命令走)。
+    reactions: std::collections::HashMap<u8, std::collections::VecDeque<Vec<u8>>>,
 }
 
 impl FakeTransport {
@@ -71,6 +73,14 @@ impl FakeTransport {
         self.replies.push_back(reply);
     }
 
+    /// 预设"命令 → 应答流":当 `transact` 写出第 2 字节等于 `cmd` 的
+    /// 命令时,这批应答才进入队列。这是"一条命令换一串应答"(blob
+    /// parcel 流)的脚本形态——排空队列不会误伤尚未触发的应答,正如
+    /// 真机上排空丢不掉设备对将来命令的应答。
+    pub fn react(&mut self, cmd: u8, replies: impl IntoIterator<Item = Vec<u8>>) {
+        self.reactions.entry(cmd).or_default().extend(replies);
+    }
+
     /// 已写出的全部命令帧(断言用)。
     pub fn sent(&self) -> &[Vec<u8>] {
         &self.sent_frames
@@ -80,6 +90,11 @@ impl FakeTransport {
 impl CommandTransport for FakeTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
         self.sent_frames.push(command.to_vec());
+        if command.len() >= 2 {
+            if let Some(frames) = self.reactions.remove(&command[1]) {
+                self.replies.extend(frames);
+            }
+        }
         self.replies
             .pop_front()
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "假传输层:应答已耗尽(设备静默)"))

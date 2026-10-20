@@ -21,7 +21,9 @@ use std::time::Duration;
 use apex4_protocol::blob::{
     CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB, LED_BLOB_PARCELS, ParcelAssembler, parse_blob_parcel,
 };
-use apex4_protocol::command::encode_command_frame;
+use apex4_protocol::command::{
+    CMD_GET_DEVICE_INFO, DeviceInfo, encode_command_frame, parse_device_info,
+};
 
 use crate::transport::CommandTransport;
 
@@ -127,4 +129,98 @@ fn fail_if_overrun(asm: &ParcelAssembler, expected: usize) -> io::Result<()> {
 
 fn parcel_conflict_error(conflict: apex4_protocol::blob::ParcelConflict) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, conflict.to_string())
+}
+
+// ---- dump 备份文件(工单 12 restore / 工单 13 .fdgprofile 的地基) ----
+//
+// 格式成文于 docs/dump-format.md,此处为权威实现;多字节整数一律 LE:
+//
+// ```text
+// offset  size  field
+// 0       8     magic "APX4DUMP"
+// 8       2     格式版本(当前 1)
+// 10      1     slot(导出的 cfgId)
+// 11      1     device_type(DeviceType,84 = Apex 4)
+// 12      4     mac(236 应答原始 4 字节)
+// 16      2     firmware(236 应答原始两字节)
+// 18      8     dump 时间,unix 秒(u64)
+// 26      2     config blob 长度
+// 28      2     LED blob 长度
+// 30      ..    config blob 原始字节
+// ..      ..    LED blob 原始字节
+// ```
+
+/// dump 文件魔数 `"APX4DUMP"`。
+pub const DUMP_MAGIC: [u8; 8] = *b"APX4DUMP";
+
+/// dump 文件格式版本。
+pub const DUMP_FORMAT_VERSION: u16 = 1;
+
+/// dump 文件固定头部长度。
+pub const DUMP_HEADER_LEN: usize = 30;
+
+/// 一次成功导出的结果。
+pub struct ConfigDump {
+    /// 完整备份文件字节,可直接写盘。
+    pub file_bytes: Vec<u8>,
+    /// 建议文件名(含槽号与时间戳,不覆盖旧备份)。
+    pub file_name: String,
+}
+
+/// 执行 `config dump`:读设备信息(元数据)、config blob、LED blob,
+/// 编码成备份文件字节。
+///
+/// 读序固定 info → config → LED:config 先于 LED,避开"LED 读后紧接
+/// 同 id 的 config 读返回上一次 config"的陷阱(笔记 06 §5)。
+/// `dumped_at_unix` 由调用方注入(SystemTime),保证同状态同时间两次
+/// 导出逐字节一致。
+pub fn run_config_dump(
+    transport: &mut dyn CommandTransport,
+    cfg_id: u8,
+    dumped_at_unix: u64,
+) -> io::Result<ConfigDump> {
+    let info = read_device_info(transport)?;
+    let config = read_config_blob(transport, cfg_id)?;
+    let led = read_led_blob(transport, cfg_id)?;
+
+    let file_bytes = encode_dump_file(&info, cfg_id, dumped_at_unix, &config, &led);
+    let file_name = format!("apex4-config-slot{cfg_id}-{dumped_at_unix}.ap4dump");
+    Ok(ConfigDump {
+        file_bytes,
+        file_name,
+    })
+}
+
+/// 读设备信息(05 EC):dump 元数据的设备/固件来源。
+fn read_device_info(transport: &mut dyn CommandTransport) -> io::Result<DeviceInfo> {
+    let reply = transport.transact(&encode_command_frame(CMD_GET_DEVICE_INFO, &[]))?;
+    parse_device_info(&reply).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "设备信息应答无法解析(回显不是 236 或帧形态不对)",
+        )
+    })
+}
+
+/// 按成文格式编码备份文件(布局见本节开头的表)。
+fn encode_dump_file(
+    info: &DeviceInfo,
+    cfg_id: u8,
+    dumped_at_unix: u64,
+    config: &[u8],
+    led: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DUMP_HEADER_LEN + config.len() + led.len());
+    out.extend_from_slice(&DUMP_MAGIC);
+    out.extend_from_slice(&DUMP_FORMAT_VERSION.to_le_bytes());
+    out.push(cfg_id);
+    out.push(info.device_type);
+    out.extend_from_slice(&info.mac);
+    out.extend_from_slice(&info.firmware);
+    out.extend_from_slice(&dumped_at_unix.to_le_bytes());
+    out.extend_from_slice(&(config.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(led.len() as u16).to_le_bytes());
+    out.extend_from_slice(config);
+    out.extend_from_slice(led);
+    out
 }
