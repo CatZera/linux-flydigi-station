@@ -6,7 +6,9 @@
 
 use std::io;
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use apex4ctl::config::run_config_dump;
 use apex4ctl::info::run_info;
 use apex4ctl::led::{led_usage, parse_led_args, run_led};
 use apex4ctl::rumble::{RUMBLE_PULSE, run_rumble};
@@ -22,6 +24,7 @@ fn main() -> ExitCode {
         Some("rumble") => cmd_rumble(&args[1..]),
         Some("sleep") => cmd_sleep(&args[1..]),
         Some("led") => cmd_led(&args[1..]),
+        Some("config") => cmd_config(&args[1..]),
         Some("help") | Some("--help") | Some("-h") => {
             print_usage();
             ExitCode::SUCCESS
@@ -130,6 +133,61 @@ fn cmd_led(args: &[String]) -> ExitCode {
     with_transport(|t| run_led(t, &request))
 }
 
+/// `apex4ctl config <子命令>`:MVP 只做 dump(纯读、无风险)。
+fn cmd_config(args: &[String]) -> ExitCode {
+    match args.first().map(String::as_str) {
+        Some("dump") => cmd_config_dump(&args[1..]),
+        Some(other) => {
+            eprintln!("apex4ctl: 未知 config 子命令:{other}");
+            print_config_usage();
+            ExitCode::FAILURE
+        }
+        None => {
+            print_config_usage();
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `apex4ctl config dump [槽位] [文件]`:导出 790B config blob +
+/// 500B LED blob + 元数据到备份文件。槽位 0–3 = 手柄配置档,
+/// 4–7 = NS 模式 profile,默认 0。
+fn cmd_config_dump(args: &[String]) -> ExitCode {
+    if args.len() > 2 {
+        eprintln!("apex4ctl: config dump 至多两个参数:[槽位] [文件],实际 {args:?}");
+        return ExitCode::FAILURE;
+    }
+    let slot: u8 = match args.first().map(String::as_str).unwrap_or("0").parse() {
+        Ok(slot) if slot <= 7 => slot,
+        _ => {
+            eprintln!("apex4ctl: 槽位必须是 0..=7(0–3 = 手柄配置档,4–7 = NS 模式 profile)");
+            return ExitCode::FAILURE;
+        }
+    };
+    let file_arg = args.get(1).map(String::as_str);
+
+    let dumped_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    with_transport(move |t| {
+        let dump = run_config_dump(t, slot, dumped_at)?;
+        let path = match file_arg {
+            Some(path) => std::path::PathBuf::from(path),
+            None => std::path::PathBuf::from(&dump.file_name),
+        };
+        std::fs::write(&path, &dump.file_bytes)
+            .map_err(|e| io::Error::other(format!("写入 {} 失败:{e}", path.display())))?;
+        Ok(format!(
+            "已导出槽位 {slot} 的配置档 → {}\n  config blob: {} 字节\n  LED blob: {} 字节\n  dump 时间: unix {dumped_at}",
+            path.display(),
+            dump.config_len,
+            dump.led_len,
+        ))
+    })
+}
+
 fn print_usage() {
     println!(
         "apex4ctl {} —— Flydigi Apex 4 配置管理
@@ -141,7 +199,21 @@ fn print_usage() {
   rumble <左> <右>  震动测试:左右马达各按 0–255 强度震一下,确认链路与马达健康 [安全]
   sleep [分钟]      查询/设置自动睡眠时间(分钟,0–255;省略参数 = 查询)[安全]
   led <预设>        灯效设置:on/breath/gradient/rainbow/off/default,立即生效、断电不保持(详见 led --help)[安全]
-  config           配置档备份与恢复(后续工单)[写入需确认;保存到 flash 二次确认]",
+  config dump [槽位] [文件]
+                   导出配置档备份:790B config blob + 500B LED blob + 元数据(格式见 docs/dump-format.md);
+                   槽位 0–3 = 手柄配置档、4–7 = NS 模式,默认 0;文件省略时用
+                   apex4-config-槽位-时间戳.ap4dump;restore(工单 12)与 .fdgprofile
+                   互导(工单 13)以该文件为地基 [纯读,无风险]",
         env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn print_config_usage() {
+    println!(
+        "用法:apex4ctl config dump [槽位] [文件]
+
+dump:导出当前配置档(790B config blob + 500B LED blob + 元数据)为
+备份文件,供 restore(工单 12)与 .fdgprofile 互导(工单 13)使用。
+纯读操作,不改动手柄任何状态。"
     );
 }
