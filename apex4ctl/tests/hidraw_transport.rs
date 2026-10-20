@@ -429,3 +429,70 @@ fn malformed_parcel_frames_are_rejected_before_touching_the_device() {
 
     assert!(pad.written().is_empty(), "坏帧一个字节都不该写出去");
 }
+
+// ---------------------------------------------------------------------------
+// config/LED 写 start 帧的 ack 家族(工单 12):`05 EA`/`05 E7` start 的
+// ack 回显落在写应答族 {234,231,51}(笔记 06 §4:config 写 acks
+// `r[15]∈{234,231,51}`;LED 实测 231)——start 帧也必须按族等,
+// 只盯字面命令字节会在设备回 231/51 时白等超时。
+// ---------------------------------------------------------------------------
+
+use apex4_protocol::blob::encode_config_write_start;
+use apex4_protocol::command::CMD_WRITE_CONFIG_START;
+use apex4_protocol::led::encode_led_write_start;
+
+/// config start(05 EA)的 ack 回显 231(族成员而非字面 234):transact
+/// 必须等到并返回该帧,普通输入帧照旧跳过。
+#[test]
+fn config_write_start_waits_for_the_write_ack_family() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+
+    let mut ack = [0u8; 32];
+    ack[0] = 0x04;
+    ack[15] = 231; // 族成员:config start 的 ack 不一定回显 234
+    ack[3] = 0xff; // 头包 ack
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&ack);
+
+    let mut transport = HidrawTransport::open(&source, test_claim("cfg-start"))
+        .expect("假设备必须被发现并打开")
+        .with_timeout(Duration::from_secs(2));
+
+    let frame = encode_config_write_start(79, 0);
+    let reply = transport
+        .transact(&frame)
+        .expect("必须在流中等到写应答族的头包 ack");
+    assert_eq!(reply, ack.to_vec());
+    assert_eq!(pad.written(), vec![frame.to_vec()]);
+}
+
+/// LED start(05 E7)的 ack 回显 234(族成员而非字面 231)同样要接受:
+/// 族匹配是 {234,231,51} 全集,两个 start 命令同一规则。
+#[test]
+fn led_write_start_also_matches_the_full_ack_family() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+
+    let mut ack = [0u8; 32];
+    ack[0] = 0x04;
+    ack[15] = CMD_WRITE_CONFIG_START; // 234
+    ack[3] = 0xff;
+    pad.push_frame(&ack);
+
+    let mut transport = HidrawTransport::open(&source, test_claim("led-start"))
+        .expect("假设备必须被发现并打开")
+        .with_timeout(Duration::from_secs(2));
+
+    let frame = encode_led_write_start(0, 50);
+    let reply = transport
+        .transact(&frame)
+        .expect("LED start 的族内 ack(234)必须等到");
+    assert_eq!(reply, ack.to_vec());
+}

@@ -285,3 +285,41 @@ fn sleep_frames_encode_as_documented() {
         [0x05, 0xf2, 0x02, 0x0f, 0, 0, 0, 0, 0, 0, 0, 0]
     );
 }
+
+// ---------------------------------------------------------------------------
+// flash 操作族(工单 12):`05 50 02 <cfgId>` 查随机 id → payload
+// `[80, 2, hi, lo, cfg]` 在 r[3..](笔记 06 §4、MP L52);保存命令
+// `05 50 03 <hi> <lo>` 用 id = 随机 id + 1。
+// ---------------------------------------------------------------------------
+
+use apex4_protocol::command::{CMD_FLASH, FLASH_SUB_RANDOM_ID, FLASH_SUB_SAVE, parse_random_id};
+
+/// 随机 id 应答:payload 回显 `50 02` 在偏移 3,hi/lo 在 r[5]/r[6],
+/// 槽号回显在 r[7](样本布局照笔记 06 §4 的 payload 形态手写)。
+#[test]
+fn random_id_reply_decodes_hi_lo_bytes() {
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[3] = 0x50;
+    reply[4] = 0x02;
+    reply[5] = 0xab;
+    reply[6] = 0xcd;
+    reply[7] = 0x00; // cfgId 回显
+    assert_eq!(parse_random_id(&reply), Some((0xab, 0xcd)));
+
+    // 子命令不对(save 的应答)不是随机 id 应答
+    reply[4] = FLASH_SUB_SAVE;
+    assert_eq!(parse_random_id(&reply), None);
+    // 普通输入帧 / 短帧
+    assert_eq!(parse_random_id(&PLAIN_INPUT_FRAME), None);
+    assert_eq!(parse_random_id(&reply[..31]), None);
+}
+
+/// 照抄守卫:flash 族常量与笔记 06 §4 逐字一致(05 50 02 随机 id、
+/// 05 50 03 保存到 flash)。
+#[test]
+fn flash_family_constants_match_sources_verbatim() {
+    assert_eq!(CMD_FLASH, 0x50);
+    assert_eq!(FLASH_SUB_RANDOM_ID, 0x02);
+    assert_eq!(FLASH_SUB_SAVE, 0x03);
+}

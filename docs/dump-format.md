@@ -58,3 +58,8 @@ offset  size  field          说明
 2. `file_len == 30 + config_len + led_len`;
 3. `config_len`/`led_len` 合理(config: 790 或 840;LED: 500)——
    长度异常按损坏文件拒绝,不猜。
+
+工单 12 的权威读取实现:`apex4ctl::config::parse_dump_file`
+(restore 与 `--factory` 基线回写共用)。restore 写回按头内长度
+取数;若 config 长度与设备当前 blob 不一致(v3.0/v3.1 布局冲突),
+restore 硬拒绝写入,`--yes` 不放行。

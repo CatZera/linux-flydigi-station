@@ -203,3 +203,63 @@ fn expected_parcels_upgrade_from_provisional_to_authoritative() {
     other.add(zero).unwrap();
     assert_eq!(other.expected_config_parcels(), Some(0x0a));
 }
+
+// ---------------------------------------------------------------------------
+// config 写路径帧编码(工单 12):start `05 EA <N> A0 <cfgId>`(234)+
+// data `05 22 <10 B> A0 <idx>`(34)。事实来源:笔记 06 §4——注意参数序
+// 与 LED 写(`05 E7 <cfgId> <N>`)不同:config 的 start 是 N 在前、
+// A0 标记随后、cfgId 在第 5 字节。
+// ---------------------------------------------------------------------------
+
+use apex4_protocol::blob::{
+    CONFIG_DATA_VERSION_OFFSET, encode_config_parcel, encode_config_write_start,
+};
+use apex4_protocol::command::{CMD_WRITE_CONFIG_DATA, CMD_WRITE_CONFIG_START};
+
+/// v3.0(790B = 79 parcel)整写 start 帧,槽 0:期望字节手写自笔记 06 §4
+/// 的帧形态 `05 EA <N> A0 <cfgId>`,14 字节零填充。
+#[test]
+fn config_write_start_encodes_parcel_count_then_a0_then_slot() {
+    assert_eq!(
+        encode_config_write_start(CONFIG_PARCELS_V30 as u8, 0),
+        [0x05, 0xea, 0x4f, 0xa0, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    // 槽 3:cfgId 跟在 A0 标记之后
+    assert_eq!(
+        encode_config_write_start(CONFIG_PARCELS_V30 as u8, 3),
+        [0x05, 0xea, 0x4f, 0xa0, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    // v3.1(840B = 84 parcel)同样成立,包数来自 blob 长度而非写死
+    assert_eq!(
+        encode_config_write_start(CONFIG_PARCELS_V31 as u8, 1)[2],
+        84
+    );
+    // 命令字节的单一事实来源常量
+    assert_eq!(CMD_WRITE_CONFIG_START, 234);
+    assert_eq!(CMD_WRITE_CONFIG_DATA, 34);
+}
+
+/// config data 帧:`05 22 <10 B> A0 <idx>`,数据在 frame[2..12]、
+/// A0 标记 frame[12]、发送侧 0-based 序号 frame[13](与 LED 的
+/// `05 33` data 帧同构,仅命令字节不同)。
+#[test]
+fn config_parcel_frame_carries_ten_bytes_then_a0_then_zero_based_index() {
+    let data = [0x00, 0x03, 0x4d, 1, 2, 3, 4, 5, 6, 7];
+    assert_eq!(
+        encode_config_parcel(0, &data),
+        [
+            0x05, 0x22, 0x00, 0x03, 0x4d, 1, 2, 3, 4, 5, 6, 7, 0xa0, 0x00
+        ]
+    );
+    let last = encode_config_parcel(78, &data);
+    assert_eq!(&last[..2], &[0x05, 0x22]);
+    assert_eq!(last[12], 0xa0);
+    assert_eq!(last[13], 78, "发送侧序号 0-based(ack 侧才是 1-based)");
+}
+
+/// dataVersion 在 config blob 内的偏移(225..226):保存到 flash 时固件
+/// 会改写这两字节(笔记 06 §3.3),diff 必须忽略之——常量钉死偏移。
+#[test]
+fn data_version_offset_is_pinned_to_the_documented_blob_layout() {
+    assert_eq!(CONFIG_DATA_VERSION_OFFSET, 225);
+}

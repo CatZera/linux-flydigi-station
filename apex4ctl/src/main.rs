@@ -9,6 +9,10 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use apex4ctl::config::run_config_dump;
+use apex4ctl::config::{
+    SaveArgs, config_usage, load_restore_file, parse_restore_args, parse_save_args,
+    run_config_restore, run_config_save,
+};
 use apex4ctl::fdgprofile::{ProfileLayout, export_fdg_from_dump, import_fdg_profile};
 use apex4ctl::info::run_info;
 use apex4ctl::led::{led_usage, parse_led_args, run_led};
@@ -134,11 +138,18 @@ fn cmd_led(args: &[String]) -> ExitCode {
     with_transport(|t| run_led(t, &request))
 }
 
-/// `apex4ctl config <子命令>`:dump(纯读)、import-fdg / export-fdg
-/// (纯文件转换,不连设备)。
+/// `apex4ctl config <子命令>`:dump(纯读)/ restore(需确认)/
+/// save(flash 保存,二次确认)、import-fdg / export-fdg(纯文件
+/// 转换,不连设备)。
 fn cmd_config(args: &[String]) -> ExitCode {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_config_usage();
+        return ExitCode::SUCCESS;
+    }
     match args.first().map(String::as_str) {
         Some("dump") => cmd_config_dump(&args[1..]),
+        Some("restore") => cmd_config_restore(&args[1..]),
+        Some("save") => cmd_config_save(&args[1..]),
         Some("import-fdg") => cmd_config_import_fdg(&args[1..]),
         Some("export-fdg") => cmd_config_export_fdg(&args[1..]),
         Some(other) => {
@@ -151,6 +162,40 @@ fn cmd_config(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `apex4ctl config restore [--factory] <文件> [--slot 0-7] [--yes]`:
+/// 读当前配置 → diff 展示 → `--yes` 才写入。`--factory` = 出厂基线回写
+/// (k2 无设备端恢复出厂命令,基线自备)。
+fn cmd_config_restore(args: &[String]) -> ExitCode {
+    let parsed = match parse_restore_args(args) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            eprintln!("apex4ctl config restore: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let request = match load_restore_file(&parsed) {
+        Ok(request) => request,
+        Err(message) => {
+            eprintln!("apex4ctl config restore: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    with_transport(move |t| run_config_restore(t, &request))
+}
+
+/// `apex4ctl config save [--slot 0-7] [--yes]`:保存到 flash(05 50 03)。
+/// `--yes` 是二次确认(第二道,第一道是写入时的 --yes);不保存则断电丢失。
+fn cmd_config_save(args: &[String]) -> ExitCode {
+    let SaveArgs { slot, yes } = match parse_save_args(args) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            eprintln!("apex4ctl config save: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    with_transport(move |t| run_config_save(t, slot, yes))
 }
 
 /// `apex4ctl config dump [槽位] [文件]`:导出 790B config blob +
@@ -320,8 +365,14 @@ fn print_usage() {
   config dump [槽位] [文件]
                    导出配置档备份:790B config blob + 500B LED blob + 元数据(格式见 docs/dump-format.md);
                    槽位 0–3 = 手柄配置档、4–7 = NS 模式,默认 0;文件省略时用
-                   apex4-config-槽位-时间戳.ap4dump;restore(工单 12)与 .fdgprofile
-                   互导(工单 13)以该文件为地基 [纯读,无风险]
+                   apex4-config-槽位-时间戳.ap4dump;建议拿到新手柄先 dump 一份留作
+                   出厂基线(restore --factory 依赖它)[纯读,无风险]
+  config restore [--factory] <文件> [--slot 0-7] [--yes]
+                   恢复配置:先 diff 当前与备份,--yes 才写入;--factory = 出厂基线
+                   回写(k2 无设备端恢复出厂命令,基线自备)[需确认]
+  config save [--slot 0-7] [--yes]
+                   保存到 flash(05 50 03):断电保持;不保存则断电丢失
+                   [二次确认:--yes 是第二道,第一道是写入时的 --yes]
   config import-fdg <.fdgprofile> [槽位] [输出]
                    社区配置档导入:.fdgprofile(原始 config blob,v3.0=790B/v3.1=840B,
                    按头识别)包成可 restore 的 .ap4dump;纯文件转换不连设备。
@@ -335,24 +386,5 @@ fn print_usage() {
 }
 
 fn print_config_usage() {
-    println!(
-        "用法:apex4ctl config <子命令>
-
-dump [槽位] [文件]
-    导出当前配置档(790B config blob + 500B LED blob + 元数据)为备份文件,
-    供 restore(工单 12)与 .fdgprofile 互导使用。纯读操作,不改动手柄任何状态。
-
-import-fdg <.fdgprofile 文件> [槽位] [输出文件]
-    把 mac/Windows 社区分享的 .fdgprofile(原始 config blob 本身)包成可
-    restore 的 .ap4dump。长度按头识别(v3.0 = 790B、v3.1 = 840B),与头
-    不符按损坏文件拒绝。纯文件转换,手柄不必在位。
-    限制:.fdgprofile 不含灯效数据,生成的备份档 LED 段为出厂默认渐变
-    (restore 后该槽灯效回到出厂状态);mac/固件元数据记 0;仅支持
-    Apex 4 配置档(其他飞智型号未验证)。
-
-export-fdg <.ap4dump 文件> [输出文件]
-    取出备份档 offset 30 起的 config blob,存为 .fdgprofile(原始 blob,
-    无包装),与 mac 项目(飞智空间站 macOS 移植)的格式互认。
-    纯文件转换,手柄不必在位。"
-    );
+    println!("{}", config_usage());
 }
