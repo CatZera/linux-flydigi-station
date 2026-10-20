@@ -237,3 +237,17 @@ pub fn parse_sleep_time(reply: &[u8]) -> Option<u8> {
     }
     Some(reply[5])
 }
+
+/// 解码一条 `05 50 02 <cfgId>`(查随机 id)应答,返回 `(hi, lo)`。
+///
+/// payload 回显 `[80, 2, hi, lo, cfg]` 在 `r[3..]`(笔记 06 §4、
+/// MP L52):hi/lo 取 `r[5]`/`r[6]`。该值即 config blob 的
+/// dataVersion(225..226);保存命令 `05 50 03` 用 id = 随机 id + 1,
+/// 字节序是主机侧约定(本项目 BE,固件只回显,笔记 08 #10)。
+/// 回显不符或帧形态不对时返回 `None`。
+pub fn parse_random_id(reply: &[u8]) -> Option<(u8, u8)> {
+    if !is_payload_echo(reply, &[CMD_FLASH, FLASH_SUB_RANDOM_ID]) {
+        return None;
+    }
+    Some((reply[5], reply[6]))
+}

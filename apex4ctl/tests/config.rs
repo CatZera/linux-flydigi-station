@@ -279,3 +279,111 @@ fn repeated_dump_of_the_same_state_is_byte_identical() {
 
     assert_eq!(dump_a.file_bytes, dump_b.file_bytes);
 }
+
+// ---------------------------------------------------------------------------
+// 工单 12:restore 的读取端——.ap4dump 解析(按 docs/dump-format.md 的
+// 成文契约校验:magic/版本/总长/长度合理性),绝不写死 790/500。
+// ---------------------------------------------------------------------------
+
+use apex4ctl::config::parse_dump_file;
+
+/// 手写一份合法 dump 文件(头 30 字节逐字节手写自成文格式,不经过
+/// encode_dump_file——期望值必须独立于实现):槽 0、DeviceType 84、
+/// config 790、LED 500、时间戳 1769000000。
+fn handwritten_dump_file(config: &[u8], led: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(30 + config.len() + led.len());
+    bytes.extend_from_slice(b"APX4DUMP");
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // format_ver
+    bytes.push(0); // slot
+    bytes.push(84); // device_type
+    bytes.extend_from_slice(&[0x07, 0xce, 0x96, 0x54]); // mac
+    bytes.extend_from_slice(&[0x35, 0x68]); // firmware
+    bytes.extend_from_slice(&1_769_000_000u64.to_le_bytes()); // dumped_at
+    bytes.extend_from_slice(&(config.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(&(led.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(config);
+    bytes.extend_from_slice(led);
+    bytes
+}
+
+/// 合法文件解析出全部字段;blob 按头内长度取数(不写死 790/500)。
+#[test]
+fn dump_file_parses_into_metadata_and_blobs_by_header_lengths() {
+    let config = golden_config_blob();
+    let led = factory_led_blob();
+    let parsed = parse_dump_file(&handwritten_dump_file(&config, &led)).expect("合法文件必须解析");
+
+    assert_eq!(parsed.slot, 0);
+    assert_eq!(parsed.device_type, 84);
+    assert_eq!(parsed.mac, [0x07, 0xce, 0x96, 0x54]);
+    assert_eq!(parsed.firmware, [0x35, 0x68]);
+    assert_eq!(parsed.dumped_at_unix, 1_769_000_000);
+    assert_eq!(parsed.config_blob, config);
+    assert_eq!(parsed.led_blob, led);
+}
+
+/// v3.1 布局(840 B config)同样可解析:读取端以头内长度为准。
+#[test]
+fn v31_sized_config_blob_parses_by_its_header_length() {
+    let mut config = vec![0xEEu8; 840];
+    config[..4].copy_from_slice(&[0x01, 0x03, 0x54, 0xff]);
+    let led = factory_led_blob();
+    let parsed = parse_dump_file(&handwritten_dump_file(&config, &led)).expect("840B 是合法长度");
+    assert_eq!(parsed.config_blob.len(), 840);
+}
+
+/// 损坏文件逐项拒绝(docs/dump-format.md "读取端必须校验的项"),
+/// 不猜、不截断、不静默接受。
+#[test]
+fn corrupt_dump_files_are_rejected_with_specific_errors() {
+    let config = golden_config_blob();
+    let led = factory_led_blob();
+    let good = handwritten_dump_file(&config, &led);
+
+    // 坏 magic
+    let mut bad_magic = good.clone();
+    bad_magic[0] = b'X';
+    let err = parse_dump_file(&bad_magic).unwrap_err();
+    assert!(err.contains("APX4DUMP"), "{err}");
+
+    // 未知格式版本
+    let mut bad_ver = good.clone();
+    bad_ver[8] = 2;
+    let err = parse_dump_file(&bad_ver).unwrap_err();
+    assert!(err.contains("版本"), "{err}");
+
+    // 总长与头内长度不符(截断 / 拼接)
+    let err = parse_dump_file(&good[..good.len() - 1]).unwrap_err();
+    assert!(err.contains("长度"), "{err}");
+
+    // config_len 不在 {790, 840}
+    let mut bad_clen = good.clone();
+    let (lo, hi) = ((789u16 & 0xff) as u8, (789u16 >> 8) as u8);
+    bad_clen[26] = lo;
+    bad_clen[27] = hi;
+    let err = parse_dump_file(&bad_clen).unwrap_err();
+    assert!(err.contains("config"), "{err}");
+
+    // led_len != 500
+    let mut bad_llen = good.clone();
+    let (lo, hi) = ((499u16 & 0xff) as u8, (499u16 >> 8) as u8);
+    bad_llen[28] = lo;
+    bad_llen[29] = hi;
+    let err = parse_dump_file(&bad_llen).unwrap_err();
+    assert!(err.contains("LED"), "{err}");
+
+    // 头都不够长
+    let err = parse_dump_file(&good[..29]).unwrap_err();
+    assert!(!err.is_empty());
+}
+
+/// restore 的写入目标槽默认取自文件头;--slot 覆盖由上层请求承载。
+#[test]
+fn dump_header_slot_round_trips() {
+    let config = golden_config_blob();
+    let led = factory_led_blob();
+    let mut bytes = handwritten_dump_file(&config, &led);
+    bytes[10] = 7; // NS 模式 profile 槽
+    let parsed = parse_dump_file(&bytes).unwrap();
+    assert_eq!(parsed.slot, 7);
+}
