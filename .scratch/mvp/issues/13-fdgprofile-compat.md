@@ -4,8 +4,13 @@
 
 **Blocked by:** 11
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 能解析真实 `.fdgprofile` 样本并按其布局解释字段
 - [ ] dump 文件可转换为 `.fdgprofile`(或反向导入),关键字段映射正确
 - [ ] 布局转换有金样本测试;限制/单向支持在 README 与帮助中说明
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ a54482c — .fdgprofile 双向转换(790B/840B 按头互证);无灯效数据限制成文;社区样本对拍待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

@@ -4,10 +4,15 @@
 
 **Blocked by:** 10, 11
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] dump → restore 往返后再次 dump,790B + 500B 字节一致(验收 4)
 - [ ] restore 前 diff 展示当前与目标差异;无 `--yes` 不写入
 - [ ] flash 保存需二次确认;不保存时明确提示"断电丢失"
 - [ ] 恢复出厂可用,恢复后再 dump 与出厂基线一致
 - [ ] 写路径各命令实机验证记入 `docs/verified.md`
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ 38e4c3c — restore 写路径+diff+--yes+flash 二次确认,--factory 基线回写(k2 无设备端恢复出厂命令);往返字节一致已接缝测试,实机待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

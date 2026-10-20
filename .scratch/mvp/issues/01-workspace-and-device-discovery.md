@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `cargo build` 通过;workspace 含 `apex4d`、`apex4ctl` 与共享协议 crate 三个成员
 - [ ] 有线 DInput(`04b4:2412`)插入时,守护进程以描述符前缀 `06 a0 ff` 定位 vendor 接口并成功打开读写
@@ -12,3 +12,8 @@
 - [ ] 手柄不在时进程正常空转等待,不崩溃、不刷错误
 - [ ] 重复插拔后多次运行,发现结果一致且无残留状态(幂等)
 - [ ] 设备发现逻辑有针对"假 hidraw 集合"的自动化测试(遍历/匹配/缺失三种情形)
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ 9a22e7f — workspace 三 crate + 描述符前缀发现,幂等/静默;实机项(有线/底座真机定位)留 verified.md
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

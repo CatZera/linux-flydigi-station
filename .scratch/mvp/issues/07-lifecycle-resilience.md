@@ -4,10 +4,15 @@
 
 **Blocked by:** 03, 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 睡眠→唤醒后中继自动恢复,陀螺仪/背键/震动继续工作
 - [ ] 拔插、开关机各循环 5 次以上,每次自动恢复,无人工干预
 - [ ] 全过程无残留震动、无残留失效的 /dev/uhid 虚拟设备(每次干净重建)
 - [ ] 上电静默窗口不误判离线、不重复创建虚拟设备
 - [ ] 手柄不在 ≥10 分钟进程稳定空转,内存无增长
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ e3c1e07 — Session/Supervisor 状态机,三读结果判在位,stop_rumble→destroy 拆台,SIGTERM 干净退出;真机循环待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

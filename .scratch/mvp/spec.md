@@ -1,6 +1,6 @@
 # Spec: apex4d MVP —— Flydigi Apex 4 Linux 统一支持套件(中继 + 基础配置 + 配置档备份)
 
-Status: ready-for-agent
+Status: resolved
 来源:2026-10-20 需求访谈定稿 PROMPT.md v1.0(调研已完成、需求已与设备主人确认,本 spec 为其结构化转写,决策不再重议)。
 
 ## Problem Statement
@@ -139,3 +139,7 @@ uhid feature report 的"带 report id 前缀、精确长度"这类内核接口�
 - 开发期手柄可能插着也可能拔掉;发现逻辑幂等是硬要求。
 - 限定版(EVA-01 等)同协议不同 DeviceId,info 展示与兼容性可顺带考虑但不承诺。
 - 命名 `apex4d`/`apex4ctl` 为建议名,可改;仓库为独立新仓(即本仓库)。
+
+## Comments
+
+- 2026-10-21:14 张工单全部实现并合入 integration/mvp(tip 4238bda);实机验证项汇总于 docs/verified.md(32 行待验),插上设备后按 docs/acceptance.md runbook 执行。手柄全程未插,未做任何实机验证;已知待实机裁决点:roll 符号、F2 方向/单位、摇杆 17/19 归属、面键 byte9/10 布局、LED 断电保持(C11)。

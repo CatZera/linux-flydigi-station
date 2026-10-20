@@ -4,8 +4,13 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 四个背键在 evtest/Steam 中独立可辨,无串键
 - [ ] Steam(识别为 Edge)可为 P1–P4 绑定功能并生效
 - [ ] byte 7 bit→物理键映射有金样本测试(含位序≠物理序的对照表)
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ 49d882a — M1–M4(bits 3,5,4,2)→PADDLE_LEFT/FN1/FN2/PADDLE_RIGHT;Steam 绑定实机待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

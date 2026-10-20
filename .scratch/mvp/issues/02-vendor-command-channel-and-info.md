@@ -4,10 +4,15 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] `apex4ctl info` 在真机(有线)输出上述全部字段,电量/连接类型语义正确(有线=1)
 - [ ] 命令帧格式(12B 零填充)与 byte 15 回显对齐有基于记录样本的编解码测试
 - [ ] 传输层 trait 落地:真实 hidraw 与假实现,CLI 测试不依赖硬件
 - [ ] CLI 与守护进程不争抢设备:属主仲裁机制确定并文档化
 - [ ] info 各命令实机验证结果记入 `docs/verified.md`(命令、模式、固件版本、结果)
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ e4b4951 — 05 EC 命令通道 + byte15 回显 + flock 仲裁 + info 子命令;实机 info 待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

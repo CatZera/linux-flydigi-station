@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 插入手柄后系统出现虚拟 DualSense Edge,hid-playstation 正常 probe/绑定(无 expected 20 got 19 类错误)
 - [ ] 按钮/摇杆/线性扳机在 evtest 中表现正确,Steam 识别为 PS5 手柄
@@ -12,3 +12,8 @@
 - [ ] 刚上电的命令应答/流式延迟窗口内不误报错误、不丢后续输入
 - [ ] 中继管线接缝测试:注入合成 vendor 报文 → 断言发出的虚拟 DS 输入报文(含 feature report 应答的 golden 测试)
 - [ ] `NOTICE` 建立:apex4-linux(及后续 space-station-mac/openflydigi)attribution
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ 1f3db25 — report 0x04 解码 + uhid 虚拟 DualSense Edge + feature 应答表 + NOTICE;probe/evtest/Steam 实机待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

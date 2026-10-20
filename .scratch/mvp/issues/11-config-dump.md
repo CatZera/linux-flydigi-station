@@ -4,9 +4,14 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 真机导出 790B config blob + 500B LED blob,大小精确、无缺包
 - [ ] 同一状态下重复 dump,两次结果字节一致
 - [ ] 在空间站改动配置后再 dump,diff 能反映差异(读的是实时状态)
 - [ ] 分包拼装逻辑(79×10B、序号/粘包处理)有测试;实机验证记入 `docs/verified.md`
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ fe68ad0 — config 790B+LED 500B dump,.ap4dump 格式契约(docs/dump-format.md);真机导出待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

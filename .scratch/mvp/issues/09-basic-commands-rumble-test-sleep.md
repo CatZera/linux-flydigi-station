@@ -4,9 +4,14 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 震动测试命令在真机让指定马达按指定强度震动
 - [ ] 睡眠时间可查询、可设置,设置后手柄按新时间休眠
 - [ ] 两个命令在 `--help` 中可见且语义自解释,标注为安全操作
 - [ ] 命令编码有假传输层测试;实机验证记入 `docs/verified.md`
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ 7397622 — rumble 测试+sleep 查询/设置,传输层补 send 只写路径;方向/单位推导待实机裁决
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

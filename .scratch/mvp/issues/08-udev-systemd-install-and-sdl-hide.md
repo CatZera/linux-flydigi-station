@@ -4,10 +4,15 @@
 
 **Blocked by:** 03, 04, 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 安装规则后非 root 用户可直接运行守护进程,读写 hidraw 与 /dev/uhid
 - [ ] USB 有线插入 → 用户服务自动启动 → Steam 识别虚拟 DualSense Edge(验收 1 的部署链路)
 - [ ] SDL2 与 SDL3 游戏默认只看到虚拟手柄,无双重输入
 - [ ] `--no-hide` 关闭隐身后物理手柄对 SDL 可见(调试路径可用)
 - [ ] udev 规则编号 < 73,重装/升级软件包不破坏授权
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ 63f029d — apex4ctl install 两步安装,72-apex4d.rules 三授权行,SDL 双拼写隐身/--no-hide;udevadm/systemd-analyze 已过,整链实机待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

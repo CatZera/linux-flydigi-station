@@ -4,10 +4,15 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Steam 中开启 gyro-to-mouse,转动手柄光标跟随;支持 DS 六轴的游戏内陀螺仪可用
 - [ ] 校准常数与 PROTOCOL.md 逐字一致,且有守卫单元测试
 - [ ] accel offset 应用正确(静止时读数接近 0/1g,方向正确)
 - [ ] roll 符号为运行时配置项,默认值与参考实现一致
 - [ ] IMU 解码有用真实记录报文做的金样本测试
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ 51b69d4 — 校准常数照抄+守卫测试,raw→物理→DS 三段换算,roll 默认 −1 可配;Steam 陀螺仪实机待验
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零

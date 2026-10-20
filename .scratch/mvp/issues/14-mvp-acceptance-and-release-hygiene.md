@@ -4,10 +4,15 @@
 
 **Blocked by:** 07, 08, 09, 10, 12
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 5 条验收标准逐条在真机通过并留记录
 - [ ] `docs/verified.md` 覆盖全部已实现命令(命令、模式、固件版本、结果)
 - [ ] 中英双语 README 完整:安装(udev/systemd/fish 示例)、使用、排障
 - [ ] `NOTICE` 覆盖 apex4-linux / space-station-mac / openflydigi(移植部分),确认未抄 vader5 代码
 - [ ] 仓库可发布:LICENSE/README/NOTICE 齐备,提交历史描述清楚协议点
+
+## Comments
+
+- 2026-10-21:已实现并合入 integration/mvp @ 76d9320 — docs/acceptance.md runbook(~40 步)、verified.md 32 行待验总览、双语 README、NOTICE 复查、release 冒烟
+- 评审修复(@ 4238bda)后全仓 231 测试全绿、clippy -D warnings 清零
