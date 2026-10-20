@@ -4,7 +4,9 @@
 //! [`transport::FakeTransport`] 的记录样本应答,真实传输由
 //! [`transport`] 的 hidraw 实现承担(spec Testing Decisions #3)。
 
+pub mod config;
 pub mod info;
+pub mod led;
 pub mod rumble;
 pub mod sleep;
 pub mod transport;

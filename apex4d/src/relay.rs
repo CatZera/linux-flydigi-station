@@ -6,8 +6,9 @@
 //! feature report 读取(hid-playstation 靠它完成绑定)。
 //! IMU 校准中继是工单 04、rumble 转发是工单 06,都在这条管线上续。
 
-use std::io;
+use std::io::{self, Write};
 
+use apex4_protocol::command::{CMD_HAPTIC, encode_command_frame};
 use apex4_protocol::dualsense::{self, DsInputState, product_id_dualsense_edge, sony_vendor_id};
 use apex4_protocol::vendor_input::{decode_input, is_command_reply};
 
@@ -20,6 +21,9 @@ pub const DEVICE_NAME: &str = "Apex 4 (DualSense Edge)";
 pub struct Relay {
     device: Box<dyn UhidDevice>,
     state: DsInputState,
+    /// 最近一次转发给物理手柄的电平(会话起点按 `(0, 0)` 计:马达静止)。
+    /// 只用于"同电平不重写",不做任何周期性重发。
+    last_rumble: (u8, u8),
 }
 
 impl Relay {
@@ -36,6 +40,7 @@ impl Relay {
         Ok(Self {
             device,
             state: DsInputState::neutral(),
+            last_rumble: (0, 0),
         })
     }
 
@@ -55,13 +60,14 @@ impl Relay {
         self.device.send_input(&report)
     }
 
-    /// 泵一遍 uhid 事件:应答内核的 feature report 读取。
+    /// 泵一遍 uhid 事件:应答内核的 feature report 读取,消费游戏写来的
+    /// 输出报文(rumble 转发)。
     ///
     /// `UHID_GET_REPORT` 必须应答否则读方永久阻塞;应答字节来自
     /// 协议侧应答表(report id 恰好前缀一次、长度精确),未存储的
-    /// report number 以 `-EINVAL` 拒绝。输出报文(震动)归工单 06,
-    /// 这里先安静丢弃。
-    pub fn pump_uhid(&mut self) -> io::Result<()> {
+    /// report number 以 `-EINVAL` 拒绝。`UHID_OUTPUT`(震动)按工单 06
+    /// 转发到物理手柄的 vendor 写半边(`05 0F <L> <R>`)。
+    pub fn pump_uhid(&mut self, vendor: &mut dyn Write) -> io::Result<()> {
         loop {
             match self.device.read_event()? {
                 Some(UhidEvent::GetReport { id, rnum, .. }) => {
@@ -73,10 +79,33 @@ impl Relay {
                 Some(UhidEvent::SetReport { id, .. }) => {
                     self.device.set_report_reply(id, 0)?;
                 }
-                Some(_) => {} // OUTPUT(工单 06)/START/STOP/OPEN/CLOSE(工单 07)
+                Some(UhidEvent::Output { data, .. }) => self.forward_rumble(&data, vendor)?,
+                Some(_) => {} // START/STOP/OPEN/CLOSE(工单 07)
                 None => return Ok(()),
             }
         }
+    }
+
+    /// 一份虚拟 DS 输出报文 → 物理手柄震动命令(每份只转发一次)。
+    ///
+    /// 有有效位的报告取双马达电平;无有效位但双马达为零的 Steam 式
+    /// 停止报文转成 `(0, 0)` 停止;其余(截断/无关/只带其他有效位)对
+    /// rumble 而言无信息,不写。**不做周期重发、不做 watchdog**:设备
+    /// 保持电平直到被告知,重发循环会让一次漏掉的停止变成活得比游戏
+    /// 久的震动,而看门狗会把内核只发一次的合法长效果拦腰砍断
+    /// (两条都是参考实现的实测教训)。
+    fn forward_rumble(&mut self, data: &[u8], vendor: &mut dyn Write) -> io::Result<()> {
+        let rumble = dualsense::parse_rumble(data)
+            .or_else(|| dualsense::is_rumble_stop(data).then_some((0, 0)));
+        if let Some(level) = rumble {
+            if level == self.last_rumble {
+                return Ok(()); // 同电平不重写:设备自己保持
+            }
+            self.last_rumble = level;
+            let frame = encode_command_frame(CMD_HAPTIC, &[level.0, level.1]);
+            vendor.write_all(&frame)?;
+        }
+        Ok(())
     }
 
     /// 销毁虚拟设备(会话结束、设备拔除时调用)。

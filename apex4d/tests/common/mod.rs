@@ -12,6 +12,24 @@ use std::sync::{Arc, Mutex};
 
 use apex4d::uhid::{UhidBackend, UhidDevice, UhidEvent, VirtualDeviceParams};
 
+/// 物理手柄 vendor 通道的写出假件:记录写去的命令帧供断言
+/// (中继管线接缝的 hidraw 写半边)。
+#[derive(Default, Debug)]
+pub struct RecordingVendor {
+    /// 每次 write 的完整字节(rumble 转发帧等)。
+    pub frames: Vec<Vec<u8>>,
+}
+
+impl io::Write for RecordingVendor {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.frames.push(buf.to_vec());
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct FakeRecords {
     /// 每次 create 的参数(测试断言 Edge 身份)。

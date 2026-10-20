@@ -117,6 +117,81 @@ pub fn neutral_calibration(blob: &[u8]) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------
+// 输出报文(rumble;report id 0x02 USB / 0x31 BT)
+// ---------------------------------------------------------------------------
+
+/// USB 形态输出报文的 report id。
+pub const OUTPUT_REPORT_USB: u8 = 0x02;
+/// 蓝牙形态输出报文的 report id(CRC 前多一字节,字段整体后移一位)。
+pub const OUTPUT_REPORT_BT: u8 = 0x31;
+
+/// flag0:双马达电平有效。
+pub const FLAG0_MOTOR: u8 = 0x01;
+/// flag0:用 rumble 而非 haptics(单设 0x02 的游戏也有效)。
+pub const FLAG0_USE_RUMBLE_NOT_HAPTICS: u8 = 0x02;
+/// flag0:右扳机效果位(参数区 base+10..21)。
+pub const FLAG0_RIGHT_TRIGGER: u8 = 0x04;
+/// flag0:左扳机效果位(参数区 base+21..32)。
+pub const FLAG0_LEFT_TRIGGER: u8 = 0x08;
+/// flag2:兼容震动位(位于 `base+38`)。
+pub const FLAG2_COMPATIBLE_VIBRATION: u8 = 0x04;
+
+/// 解码输出报文里的双马达电平,返回 `(左, 右)`。
+///
+/// 有效条件是**位掩码**判定(实测:Flydigi 固件接受 flag0 恰为 1、2 或 3;
+/// 只测 0x01 会漏掉只设 0x02 的游戏,掩码判定还保证同一报告带扳机位时
+/// 电机数据仍生效)。非输出报文 id、截断、无有效位的报告返回 `None`——
+/// "报告里没有 rumble 信息"与"rumble 为零"是两回事,后者是有效停止。
+pub fn parse_rumble(data: &[u8]) -> Option<(u8, u8)> {
+    let base = output_base(data)?;
+    // 参考实现 parse_output 的截断门槛:len < base+32 一律无信息
+    if data.len() < base + 32 {
+        return None;
+    }
+    let flag0 = data[base];
+    let motor_right = data[base + 2];
+    let motor_left = data[base + 3];
+    let flag2 = if data.len() > base + 38 {
+        data[base + 38]
+    } else {
+        0
+    };
+    let valid = flag0 & (FLAG0_MOTOR | FLAG0_USE_RUMBLE_NOT_HAPTICS) != 0
+        || flag2 & FLAG2_COMPATIBLE_VIBRATION != 0;
+    valid.then_some((motor_left, motor_right))
+}
+
+/// 输出报文的字段基准偏移:USB `0x02` 为 1、BT `0x31` 为 2
+/// (BT 报文在 report id 后多一字节 CRC);其余 report id 不是输出报文。
+fn output_base(data: &[u8]) -> Option<usize> {
+    match data.first() {
+        Some(&OUTPUT_REPORT_USB) => Some(1),
+        Some(&OUTPUT_REPORT_BT) => Some(2),
+        _ => None,
+    }
+}
+
+/// 这份输出报文是不是 Steam 式的"停止报文"。
+///
+/// 正常停止带电机有效位 + 双电平为零,[`parse_rumble`] 本来就能看见;
+/// Steam 发的是另一种:**完全无有效位**(flag0=0、flag1=0)**且双电机
+/// 为零**。按字面读它是"无信息",最后一档电平就会永远留着——这是参考
+/// 实现实测"震动比 Steam、手柄关机、重连都活得久"的根因。带其他有效位
+/// (lightbar、mic LED)而电机为零的报告**不是**停止:那是长震动中段的
+/// 合法更新,误判会把效果拦腰砍断。
+pub fn is_rumble_stop(data: &[u8]) -> bool {
+    let Some(base) = output_base(data) else {
+        return false;
+    };
+    if data.len() < base + 4 {
+        return false;
+    }
+    let (flag0, flag1) = (data[base], data[base + 1]);
+    let motors = data[base + 2] != 0 || data[base + 3] != 0;
+    flag0 == 0 && flag1 == 0 && !motors
+}
+
+// ---------------------------------------------------------------------------
 // 输入报文(report id 0x01,64 字节)
 // ---------------------------------------------------------------------------
 
