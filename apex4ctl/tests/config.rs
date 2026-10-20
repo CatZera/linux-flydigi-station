@@ -940,3 +940,207 @@ fn save_failure_status_is_an_error() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("保存"), "{}", err.to_string());
 }
+
+// ---------------------------------------------------------------------------
+// 工单 12:恢复出厂(基线回写)+ CLI 参数解析 + 帮助文案。
+// k2 旧方言无设备端恢复出厂命令(笔记 06 §6):--factory 语义 =
+// 把用户自备的出厂基线备份写回,写路径与普通 restore 完全一致。
+// ---------------------------------------------------------------------------
+
+use apex4ctl::config::{
+    SaveArgs, config_usage, load_restore_file, parse_restore_args, parse_save_args,
+};
+
+fn argv(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// --factory --yes:写路径与普通 restore 一致,输出诚实声明
+/// "无设备端恢复出厂命令,此为基线回写"。
+#[test]
+fn factory_restore_is_a_baseline_rewrite_and_says_so() {
+    let (target_config, target_led) = modified_target();
+
+    let mut fake = FakeTransport::new();
+    restore_script(&mut fake, &golden_config_blob(), &factory_led_blob());
+
+    let output = run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&target_config, &target_led, 0),
+            slot: 0,
+            yes: true,
+            factory: true,
+        },
+    )
+    .expect("基线回写的写路径与普通 restore 一致");
+
+    // 与普通 restore 相同的帧序(133 帧,不因 --factory 加戏)
+    assert_eq!(fake.sent().len(), 2 + 1 + 79 + 1 + 50);
+    for expected in ["无设备端恢复出厂命令", "基线"] {
+        assert!(
+            output.contains(expected),
+            "输出缺少 {expected:?}:\n{output}"
+        );
+    }
+}
+
+/// --factory 不带 --yes:不写,但基线语义仍要说明。
+#[test]
+fn factory_restore_without_yes_writes_nothing() {
+    let (target_config, target_led) = modified_target();
+
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&golden_config_blob(), 235, 0));
+    fake.react(229, parcel_frames(&factory_led_blob(), 229, 0));
+
+    let output = run_config_restore(
+        &mut fake,
+        &RestoreRequest {
+            dump: dump_of(&target_config, &target_led, 0),
+            slot: 0,
+            yes: false,
+            factory: true,
+        },
+    )
+    .expect("dry-run 合法");
+
+    assert_eq!(fake.sent().len(), 2, "只读不写");
+    assert!(output.contains("基线"), "输出要说明基线语义:\n{output}");
+    assert!(output.contains("--yes"), "要给出确认途径:\n{output}");
+}
+
+/// 参数解析:文件必需、--slot/--yes/--factory、错误人话。
+#[test]
+fn restore_args_parse_flags_and_file() {
+    let args = parse_restore_args(&argv(&["backup.ap4dump"])).unwrap();
+    assert_eq!(args.path, std::path::PathBuf::from("backup.ap4dump"));
+    assert_eq!(args.slot, None);
+    assert!(!args.yes && !args.factory);
+
+    let args = parse_restore_args(&argv(&[
+        "--factory",
+        "baseline.ap4dump",
+        "--yes",
+        "--slot",
+        "3",
+    ]))
+    .unwrap();
+    assert!(args.factory && args.yes);
+    assert_eq!(args.slot, Some(3));
+
+    let cases: &[(&[&str], &str)] = &[
+        (&[], "备份文件"),
+        (&["--yes"], "备份文件"),
+        (&["--slot"], "缺少参数值"),
+        (&["b.ap4dump", "--slot", "8"], "0–7"),
+        (&["b.ap4dump", "--slot", "x"], "整数"),
+        (&["b.ap4dump", "--disco"], "未知选项"),
+        // --factory 不带文件:基线语义的报错要点明先 dump 基线
+        (&["--factory", "--yes"], "出厂基线"),
+    ];
+    for (arguments, fragment) in cases {
+        let err =
+            parse_restore_args(&argv(arguments)).expect_err(&format!("{arguments:?} 必须被拒绝"));
+        assert!(
+            err.contains(fragment),
+            "{arguments:?} 的报错 {err:?} 应包含 {fragment:?}"
+        );
+    }
+    // --factory 的缺文件报错要给出出路(先 config dump)
+    let err = parse_restore_args(&argv(&["--factory"])).unwrap_err();
+    assert!(err.contains("config dump"), "报错要指明先导出基线:{err}");
+}
+
+/// save 参数解析:--yes 门禁、--slot 0–7。
+#[test]
+fn save_args_parse_yes_and_slot() {
+    let args = parse_save_args(&argv(&[])).unwrap();
+    assert_eq!(
+        args,
+        SaveArgs {
+            slot: 0,
+            yes: false
+        }
+    );
+
+    let args = parse_save_args(&argv(&["--slot", "2", "--yes"])).unwrap();
+    assert_eq!(args, SaveArgs { slot: 2, yes: true });
+
+    for (arguments, fragment) in [
+        (&["--slot"][..], "缺少参数值"),
+        (&["--slot", "8"], "0–7"),
+        (&["--disco"], "未知选项"),
+    ] {
+        let err = parse_save_args(&argv(arguments)).expect_err("必须被拒绝");
+        assert!(err.contains(fragment), "{err}");
+    }
+}
+
+/// 文件装载:读盘 + 解析 + 槽位解析(缺省 = 备份头内槽);
+/// --factory 的文件缺失要说清"无基线则无法恢复出厂"。
+#[test]
+fn load_restore_file_reads_parses_and_resolves_the_slot() {
+    let config = golden_config_blob();
+    let led = factory_led_blob();
+    let dir = std::env::temp_dir().join(format!("apex4ctl-restore-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("backup.ap4dump");
+    std::fs::write(&path, &handwritten_dump_file(&config, &led)).unwrap();
+
+    // 缺省槽 = 备份头内槽(0)
+    let request =
+        load_restore_file(&parse_restore_args(&argv(&[path.to_str().unwrap()])).unwrap()).unwrap();
+    assert_eq!(request.slot, 0);
+    assert_eq!(request.dump.config_blob, config);
+    assert!(!request.factory);
+
+    // --slot 覆盖
+    let request = load_restore_file(
+        &parse_restore_args(&argv(&[path.to_str().unwrap(), "--slot", "1"])).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(request.slot, 1);
+
+    // 文件缺失 + factory:报错点名出厂基线与导出方法
+    let missing = dir.join("nope.ap4dump");
+    let err = load_restore_file(
+        &parse_restore_args(&argv(&["--factory", missing.to_str().unwrap()])).unwrap(),
+    )
+    .unwrap_err();
+    assert!(err.contains("出厂基线"), "{err}");
+    assert!(err.contains("config dump"), "{err}");
+
+    // 文件缺失 + 普通 restore:报错点名读取失败
+    let err = load_restore_file(&parse_restore_args(&argv(&[missing.to_str().unwrap()])).unwrap())
+        .unwrap_err();
+    assert!(err.contains("读取"), "{err}");
+
+    // 损坏文件:解析错误原样上抛
+    let bad = dir.join("bad.ap4dump");
+    std::fs::write(&bad, vec![0u8; 64]).unwrap(); // 够长但 magic 不对
+    let err = load_restore_file(&parse_restore_args(&argv(&[bad.to_str().unwrap()])).unwrap())
+        .unwrap_err();
+    assert!(err.contains("APX4DUMP"), "{err}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `apex4ctl config --help`:restore/save/--factory 的用法与危险分级
+/// (config 写 = 需确认;flash 保存 = 二次确认;断电丢失)。
+#[test]
+fn config_usage_documents_restore_save_and_danger_levels() {
+    let usage = config_usage();
+    for expected in [
+        "restore",
+        "--yes",
+        "diff",
+        "save",
+        "二次确认",
+        "断电",
+        "--factory",
+        "基线",
+        "无设备端恢复出厂命令",
+    ] {
+        assert!(usage.contains(expected), "帮助缺少 {expected:?}:\n{usage}");
+    }
+}
