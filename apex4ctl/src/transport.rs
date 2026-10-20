@@ -269,15 +269,23 @@ fn pump_frames(mut reader: Box<dyn apex4d::hid::HidDevice>, frames_tx: mpsc::Sen
 
 impl CommandTransport for HidrawTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
-        // data parcel 命令(05 33/05 22)的 ack 回显是 start 命令的 id
-        // 而不是自己的 id(LED 实测 ack 全部回 231),按写应答族等;
-        // 其余命令按字面回显等。
+        // 分块写事务(start 05 EA/E7 与 data 05 22/05 33)的 ack 回显落
+        // 在写应答族 {234,231,51} 内而不一定是自己的命令 id(LED 实测
+        // ack 全部回 231;config 实测 acks r[15]∈{234,231,51},笔记
+        // 06 §4),按族等;其余命令按字面回显等。
+        let is_write_start = command.len() == PARCEL_FRAME_LEN
+            && matches!(
+                command[1],
+                apex4_protocol::command::CMD_WRITE_CONFIG_START
+                    | apex4_protocol::command::CMD_WRITE_LED_START
+            );
         let is_data_parcel = command.len() == PARCEL_FRAME_LEN && command[12] == SPECIFY_CONFIG_ID;
+        let expects_write_ack = is_write_start || is_data_parcel;
         let cmd = self.write_command(command)?;
         self.wait_for_reply(
             &format!("命令 {cmd:#04x}"),
             move |frame| match command_echo(frame) {
-                Some(echo) if is_data_parcel => is_write_ack_echo(echo),
+                Some(echo) if expects_write_ack => is_write_ack_echo(echo),
                 Some(echo) => echo == cmd,
                 None => false,
             },
