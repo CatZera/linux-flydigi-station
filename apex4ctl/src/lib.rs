@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod info;
+pub mod install;
 pub mod led;
 pub mod rumble;
 pub mod sleep;
