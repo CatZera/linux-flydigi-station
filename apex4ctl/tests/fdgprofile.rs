@@ -6,7 +6,7 @@
 //! 事实:mac 项目实测 `.fdgprofile` 就是原始 790B config blob 本身
 //! (无包装;笔记 06 §3.2),v3.1 固件为 840B(笔记 08 #12)。
 
-use apex4ctl::fdgprofile::{ProfileLayout, import_fdg_profile};
+use apex4ctl::fdgprofile::{ProfileLayout, export_fdg_from_dump, import_fdg_profile};
 
 /// 按笔记 06 §3 的偏移表构造一份布局忠实的 790B `.fdgprofile` 金样本
 /// (v3.0 头 + packageCount 77 笔误值 + 随机 id + 出厂标题)。
@@ -142,4 +142,38 @@ fn import_rejects_a_version_length_mismatch() {
 fn import_rejects_a_file_shorter_than_the_version_header() {
     let err = import_fdg_profile(&[0x00], 0, 1).expect_err("过短文件必须被拒绝");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+}
+
+// ---- 导出:.ap4dump → .fdgprofile(offset 30 起的 config 段原样取出) ----
+
+/// 手写一份完整 v1 `.ap4dump`(30B 头按 docs/dump-format.md 逐字段构造,
+/// 槽位 5、config 790B + LED 500B),与实现完全独立。
+fn hand_written_dump_v30() -> Vec<u8> {
+    let mut dump = Vec::with_capacity(30 + 790 + 500);
+    dump.extend_from_slice(b"APX4DUMP");
+    dump.extend_from_slice(&1u16.to_le_bytes()); // 格式版本 1
+    dump.push(5); // 槽位 5(NS 模式 profile 之一)
+    dump.push(84); // DeviceType 84 = Apex 4
+    dump.extend_from_slice(&[0x07, 0xce, 0x96, 0x54]); // MAC 原始 4 字节
+    dump.extend_from_slice(&[0x35, 0x68]); // 固件原始两字节
+    dump.extend_from_slice(&1_769_000_000u64.to_le_bytes());
+    dump.extend_from_slice(&790u16.to_le_bytes());
+    dump.extend_from_slice(&500u16.to_le_bytes());
+    dump.extend_from_slice(&golden_fdgprofile_v30());
+    dump.extend_from_slice(&expected_factory_led());
+    dump
+}
+
+/// 导出:从合法 dump 取出 offset 30 起、按头内 config_len 长度的
+/// config 段,即得 `.fdgprofile`(原始 blob 本身,无包装无重编码);
+/// 槽位号一并读出供 CLI 摘要使用。
+#[test]
+fn export_extracts_the_config_section_as_the_fdgprofile() {
+    let dump = hand_written_dump_v30();
+    let exported = export_fdg_from_dump(&dump).expect("合法 dump 导出必须成功");
+
+    assert_eq!(exported.fdg_bytes, golden_fdgprofile_v30());
+    assert_eq!(exported.fdg_bytes.len(), 790);
+    assert_eq!(exported.config_len, 790);
+    assert_eq!(exported.slot, 5);
 }

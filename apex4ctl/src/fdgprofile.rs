@@ -116,3 +116,66 @@ fn factory_led_blob() -> [u8; LED_BLOB_LEN] {
     .to_blob()
     .expect("出厂默认参数在文档约束内,编码必然成功")
 }
+
+/// 一次成功导出的结果。
+#[derive(Debug)]
+pub struct FdgExport {
+    /// `.fdgprofile` 文件字节(= dump 的 config 段原始字节)。
+    pub fdg_bytes: Vec<u8>,
+    /// config blob 字节数(790 = v3.0、840 = v3.1)。
+    pub config_len: usize,
+    /// dump 记录的槽位(仅用于输出摘要)。
+    pub slot: u8,
+}
+
+/// 从一份 v1 `.ap4dump` 导出 `.fdgprofile`:取出 offset 30 起、按头内
+/// `config_len` 长度的 config 段——它就是原始 blob 本身(docs/dump-format.md
+/// 的 `.fdgprofile` 兼容通路),不需要二次解析。
+pub fn export_fdg_from_dump(dump: &[u8]) -> io::Result<FdgExport> {
+    let header = parse_dump_header(dump)?;
+    Ok(FdgExport {
+        fdg_bytes: dump[DUMP_HEADER_LEN..DUMP_HEADER_LEN + header.config_len].to_vec(),
+        config_len: header.config_len,
+        slot: header.slot,
+    })
+}
+
+/// v1 dump 头部的结构化读取结果。
+struct DumpHeader {
+    slot: u8,
+    config_len: usize,
+    #[allow(dead_code)] // 校验用;取段时由调用方按 config_len 切
+    led_len: usize,
+}
+
+/// 读取并校验 v1 dump 头(docs/dump-format.md 读取端必校验项 1–3)。
+fn parse_dump_header(dump: &[u8]) -> io::Result<DumpHeader> {
+    if dump.len() < DUMP_HEADER_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "不是 .ap4dump:文件 {} 字节,连 {} 字节头部都不够",
+                dump.len(),
+                DUMP_HEADER_LEN
+            ),
+        ));
+    }
+    let u16_at = |at: usize| u16::from_le_bytes([dump[at], dump[at + 1]]) as usize;
+    let config_len = u16_at(26);
+    let led_len = u16_at(28);
+    if dump[DUMP_HEADER_LEN..].len() != config_len + led_len {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                ".ap4dump 长度不符:文件头声明 config {config_len} + LED {led_len} 字节,\
+                 实际数据段 {} 字节",
+                dump[DUMP_HEADER_LEN..].len()
+            ),
+        ));
+    }
+    Ok(DumpHeader {
+        slot: dump[10],
+        config_len,
+        led_len,
+    })
+}
