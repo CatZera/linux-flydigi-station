@@ -17,11 +17,12 @@
 | `05 F2 03` / `05 F2 02 <t>` | 睡眠时间 读/写 | 帧编码、payload 回显判别(偏移 3 前缀 `f2 03`)、读应答值解码(byte 5 = 15,推导)、CLI 读写(FakeTransport) | 待验证(工单 09):①读写方向(按 mac protocol.md L54 + SS4 L138 双源同向默认:读 03/写 02,一处标 set verified;status bar 用法材料冲突待实机裁决)②值位置 byte 5 与"分钟"单位系由观测样本推导 ③写应答形状(`r[4]=4`?)未确认,故写默认只发不等应答 ④读走 payload 对齐(0xF2 不在 byte-15 回显集合) |
 | `05 F5 01` | 模块版本 | — | 待验证 |
 | `05 EB <cfgId>`(235) | 读 config blob(790B,79 包) | parcel 解码、序号/粘包组装、包数按头推导、尾随/乱序/缺包样本、CLI 编排 | 待验证(工单 11) |
-| `05 EA`/`05 22` | 写 config blob | — | 待验证(工单 12) |
+| `05 EA <N> A0 <cfgId>`(234)/ `05 22 <10B> A0 <idx>`(34) | 写 config blob(start 14B + 79 parcel;注意参数序与 LED 写相反:N 在前、A0 标记随后、cfgId 第 5 字节) | 帧编码(金样本逐字节)、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF;混合族回显样本)、restore 全流程(diff 读→config 写→LED 写,133 帧逐字节断言)、乱序/丢失 ack 终止、槽位贯穿、门禁(--yes / 一致 no-op / 布局冲突硬拒绝)、dump→restore→dump 字节一致 | 待验证(工单 12,验收 4):真机往返 790B+500B 逐字节一致;ack 时序与 LED 同款但未见实测记录;v3.1(84 包)未在本固件出现 |
 | `05 E5 <cfgId>`(229) | 读 LED blob(500B) | 帧编码(读命令走 12B 短命令形态)、parcel 解码与组装(同 config 读路径)、dump 编排 | 待验证(工单 10/11) |
-| `05 E7 <cfgId> <N>` / `05 33 <10B> A0 <idx>` | 写 LED blob(start 14B + 50 parcel) | 帧编码、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF)、blob 布局(On/Breath/Gradient/Close/Default)、CLI 全流程与失败路径 | 待验证(工单 10) |
-| `05 50 03 <hi> <lo>` | 保存到 flash | — | 待验证(工单 12;led 断电保持依赖此命令) |
-| `05 50 05 <slot>` | 切换激活配置 | — | 待验证 |
+| `05 E7 <cfgId> <N>` / `05 33 <10B> A0 <idx>` | 写 LED blob(start 14B + 50 parcel) | 帧编码、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF)、blob 布局(On/Breath/Gradient/Close/Default)、CLI 全流程与失败路径;工单 12 起与 config 写共用传输循环(blob_write),start 帧亦按族等 | 待验证(工单 10) |
+| `05 50 02 <cfgId>` | 查随机 id(即 config blob dataVersion 225..226;payload `[80,2,hi,lo,cfg]` 在 r[3..]) | 帧编码、payload 回显判别、hi/lo 解码(r[5]/r[6])、save 编排 | 待验证(工单 12):应答形状按笔记 06 §4/MP L52 推定 |
+| `05 50 03 <hi> <lo>` | 保存到 flash(id = 随机 id + 1,BE 主机侧约定;应答 `r[5]==1` 成功) | 帧编码(id+1 算术含 u16 回绕)、r[5]==1 判定、二次确认门禁(--yes 才发字节)、断电丢失提示 | **待验证(工单 12;led/config 断电保持均依赖此命令)——实测尤其重要:①不保存时断电丢失是否如实发生 ②保存后断电重启配置保持 ③保存后 dataVersion(225..226)被固件改写(笔记 06 §3.3,再次 diff 时忽略) ④`r[5]==1` 成功判据 ⑤字节序为纯主机侧约定(固件只回显,笔记 08 #10),BE/LE 任选但需保持** |
+| `05 50 05 <slot>` | 切换激活配置 | — | 待验证(restore 后如需切换激活槽,依赖此命令;工单 12 未实现) |
 | `05 ED` | 模式切换 → XInput(触发重枚举) | — | 待验证 |
 
 记录格式(验证后追加):
@@ -54,3 +55,35 @@
   (Apex 4 无此模式);`ClickFeedback` 字节的实测行为无从对照。
 - 两者在 `apex4ctl led --help` 中不出现;若实测推翻,再加预设并补
   金样本测试。
+
+## 待实机验证(工单 12 config restore / save / 恢复出厂)
+
+手柄未插,以下各项全部待实机裁决;接缝测试(FakeTransport 脚本化
+应答)已覆盖字节级行为与门禁逻辑。
+
+- **验收 4(核心)**:`dump → restore --yes → 再 dump` 真机往返
+  790B + 500B 逐字节一致。接缝侧已钉死(同一脚本三段式);实机重点
+  是写路径 ack 时序与设备端是否有写后改写行为。
+- config 写 ack 时序:`05 EA` start 头包 ack 是否 0xFF、数据 ack 是否
+  1-based、回显是否落在 {234,231,51} 族(笔记 06 §4 实测记录来自
+  mac 项目;乱序/丢失 ack 我们选择"报错终止"而非重试,与 LED 同款)。
+- **flash 保存(尤其重要,断电丢失风险)**:restore/led 写入后不保存
+  → 断电重启后配置确实回退;执行 `config save --yes` 后断电重启保持;
+  保存动作改写 dataVersion(225..226,再次 diff 时自动忽略);应答
+  `r[5]==1` 成功判据;保存 id = 随机 id + 1 的 BE 拆字节。
+- `05 50 02 <cfgId>`(查随机 id)应答形状:payload `[80,2,hi,lo,cfg]`
+  在 r[3..] 系按笔记 06 §4/MP L52 推定;若实测形状不同,save 前的
+  id 查询需改走"读 blob 取 225..226"路线(数据同源)。
+- diff 忽略字段的实测确认:除 dataVersion 外设备是否还有写后自改的
+  字节(若有,加入忽略清单并在 dump-format.md 记录)。
+
+### 恢复出厂 = 基线回写(诚实性声明)
+
+**k2 旧方言没有文档化的"恢复出厂"wire 命令**(笔记 06 §6):两份
+协议文档均无;SS4 的 `ResetMappingConfig 4127` 是 IPC 不是设备命令;
+openflydigi 的命令 175(全槽重置)属新方言(VID 0x37D7),对 k2 未
+验证,**不得搬用**。因此 `apex4ctl config restore --factory <基线文件>`
+的语义是**基线回写**:把用户自备的出厂基线备份(首次拿到新手柄时
+`config dump` 导出)原样写回,写路径与普通 restore 完全一致,不虚
+构任何设备端命令字节。无基线文件时明确报错。待实机项:基线回写后
+再 dump 与基线一致(同验收 4)。
