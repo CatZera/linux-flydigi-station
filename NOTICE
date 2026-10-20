@@ -1,0 +1,76 @@
+NOTICE — apex4d
+
+本项目(MIT)包含来自以下第三方开源项目的移植材料。按工单逐步登记;
+每一项注明移植范围,授权原文见各项目仓库。
+
+--------------------------------------------------------------------------------
+flydigi-apex4-linux
+https://github.com/Jackwmtr/flydigi-apex4-linux    (MIT, Copyright (c) 2026 Jackwmtr)
+
+中继参考实现(Python),本仓库工单 03 起逐行对照移植。已移植:
+
+  * vendor 输入报文(report id 0x04,32 字节)的逐字节布局事实:
+    背键 M1..M4 物理左→右 = byte 7 的 bits 3,5,4,2(位序≠物理序)、
+    Home 键在 byte 8 bit 3(Consumer page,evdev 上 BTN_MODE 恒空)、
+    gyro yaw 的 int16 不连续(低 byte 18、高 byte 20)、
+    命令应答帧按 byte 15 回显判别、"刚上电先应答命令、数秒后才开始
+    流式"的容忍策略(其 docs/PROTOCOL.md 实测记载)。
+  * 中继纪律与摇杆重定中心:输出报文只转发一次、不周期重发、不设
+    看门狗(工单 06 落地);静止摇杆恰在范围中点下一格,两半分别
+    缩放使中性精确落 0x80(其 padin.py 的实测教训)。
+  * 校准 blob 中性重写规则:偏移清零、plus/minus 对改 ±half 保 span
+    (内核丢 bias 而 SDL 不丢的分歧处理)。
+
+其 DualSense 侧模块(apex4ds5/_ds5/,含 uhid.py / ds5.py / ds5_usb.py)
+按该项目自述来自 openflydigi,并携带 inputtino 归属(见下两条)。
+
+--------------------------------------------------------------------------------
+openflydigi
+https://github.com/nikitalita/openflydigi    (MIT, Copyright (c) 2026 Mikalai Kaliaha)
+
+经 flydigi-apex4-linux 携带的 _ds5 模块(MIT,同一作者)移植:
+
+  * /dev/uhid 最小绑定的结构体布局与事件应答流程(4376 字节定长事件、
+    CREATE2/INPUT2/GET_REPORT 应答、短写即错的纪律)。
+  * DualSense 输入/输出报文编解码布局(report id 0x01 各字段、hat 表、
+    触摸点 contact bit7 语义、时间戳 ⅓ µs 单位)。
+  * 289 字节报表描述符与 feature report blob(0x05 校准 / 0x09 配对 /
+    0x0B / 0x20 固件)——真机捕获字节,逐字照抄;0x09/0x0B 内的
+    蓝牙地址是占位符(公开于上游仓库),非任何真机身份。
+
+--------------------------------------------------------------------------------
+inputtino
+https://github.com/games-on-whales/inputtino    (MIT, Copyright (c) 2021-2024 Games on Whales)
+
+DualSense 输入/输出报文布局的原始出处(ps5.hpp),经上述两条链传入;
+0x09/0x0B blob 的占位蓝牙地址同样源于该项目(已公开)。
+
+    MIT License
+
+    Copyright (c) 2021-2024 Games on Whales
+    https://github.com/games-on-whales/
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+--------------------------------------------------------------------------------
+预留:space-station-mac、openflydigi(直连移植)
+命令通道与配置档工单(02 / 09–12)开始从这两个项目(MIT)移植时,
+在此按同样格式登记移植范围。
+
+flydigi-vader5(GPL-2.0)仅作架构参考,未移植任何代码,不适用上表。
