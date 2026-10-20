@@ -1,0 +1,8 @@
+[package]
+name = "apex4-protocol"
+description = "Flydigi Apex 4 vendor 协议:报表描述符识别、命令编解码、校准(共享)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
