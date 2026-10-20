@@ -4,3 +4,4 @@ pub mod discovery;
 pub mod hid;
 pub mod monitor;
 pub mod sysfs;
+pub mod uhid;
