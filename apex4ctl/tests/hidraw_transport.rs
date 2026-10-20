@@ -1,0 +1,222 @@
+//! 真实传输实现的接缝测试:不碰硬件,用"假 hidraw 集合 + 可独立双开的
+//! 假设备句柄"驱动 HidrawTransport 的完整 transact 路径——
+//! 写命令帧、输入流里扫应答、超时、帧校验、设备缺失。
+//!
+//! 传输打开节点的形态与真机一致:读侧与写侧各持一个独立打开的句柄
+//! (内核 hidraw 把每条输入 report 投递到每一个打开的文件:读侧独立
+//! 扫流,写侧只管发命令,互不阻塞)。
+
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use apex4_protocol::command::{CMD_GET_DEVICE_INFO, encode_command_frame};
+use apex4ctl::transport::{CommandTransport, HidrawTransport};
+use apex4d::arbitration::DeviceClaim;
+use apex4d::hid::{HidDevice, HidrawNode, HidrawSource};
+
+/// 接口 2(vendor 0xFFA0)真实描述符,44 字节,逐字转抄 PROTOCOL.md 附录。
+const IFACE2_VENDOR_FFA0: &[u8] = &[
+    0x06, 0xa0, 0xff, 0x09, 0x01, 0xa1, 0x01, 0x09, 0x03, 0x85, 0x04, 0x15, 0x80, 0x25, 0x7f, 0x35,
+    0x00, 0x45, 0xff, 0x75, 0x08, 0x95, 0x1f, 0x81, 0x02, 0x09, 0x05, 0x85, 0x05, 0x15, 0x80, 0x25,
+    0x7f, 0x35, 0x00, 0x45, 0xff, 0x75, 0x08, 0x95, 0x1f, 0x91, 0x02, 0xc0,
+];
+
+/// PROTOCOL.md 附录逐字转抄的真实 236 应答(底座连接)。
+const REAL_REPLY_236: [u8; 32] = [
+    0x04, 0xff, 0xf0, 0x54, 0x00, 0x07, 0xce, 0x96, 0x54, 0x35, 0x68, 0x04, 0x02, 0x00, 0x02, 0xec,
+    0x00, 0x00, 0xe3, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+/// 普通输入状态帧(byte 15 = 0x1a,不在回显集合)。
+const PLAIN_INPUT_FRAME: [u8; 32] = [
+    0x04, 0xfe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1a,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+/// 参考实现 `read_device_info` 实发的命令帧(legacy.py L142)。
+const EXPECTED_COMMAND: [u8; 12] = [0x05, 0xec, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// 假手柄:测试向 `incoming` 推帧(模拟推流与应答),设备写出的命令
+/// 记进 `written` 供断言。
+#[derive(Clone)]
+struct FakePad {
+    incoming_tx: mpsc::Sender<Vec<u8>>,
+    incoming_rx: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,
+    written: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl FakePad {
+    fn new() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            incoming_tx: tx,
+            incoming_rx: Arc::new(Mutex::new(rx)),
+            written: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// 模拟设备向输入流推一帧。
+    fn push_frame(&self, frame: &[u8]) {
+        self.incoming_tx.send(frame.to_vec()).unwrap();
+    }
+
+    /// 设备写出的全部命令帧。
+    fn written(&self) -> Vec<Vec<u8>> {
+        self.written.lock().unwrap().clone()
+    }
+}
+
+/// 一个假设备句柄:读 = 阻塞等下一帧,写 = 记录命令字节。
+/// 与内核 hidraw 一样,每次 open 得到独立的句柄。
+struct FakePadHandle {
+    pad: FakePad,
+}
+
+impl Read for FakePadHandle {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // 模拟阻塞的 hidraw 读:等到有帧为止(测试进程退出时线程随之消亡)
+        let frame = self
+            .pad
+            .incoming_rx
+            .lock()
+            .unwrap()
+            .recv()
+            .map_err(|_| io::Error::new(io::ErrorKind::NotConnected, "设备已拔出"))?;
+        let n = buf.len().min(frame.len());
+        buf[..n].copy_from_slice(&frame[..n]);
+        Ok(n)
+    }
+}
+
+impl Write for FakePadHandle {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.pad.written.lock().unwrap().push(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 假 hidraw 集合:默认一个 vendor 节点;`present=false` 模拟手柄不在。
+struct FakePadSource {
+    pad: FakePad,
+    present: bool,
+}
+
+impl HidrawSource for FakePadSource {
+    fn nodes(&self) -> Vec<HidrawNode> {
+        if !self.present {
+            return Vec::new();
+        }
+        vec![HidrawNode {
+            name: "hidraw5".to_string(),
+            dev_path: PathBuf::from("/dev/hidraw5"),
+            report_descriptor: IFACE2_VENDOR_FFA0.to_vec(),
+        }]
+    }
+
+    fn open(&self, _node: &HidrawNode) -> io::Result<Box<dyn HidDevice>> {
+        Ok(Box::new(FakePadHandle {
+            pad: self.pad.clone(),
+        }))
+    }
+}
+
+fn test_claim(tag: &str) -> DeviceClaim {
+    DeviceClaim::try_claim_at(
+        std::env::temp_dir().join(format!("apex4ctl-transport-{tag}-{}", std::process::id())),
+    )
+    .expect("测试锁文件申请必须成功")
+}
+
+#[test]
+fn transact_scans_the_input_stream_until_the_echo_matches() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+
+    // 设备行为:持续推普通输入帧,命令帧写出后夹带一条 236 应答。
+    // (真实节奏是 500–1000 Hz 的流,这里三条帧足够表达"应答混在流里")
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&REAL_REPLY_236);
+
+    let mut transport = HidrawTransport::open(&source, test_claim("scan"))
+        .expect("假设备必须被发现并打开")
+        .with_timeout(Duration::from_secs(2));
+
+    let reply = transport
+        .transact(&encode_command_frame(CMD_GET_DEVICE_INFO, &[]))
+        .expect("必须在流中等到 byte 15 回显对齐的应答");
+
+    assert_eq!(reply, REAL_REPLY_236.to_vec());
+    assert_eq!(pad.written(), vec![EXPECTED_COMMAND.to_vec()]);
+}
+
+#[test]
+fn silence_times_out_with_the_configured_deadline() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+
+    let mut transport = HidrawTransport::open(&source, test_claim("timeout"))
+        .unwrap()
+        .with_timeout(Duration::from_millis(100));
+
+    let started = std::time::Instant::now();
+    let err = transport
+        .transact(&encode_command_frame(CMD_GET_DEVICE_INFO, &[]))
+        .expect_err("设备静默必须超时报错");
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "超时必须来自注入的期限,而不是默认值"
+    );
+}
+
+#[test]
+fn malformed_command_frames_are_rejected_before_touching_the_device() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+    let mut transport = HidrawTransport::open(&source, test_claim("malformed"))
+        .unwrap()
+        .with_timeout(Duration::from_millis(200));
+
+    // 短帧、错误前缀都不允许写到设备
+    for bad in [
+        vec![0x05u8, 0xec],                               // 长度不对
+        vec![0xa5u8, 0xec, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // XInput 方言前缀
+    ] {
+        let err = transport.transact(&bad).expect_err("坏帧必须被拒绝");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+    assert!(pad.written().is_empty(), "坏帧一个字节都不该写出去");
+}
+
+#[test]
+fn absent_device_is_a_clear_not_found() {
+    let source = FakePadSource {
+        pad: FakePad::new(),
+        present: false,
+    };
+
+    let err = HidrawTransport::open(&source, test_claim("absent"))
+        .expect_err("手柄不在必须报错而不是挂起");
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    assert!(
+        err.to_string().contains("Apex 4"),
+        "错误信息要点名设备:{err}"
+    );
+}

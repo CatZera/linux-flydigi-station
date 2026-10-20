@@ -11,6 +11,7 @@ name = "apex4ctl"
 version = "0.1.0"
 dependencies = [
  "apex4-protocol",
+ "apex4d",
 ]
 
 [[package]]
