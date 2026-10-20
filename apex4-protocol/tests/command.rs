@@ -323,3 +323,37 @@ fn flash_family_constants_match_sources_verbatim() {
     assert_eq!(FLASH_SUB_RANDOM_ID, 0x02);
     assert_eq!(FLASH_SUB_SAVE, 0x03);
 }
+
+// ---------------------------------------------------------------------------
+// 写应答族判据(归一):一条命令帧是否期待写族 ack——分块写序列帧
+// (start 05 EA/05 E7 零尾、data byte 12 = A0)按族等,其余按字面回显等。
+// 传输层的应答等待与出帧校验共用这一条判据。
+// ---------------------------------------------------------------------------
+
+use apex4_protocol::blob::encode_config_write_start;
+use apex4_protocol::command::expects_write_ack;
+use apex4_protocol::led::{encode_led_parcel, encode_led_write_start};
+
+#[test]
+fn chunked_write_frames_expect_a_write_family_ack() {
+    // 两个 start(config 05 EA、LED 05 E7)与 data parcel(05 33,A0 标记)
+    let config_start = encode_config_write_start(79, 0);
+    let led_start = encode_led_write_start(0, 50);
+    let data = encode_led_parcel(4, &[0u8; 10]);
+    for frame in [&config_start[..], &led_start[..], &data[..]] {
+        assert!(expects_write_ack(frame), "{frame:02x?} 必须按写族等 ack");
+    }
+
+    // 12 字节短命令(读/信息/flash 族)按字面回显等
+    assert!(!expects_write_ack(&encode_command_frame(235, &[0])));
+    assert!(!expects_write_ack(&encode_command_frame(
+        0x50,
+        &[0x02, 0x00]
+    )));
+
+    // 零尾 + 非写族命令不是任何合法形态:data parcel 的 A0 被清零后
+    // 既不是 data 帧,也不是 start(命令字节是数据命令 33)
+    let mut broken = data;
+    broken[12] = 0;
+    assert!(!expects_write_ack(&broken), "零尾只属于 EA/E7 start");
+}

@@ -13,8 +13,13 @@ use apex4d::hid::{HidDevice, HidrawNode, HidrawSource};
 use apex4d::lifecycle::{LifecycleEvent, Session, Supervisor};
 use apex4d::uhid::{UhidBackend, UhidDevice, UhidEvent, VirtualDeviceParams};
 
+mod common;
+
+use common::{ReadScript, ReadStep, ScriptedReads};
+
 // ---------------------------------------------------------------------------
-// 假件:vendor 句柄(读脚本 + 写记录)与 uhid 后端,共享一条时间线
+// 假件:vendor 句柄(共享读脚本 + 写记录进时间线)与 uhid 后端,
+// 共享一条时间线
 // ---------------------------------------------------------------------------
 
 /// 所有可观测动作的先后记录(跨假件排序是这些测试的核心断言)。
@@ -31,42 +36,26 @@ fn hex(bytes: &[u8]) -> String {
 /// 停止帧的独立字面值(12 字节零填充 `05 0F 00 00`)。
 const STOP_FRAME: &str = "05 0f 00 00 00 00 00 00 00 00 00 00";
 
-/// 读脚本的一步。
-enum ReadStep {
-    /// 一份 vendor 报文。
-    Bytes(Vec<u8>),
-    /// 内核侧关闭(Ok(0))。
-    Eof,
-    /// 读错误(拔线的 ENODEV 等)。
-    Err(io::Error),
-}
-
-/// 假 vendor 通道:read 按脚本弹步(脚本空 = WouldBlock 静默),
+/// 假 vendor 通道:读半边挂接共享脚本(读语义见 `common::ScriptedReads`),
 /// write 全部记录进时间线。
 struct ScriptedVendor {
-    reads: Arc<Mutex<VecDeque<ReadStep>>>,
+    reads: ScriptedReads,
     timeline: Timeline,
 }
 
 impl ScriptedVendor {
-    /// 测试中途追加读步(如静默窗口后开始推流)。
-    fn push_read(&self, step: ReadStep) {
-        self.reads.lock().unwrap().push_back(step);
+    /// 挂接共享脚本与时间线(与监督者将来打开的句柄同一条流)。
+    fn new(script: ReadScript, timeline: Timeline) -> Self {
+        Self {
+            reads: ScriptedReads::new(script),
+            timeline,
+        }
     }
 }
 
 impl Read for ScriptedVendor {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self.reads.lock().unwrap().pop_front() {
-            // 脚本耗尽 = 空闲流:非阻塞句柄的常态(静默窗口也在内)
-            None => Err(io::Error::new(io::ErrorKind::WouldBlock, "无数据")),
-            Some(ReadStep::Bytes(bytes)) => {
-                buf[..bytes.len()].copy_from_slice(&bytes);
-                Ok(bytes.len())
-            }
-            Some(ReadStep::Eof) => Ok(0),
-            Some(ReadStep::Err(err)) => Err(err),
-        }
+        self.reads.read(buf)
     }
 }
 
@@ -178,7 +167,7 @@ fn vendor_node(name: &str) -> HidrawNode {
 /// open() 给监听探活,open_nonblocking() 给会话(同一读脚本)。
 struct ScriptedSource {
     node: std::cell::RefCell<Option<HidrawNode>>,
-    reads: Arc<Mutex<VecDeque<ReadStep>>>,
+    reads: ReadScript,
     timeline: Timeline,
     fail_nonblocking: std::cell::Cell<bool>,
 }
@@ -206,17 +195,17 @@ impl HidrawSource for ScriptedSource {
         if self.fail_nonblocking.get() {
             return Err(io::Error::from_raw_os_error(13));
         }
-        Ok(Box::new(ScriptedVendor {
-            reads: Arc::clone(&self.reads),
-            timeline: Arc::clone(&self.timeline),
-        }))
+        Ok(Box::new(ScriptedVendor::new(
+            self.reads.clone(),
+            Arc::clone(&self.timeline),
+        )))
     }
 }
 
 /// 一个测试世界的全部假件。
 struct World {
     timeline: Timeline,
-    reads: Arc<Mutex<VecDeque<ReadStep>>>,
+    reads: ReadScript,
     kernel_events: Arc<Mutex<VecDeque<UhidEvent>>>,
     backend: TimelineBackend,
     source: ScriptedSource,
@@ -225,12 +214,12 @@ struct World {
 impl World {
     fn new() -> Self {
         let timeline: Timeline = Arc::new(Mutex::new(Vec::new()));
-        let reads = Arc::new(Mutex::new(VecDeque::new()));
+        let reads = ReadScript::default();
         let kernel_events = Arc::new(Mutex::new(VecDeque::new()));
         Self {
             source: ScriptedSource {
                 node: std::cell::RefCell::new(None),
-                reads: Arc::clone(&reads),
+                reads: reads.clone(),
                 timeline: Arc::clone(&timeline),
                 fail_nonblocking: std::cell::Cell::new(false),
             },
@@ -247,14 +236,11 @@ impl World {
 
     /// 当前的 vendor 句柄假件(与 supervisor 将来打开的同一脚本)。
     fn vendor(&self) -> ScriptedVendor {
-        ScriptedVendor {
-            reads: Arc::clone(&self.reads),
-            timeline: Arc::clone(&self.timeline),
-        }
+        ScriptedVendor::new(self.reads.clone(), Arc::clone(&self.timeline))
     }
 
     fn push_read(&self, step: ReadStep) {
-        self.reads.lock().unwrap().push_back(step);
+        self.reads.push(step);
     }
 
     fn timeline(&self) -> Vec<String> {
@@ -615,7 +601,7 @@ fn shutdown_tears_down_the_live_session_and_goes_idle() {
         supervisor.tick(false),
         Some(LifecycleEvent::Attached { .. })
     ));
-    assert!(matches!(supervisor.tick(false), None));
+    assert!(supervisor.tick(false).is_none());
 
     assert!(matches!(
         supervisor.tick(true),

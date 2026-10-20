@@ -52,13 +52,12 @@ pub fn resolve_exec_in(
             return Ok(sibling);
         }
     }
-    if let Some(paths) = path_var {
-        if let Some(found) = std::env::split_paths(&paths)
+    if let Some(paths) = path_var
+        && let Some(found) = std::env::split_paths(&paths)
             .map(|dir| dir.join("apex4d"))
             .find(|candidate| candidate.is_file())
-        {
-            return Ok(found);
-        }
+    {
+        return Ok(found);
     }
     Err(io::Error::other(
         "找不到 apex4d 可执行文件:用 --exec <路径> 指定(它应与 apex4ctl 一起安装)",

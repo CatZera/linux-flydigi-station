@@ -7,6 +7,10 @@ use apex4_protocol::command::encode_command_frame;
 use apex4ctl::config::read_config_blob;
 use apex4ctl::transport::FakeTransport;
 
+mod common;
+
+use common::{write_ack, write_acks};
+
 /// 按笔记 06 §3 的偏移表构造一份布局忠实的 790B config blob 金样本
 /// (v3.0 头 + 随机 id + 出厂标题),期望值独立于实现。
 fn golden_config_blob() -> Vec<u8> {
@@ -68,7 +72,7 @@ fn config_blob_is_read_as_79_parcels_and_reassembled_exactly() {
 #[test]
 fn out_of_order_parcels_are_reassembled_by_index() {
     let blob = golden_config_blob();
-    let mut frames = parcel_frames(&blob, 235, 0);
+    let frames = parcel_frames(&blob, 235, 0);
     // 确定性乱序:1,3,5..77, 0,2,4..78
     let mut shuffled: Vec<Vec<u8>> = Vec::new();
     for frame in frames.iter().skip(1).step_by(2) {
@@ -483,22 +487,6 @@ use apex4_protocol::blob::{
 };
 use apex4_protocol::led::{encode_led_parcel, encode_led_write_start};
 use apex4ctl::config::{DumpFile, RestoreRequest, run_config_restore};
-
-/// 一条写 ack:echo 与序号可注入(r[15]=echo、r[3]=序号)。
-fn write_ack(echo: u8, index: u8) -> Vec<u8> {
-    let mut reply = [0u8; 32];
-    reply[0] = 0x04;
-    reply[15] = echo;
-    reply[3] = index;
-    reply.to_vec()
-}
-
-/// 一次完整写事务的 ack 流:头包 0xFF + 1..=count(1-based)。
-fn write_acks(echo: u8, count: usize) -> Vec<Vec<u8>> {
-    std::iter::once(write_ack(echo, 0xff))
-        .chain((1..=count as u8).map(|i| write_ack(echo, i)))
-        .collect()
-}
 
 /// 构造一份目标备份(直接构造 DumpFile,不经导出路径)。
 fn dump_of(config: &[u8], led: &[u8], slot: u8) -> DumpFile {
@@ -1086,7 +1074,7 @@ fn load_restore_file_reads_parses_and_resolves_the_slot() {
     let dir = std::env::temp_dir().join(format!("apex4ctl-restore-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("backup.ap4dump");
-    std::fs::write(&path, &handwritten_dump_file(&config, &led)).unwrap();
+    std::fs::write(&path, handwritten_dump_file(&config, &led)).unwrap();
 
     // 缺省槽 = 备份头内槽(0)
     let request =

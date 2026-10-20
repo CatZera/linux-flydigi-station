@@ -75,11 +75,12 @@ fn finds_the_only_ffa0_iface_among_all_four_same_id_interfaces() {
         .expect("四个同 VID:PID 接口里必须认出唯一的 FFA0 vendor 接口");
 
     assert_eq!(found.node.name, "hidraw5");
-    // "成功打开读写":句柄是活的,读、写都不返回错误
+    // "成功打开读写":句柄是活的,读、写都不返回错误(read_exact/write_all
+    // 语义:不足量同样算失败,断言比裸 read/write 更严)
     let mut handle = found.device;
     let mut buf = [0u8; 8];
-    handle.read(&mut buf).expect("打开后必须可读");
-    handle.write(&[0x05]).expect("打开后必须可写");
+    handle.read_exact(&mut buf).expect("打开后必须可读");
+    handle.write_all(&[0x05]).expect("打开后必须可写");
     assert_eq!(
         four_interfaces_of_one_pad.open_attempts.get(),
         1,

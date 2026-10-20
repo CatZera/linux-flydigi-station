@@ -269,7 +269,8 @@ pub fn encode_led_write_start(
 /// 编码一个数据 parcel 帧:`05 33 <10 B> A0 <idx>`。
 ///
 /// `index` 是 **0-based** 发送序号(参考实现 `UInt8(i)`);固件 ack 里
-/// 回的序号是 1-based,相差 1,由 [`parse_led_write_ack`] 的调用方核对。
+/// 回的序号是 1-based,相差 1,由 [`crate::command::parse_led_write_ack`]
+/// 的调用方核对。
 pub fn encode_led_parcel(
     index: u8,
     data: &[u8; LED_PARCEL_LEN],
@@ -282,21 +283,3 @@ pub fn encode_led_parcel(
     frame[13] = index;
     frame
 }
-
-/// 解码一条 LED/config 分块写 ack:返回 `r[3]` 的 parcel 序号。
-///
-/// - 头包 ack 为 `0xFF`;
-/// - 数据 parcel ack 是 **1-based** 序号(实测 2026-09-01,fw 6.8.3.0,
-///   DInput;笔记 06 §1);
-/// - 回显不属于写应答族(或不是输入帧)时返回 `None`。
-pub fn parse_led_write_ack(reply: &[u8]) -> Option<u8> {
-    let echo = crate::command::command_echo(reply)?;
-    if !crate::command::is_write_ack_echo(echo) {
-        return None;
-    }
-    Some(reply[LED_ACK_INDEX_OFFSET])
-}
-
-/// 写 ack 里 parcel 序号所在的输入帧偏移(笔记 06 §1:DInput 的 ack 在
-/// `r[3]`;对照 E5 读 parcel 的序号同样在 r[3]、数据在 r[5..14])。
-pub const LED_ACK_INDEX_OFFSET: usize = 3;
