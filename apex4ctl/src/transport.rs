@@ -11,7 +11,10 @@ use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use apex4_protocol::command::{CMD_REPORT_ID, COMMAND_FRAME_LEN, command_echo};
+use apex4_protocol::command::{
+    CMD_REPORT_ID, COMMAND_FRAME_LEN, PARCEL_FRAME_LEN, SPECIFY_CONFIG_ID, command_echo,
+    is_write_ack_echo,
+};
 use apex4d::arbitration::DeviceClaim;
 use apex4d::discovery::discover;
 use apex4d::hid::HidrawSource;
@@ -22,13 +25,26 @@ pub trait CommandTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>>;
 }
 
-/// 校验一条出帧确实是命令形态:12 字节、`05` 前缀;返回命令字节。
+/// 校验一条出帧确实是命令形态,返回命令字节。两种合法形态:
+///
+/// - 12 字节短命令:`05 <cmd> <args…>` 零填充;
+/// - 14 字节分块写序列帧:start 帧(`05 E7 <cfg> <N>` 等,尾部零填充)
+///   或 data 帧(`05 33 <10 B> A0 <idx>`,byte 12 是 A0 标记)。
 fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
-    if command.len() != COMMAND_FRAME_LEN || command[0] != CMD_REPORT_ID {
+    let valid = command[0] == CMD_REPORT_ID
+        && match command.len() {
+            COMMAND_FRAME_LEN => true,
+            PARCEL_FRAME_LEN => {
+                command[12] == SPECIFY_CONFIG_ID || (command[12] == 0 && command[13] == 0)
+            }
+            _ => false,
+        };
+    if !valid {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
-                "命令帧必须为 {COMMAND_FRAME_LEN} 字节且以 05 开头,实际 {:02x?}",
+                "命令帧必须为 {COMMAND_FRAME_LEN} 字节 05 前缀,或 {PARCEL_FRAME_LEN} 字节 \
+                 分块写序列帧(05 前缀 + A0 标记/零尾部),实际 {:02x?}",
                 command
             ),
         ));
@@ -173,6 +189,11 @@ impl CommandTransport for HidrawTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
         let cmd = validate_command_frame(command)?;
 
+        // data parcel 命令(05 33/05 22)的 ack 回显是 start 命令的 id
+        // 而不是自己的 id(LED 实测 ack 全部回 231),按写应答族等;
+        // 其余命令按字面回显等。
+        let is_data_parcel = command.len() == PARCEL_FRAME_LEN && command[12] == SPECIFY_CONFIG_ID;
+
         self.writer.write_all(command)?;
         self.writer.flush()?;
 
@@ -199,7 +220,13 @@ impl CommandTransport for HidrawTransport {
                         io::Error::new(io::ErrorKind::NotConnected, "设备输入流已关闭(手柄被拔出?)")
                     }
                 })?;
-            if command_echo(&frame) == Some(cmd) {
+            let echoed = command_echo(&frame);
+            let matches = match echoed {
+                Some(echo) if is_data_parcel => is_write_ack_echo(echo),
+                Some(echo) => echo == cmd,
+                None => false,
+            };
+            if matches {
                 return Ok(frame);
             }
             // 普通输入帧或别的命令的应答:继续等

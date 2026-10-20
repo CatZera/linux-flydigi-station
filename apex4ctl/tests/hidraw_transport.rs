@@ -220,3 +220,74 @@ fn absent_device_is_a_clear_not_found() {
         "错误信息要点名设备:{err}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// LED 分块写帧:05 33 data 帧长 14 字节,其 ack 的回显是 231(E7,
+// start 命令的 id)而不是 51——transact 必须按写应答族等应答。
+// ---------------------------------------------------------------------------
+
+use apex4_protocol::command::SPECIFY_CONFIG_ID;
+use apex4_protocol::led::{LED_PARCEL_LEN, encode_led_parcel};
+
+/// LED data 命令(05 33)的 ack 回显 231:等 {234, 231, 51} 族而不是
+/// 字面 51,普通输入帧照旧跳过。
+#[test]
+fn parcel_data_command_waits_for_the_write_ack_family() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+
+    // 设备行为:两条普通输入帧后夹带第 5 块(1-based)的写 ack
+    let mut ack = [0u8; 32];
+    ack[0] = 0x04;
+    ack[15] = 0xe7; // 回显 231,不是 51
+    ack[3] = 5;
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&ack);
+
+    let mut transport = HidrawTransport::open(&source, test_claim("parcel"))
+        .expect("假设备必须被发现并打开")
+        .with_timeout(Duration::from_secs(2));
+
+    let mut data = [0u8; LED_PARCEL_LEN];
+    data[0] = 0x00;
+    data[1] = 0x02;
+    let frame = encode_led_parcel(4, &data); // 发送侧 0-based:第 5 块
+
+    let reply = transport
+        .transact(&frame)
+        .expect("必须在流中等到写应答族的 ack");
+    assert_eq!(reply, ack.to_vec());
+    assert_eq!(pad.written(), vec![frame.to_vec()]);
+}
+
+/// 14 字节分块帧必须在 byte 0 有 05 前缀、byte 12 有 A0 标记;
+/// 形态不对的一个字节都不许写到设备。
+#[test]
+fn malformed_parcel_frames_are_rejected_before_touching_the_device() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+    let mut transport = HidrawTransport::open(&source, test_claim("parcel-malformed"))
+        .unwrap()
+        .with_timeout(Duration::from_millis(200));
+
+    let mut bad = encode_led_parcel(0, &[0u8; LED_PARCEL_LEN]);
+    bad[12] = SPECIFY_CONFIG_ID + 1; // A0 标记被破坏
+    let err = transport.transact(&bad).expect_err("坏分块帧必须被拒绝");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+    let mut bad_prefix = encode_led_parcel(0, &[0u8; LED_PARCEL_LEN]);
+    bad_prefix[0] = 0xa5; // XInput 方言前缀
+    let err = transport
+        .transact(&bad_prefix)
+        .expect_err("坏前缀必须被拒绝");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+    assert!(pad.written().is_empty(), "坏帧一个字节都不该写出去");
+}
