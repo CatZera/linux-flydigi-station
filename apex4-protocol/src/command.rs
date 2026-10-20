@@ -128,9 +128,9 @@ pub fn is_known_echo(byte: u8) -> bool {
 /// 一帧输入流数据在应答哪条命令;普通输入帧返回 `None`。
 ///
 /// 判据只有一条:byte 15 落在已知回显集合里(PROTOCOL.md "Command
-/// channel")。普通输入帧的 byte 15 是加速度计 Z 高字节,偶数帧会
-/// 碰撞进集合——这是协议固有的歧义,参考实现同样接受它;消除歧义
-/// 靠等应答超时重试,不靠二次校验。
+/// channel")。普通输入帧的 byte 15 是加速度计 Z 的低字节(Z 是
+/// bytes 15:16 的 int16 LE),偶数帧会碰撞进集合——这是协议固有的
+/// 歧义,参考实现同样接受它;消除歧义靠等应答超时重试,不靠二次校验。
 pub fn command_echo(data: &[u8]) -> Option<u8> {
     if !is_input_report(data) {
         return None;
