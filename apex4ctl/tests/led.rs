@@ -230,3 +230,117 @@ fn slot_out_of_range_is_rejected_before_any_frame() {
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     assert!(fake.sent().is_empty(), "一帧都不该发");
 }
+
+// ---------------------------------------------------------------------------
+// CLI 解析:预设/颜色/选项。断电保持语义必须在帮助里说清(工单 10)。
+// ---------------------------------------------------------------------------
+
+use apex4ctl::led::{led_usage, parse_led_args};
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn parses_each_preset_with_its_colour_rules() {
+    // on <颜色>:常色
+    let request = parse_led_args(&args(&["on", "#ff0000", "--brightness", "80"])).unwrap();
+    assert_eq!(request.effect.mode, LedMode::On);
+    assert_eq!(request.effect.colors, vec![Rgb::from_percent(100, 0, 0)]);
+    assert_eq!(request.effect.brightness, 80);
+    assert_eq!(request.effect.speed, 50, "speed 缺省 50(出厂观测值)");
+    assert_eq!(request.slot, 0, "槽缺省 0");
+
+    // breath:1–5 色,支持不带 # 的写法
+    let request = parse_led_args(&args(&["breath", "7f7f7f", "--speed", "20"])).unwrap();
+    assert_eq!(request.effect.mode, LedMode::Breath);
+    assert_eq!(request.effect.colors, vec![Rgb::from_percent(49, 49, 49)]);
+    assert_eq!(request.effect.speed, 20);
+
+    // gradient:2–5 色
+    let request = parse_led_args(&args(&[
+        "gradient", "#ff0000", "#00ff00", "#0000ff", "--slot", "2",
+    ]))
+    .unwrap();
+    assert_eq!(request.effect.mode, LedMode::Gradient);
+    assert_eq!(request.effect.colors.len(), 3);
+    assert_eq!(request.slot, 2);
+
+    // off / default:不带颜色
+    for preset in ["off", "default"] {
+        let request = parse_led_args(&args(&[preset])).unwrap();
+        assert!(request.effect.colors.is_empty(), "{preset} 不带颜色");
+    }
+    assert_eq!(
+        parse_led_args(&args(&["off"])).unwrap().effect.mode,
+        LedMode::Close
+    );
+    assert_eq!(
+        parse_led_args(&args(&["default"])).unwrap().effect.mode,
+        LedMode::Default
+    );
+
+    // rainbow:渐变 5 色的糖(红黄绿青蓝),布局规则同 gradient
+    let request = parse_led_args(&args(&["rainbow", "--brightness", "100"])).unwrap();
+    assert_eq!(request.effect.mode, LedMode::Gradient);
+    assert_eq!(
+        request.effect.colors,
+        vec![
+            Rgb::from_percent(100, 0, 0),
+            Rgb::from_percent(100, 100, 0),
+            Rgb::from_percent(0, 100, 0),
+            Rgb::from_percent(0, 100, 100),
+            Rgb::from_percent(0, 0, 100),
+        ]
+    );
+    assert_eq!(request.effect.brightness, 100);
+}
+
+#[test]
+fn bad_arguments_are_rejected_with_clear_messages() {
+    let cases: &[(&[&str], &str)] = &[
+        (&[], "预设"),
+        (&["disco"], "未知预设"),
+        (&["on"], "on 需要 1 个颜色"),
+        (&["on", "#ff0000", "#00ff00"], "需要 1 个颜色"),
+        (&["on", "zzzzzz"], "颜色"),
+        (&["on", "ff00"], "颜色"),
+        (&["gradient", "#ff0000"], "gradient 需要 2–5 个颜色"),
+        (&["off", "#ff0000"], "off 不接受颜色"),
+        (&["--speed", "101", "off"], "speed 必须在 0–100"),
+        (&["off", "--speed"], "缺少参数值"),
+        (&["off", "--slot", "4"], "必须在 0–3"),
+        (&["off", "--disco"], "未知选项"),
+    ];
+    for (argv, expected_fragment) in cases {
+        let err = parse_led_args(&args(argv)).expect_err(&format!("{argv:?} 必须被拒绝"));
+        assert!(
+            err.contains(expected_fragment),
+            "{argv:?} 的报错 {err:?} 应包含 {expected_fragment:?}"
+        );
+    }
+}
+
+/// 帮助文案:预设清单 + 断电保持语义(立即生效但断电丢失,持久化走
+/// flash 保存/工单 12 衔接)。不提供 Flow/Feedback——布局文档不足以
+/// 支撑(k2 把 Flow 播成 Breath、Feedback 属 Vader 4),帮助里不出现。
+#[test]
+fn usage_documents_presets_and_the_persistence_semantics() {
+    let usage = led_usage();
+    for preset in ["on", "breath", "gradient", "rainbow", "off", "default"] {
+        assert!(
+            usage.contains(preset),
+            "帮助必须列出预设 {preset}:\n{usage}"
+        );
+    }
+    assert!(usage.contains("断电"), "帮助必须说清断电语义:\n{usage}");
+    assert!(
+        usage.contains("flash"),
+        "帮助必须指出持久化路径(flash 保存):\n{usage}"
+    );
+    assert!(
+        !usage.contains("flow"),
+        "Flow 预设不存在,帮助里也不该有:\n{usage}"
+    );
+    assert!(!usage.contains("feedback"), "Feedback 预设不存在:\n{usage}");
+}
