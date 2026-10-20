@@ -7,3 +7,4 @@ license.workspace = true
 
 [dependencies]
 apex4-protocol = { path = "../apex4-protocol" }
+libc = "0.2.191"

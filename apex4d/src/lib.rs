@@ -6,3 +6,4 @@ pub mod monitor;
 pub mod relay;
 pub mod sysfs;
 pub mod uhid;
+pub mod uhid_dev;
