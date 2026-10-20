@@ -84,6 +84,23 @@ impl Relay {
     pub fn destroy(&mut self) {
         let _ = self.device.destroy();
     }
+
+    /// 排空一拍非阻塞 vendor 读:把当前可读的帧全部中继。
+    ///
+    /// 返回 `true` 表示会话应继续(读尽 = `WouldBlock`,1000 Hz 流的
+    /// 常态);`false` 表示读端关闭(`Ok(0)`),会话结束;真实读错误
+    /// (拔线后的 `ENODEV` 等)原样上抛由调用方结束会话。
+    pub fn drain_vendor(&mut self, reader: &mut dyn io::Read) -> io::Result<bool> {
+        let mut buf = [0u8; 64]; // hidraw 单次 read 恰一份报文,64 字节足够
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => return Ok(false),
+                Ok(n) => self.handle_vendor(&buf[..n])?,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(true),
+                Err(err) => return Err(err),
+            }
+        }
+    }
 }
 
 /// 把一帧 vendor 输入映射进 DualSense 状态。

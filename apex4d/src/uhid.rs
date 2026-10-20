@@ -46,6 +46,7 @@ pub enum UhidEvent {
     Close,
     /// 游戏/驱动写来的输出报文(震动/自适应扳机,工单 06 消费)。
     Output {
+        rtype: u8,
         data: Vec<u8>,
     },
     /// 内核要读 feature report;**必须应答**否则读方永久阻塞,
@@ -68,13 +69,12 @@ pub enum UhidEvent {
 mod offsets {
     // create2: name@4 phys@132 uniq@196 rd_size@260 bus@262
     //          vendor@264 product@268 version@272 country@276 rd_data@280
+    // (version/country 恒 0,零填充即值,无需写偏移)
     pub const CREATE2_NAME: usize = 4;
     pub const CREATE2_RD_SIZE: usize = 260;
     pub const CREATE2_BUS: usize = 262;
     pub const CREATE2_VENDOR: usize = 264;
     pub const CREATE2_PRODUCT: usize = 268;
-    pub const CREATE2_VERSION: usize = 272;
-    pub const CREATE2_COUNTRY: usize = 276;
     pub const CREATE2_RD_DATA: usize = 280;
     // input2: size@4 data@6
     pub const INPUT2_SIZE: usize = 4;
@@ -177,6 +177,7 @@ pub fn parse_event(buf: &[u8]) -> Option<UhidEvent> {
             let size = u16at(offsets::OUTPUT_SIZE) as usize;
             let size = size.min(UHID_DATA_MAX);
             Some(UhidEvent::Output {
+                rtype: buf[offsets::OUTPUT_RTYPE],
                 data: buf[offsets::OUTPUT_DATA..offsets::OUTPUT_DATA + size].to_vec(),
             })
         }

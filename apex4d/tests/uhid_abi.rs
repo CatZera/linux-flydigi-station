@@ -73,6 +73,7 @@ fn parse_event_decodes_kernel_to_userspace_events() {
     assert_eq!(
         parse_event(&buf),
         Some(UhidEvent::Output {
+            rtype: 1,
             data: vec![0x02, 0x01, 0x40],
         })
     );
