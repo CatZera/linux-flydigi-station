@@ -135,7 +135,7 @@ impl HidrawTransport {
         std::thread::Builder::new()
             .name("apex4ctl-hidraw-reader".into())
             .spawn(move || pump_frames(reader, frames_tx))
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+            .map_err(io::Error::other)?;
 
         Ok(Self {
             writer: found.device,
