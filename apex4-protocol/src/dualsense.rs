@@ -171,6 +171,26 @@ fn output_base(data: &[u8]) -> Option<usize> {
     }
 }
 
+/// 这份输出报文是不是 Steam 式的"停止报文"。
+///
+/// 正常停止带电机有效位 + 双电平为零,[`parse_rumble`] 本来就能看见;
+/// Steam 发的是另一种:**完全无有效位**(flag0=0、flag1=0)**且双电机
+/// 为零**。按字面读它是"无信息",最后一档电平就会永远留着——这是参考
+/// 实现实测"震动比 Steam、手柄关机、重连都活得久"的根因。带其他有效位
+/// (lightbar、mic LED)而电机为零的报告**不是**停止:那是长震动中段的
+/// 合法更新,误判会把效果拦腰砍断。
+pub fn is_rumble_stop(data: &[u8]) -> bool {
+    let Some(base) = output_base(data) else {
+        return false;
+    };
+    if data.len() < base + 4 {
+        return false;
+    }
+    let (flag0, flag1) = (data[base], data[base + 1]);
+    let motors = data[base + 2] != 0 || data[base + 3] != 0;
+    flag0 == 0 && flag1 == 0 && !motors
+}
+
 // ---------------------------------------------------------------------------
 // 输入报文(report id 0x01,64 字节)
 // ---------------------------------------------------------------------------
