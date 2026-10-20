@@ -8,4 +8,5 @@
 pub mod command;
 pub mod discovery;
 pub mod dualsense;
+pub mod led;
 pub mod vendor_input;

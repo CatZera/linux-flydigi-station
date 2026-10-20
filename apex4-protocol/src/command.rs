@@ -13,6 +13,22 @@ pub const CMD_REPORT_ID: u8 = 0x05;
 /// 命令帧总长:12 字节,不足零填充。
 pub const COMMAND_FRAME_LEN: usize = 12;
 
+/// 分块写帧总长:14 字节(`05 <cmd> <10 B 数据> A0 <idx>` 或 start 帧
+/// 零填充到同长;参考实现 Framing.swift `DInput.writeParcels`)。
+pub const PARCEL_FRAME_LEN: usize = 14;
+
+/// 分块帧里的"指定配置槽"标记字节。
+pub const SPECIFY_CONFIG_ID: u8 = 0xa0;
+
+/// 读 LED blob 命令(`05 E5 <cfgId>`,229)。
+pub const CMD_READ_LED_BLOB: u8 = 229;
+
+/// 写 LED blob start 命令(`05 E7 <cfgId> <N>`,231)。
+pub const CMD_WRITE_LED_START: u8 = 231;
+
+/// 写 LED blob 数据命令(`05 33 <10 B> A0 <idx>`,51)。
+pub const CMD_WRITE_LED_DATA: u8 = 51;
+
 /// 输入流 report id(`04` 系,命令应答也住在这里)。
 pub const INPUT_REPORT_ID: u8 = 0x04;
 
@@ -145,6 +161,14 @@ pub fn is_input_report(data: &[u8]) -> bool {
 /// (legacy.py L169,实测所得)。
 pub fn is_known_echo(byte: u8) -> bool {
     matches!(byte, 236 | 235 | 234 | 231 | 229 | 51 | 17)
+}
+
+/// byte 是否属于**写应答族** `{234, 231, 51}`(`05 EA`/`05 E7`/`05 33`
+/// 的 ack 回显标签;笔记 06 §4,DInput 实测)。config 与 LED 的分块写
+/// 共用这一族:LED 的 start/data ack 实测都回 231,config 的 ack
+/// 实测落在族内。读应答(229/235)与设备信息(236)都不在族里。
+pub fn is_write_ack_echo(byte: u8) -> bool {
+    matches!(byte, 234 | 231 | 51)
 }
 
 /// 一帧输入流数据在应答哪条命令;普通输入帧返回 `None`。
