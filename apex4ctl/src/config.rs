@@ -165,6 +165,10 @@ pub struct ConfigDump {
     pub file_bytes: Vec<u8>,
     /// 建议文件名(含槽号与时间戳,不覆盖旧备份)。
     pub file_name: String,
+    /// config blob 字节数(790 = v3.0、840 = v3.1)。
+    pub config_len: usize,
+    /// LED blob 字节数(V2.0 固定 500)。
+    pub led_len: usize,
 }
 
 /// 执行 `config dump`:读设备信息(元数据)、config blob、LED blob,
@@ -188,6 +192,8 @@ pub fn run_config_dump(
     Ok(ConfigDump {
         file_bytes,
         file_name,
+        config_len: config.len(),
+        led_len: led.len(),
     })
 }
 

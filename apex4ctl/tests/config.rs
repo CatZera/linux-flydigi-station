@@ -242,6 +242,8 @@ fn dump_file_matches_the_documented_layout_byte_for_byte() {
     assert_eq!(dump.file_bytes.len(), 30 + 790 + 500);
     assert_eq!(&dump.file_bytes[30..820], &config[..]);
     assert_eq!(&dump.file_bytes[820..], &led[..]);
+    assert_eq!(dump.config_len, 790);
+    assert_eq!(dump.led_len, 500);
 
     // 命令序:info → config → LED(config 先读,避开"LED 读后同 id
     // config 读返回上一次"的陷阱)
