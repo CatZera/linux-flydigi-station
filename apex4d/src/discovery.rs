@@ -48,7 +48,10 @@ pub fn discover(source: &dyn HidrawSource) -> Option<DiscoveredDevice> {
 /// 节点排序键:先按 `hidraw` 后缀的数值(hidraw2 < hidraw10),
 /// 无数值的名字按字典序垫底。保证多设备时选择确定、跨运行一致。
 fn node_order_key(name: &str) -> (u32, &str) {
-    match name.strip_prefix("hidraw").and_then(|n| n.parse::<u32>().ok()) {
+    match name
+        .strip_prefix("hidraw")
+        .and_then(|n| n.parse::<u32>().ok())
+    {
         Some(number) => (number, name),
         None => (u32::MAX, name),
     }
