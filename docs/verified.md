@@ -52,6 +52,29 @@
   确认过)。实机在游戏里翻转 `ImuConfig::roll_sign` 对照,若默认
   反了,改默认值并更新守卫测试的"默认值"断言(常数本身不动)。
 
+## 待实机验证 / 待定(工单 08 安装与 SDL 隐身)
+
+手柄未插,以下各项全部待实机裁决;离线覆盖已在接缝测试固定:
+udev 规则金样本(编号 72 < 73、uaccess 三条授权行:物理 hidraw
+04b4:2412、/dev/uhid、虚拟 DS 子设备 054c/0ce6|0df2)+ `udevadm
+verify` 真实语法校验;服务单元金样本(ExecStart 替换、Restart=always、
+WantedBy=default.target)+ `systemd-analyze verify`;environment.d
+双拼写(SDL_JOYSTICK / SDL_GAMECONTROLLER_IGNORE_DEVICES=
+0x04b4/0x2412)与 ensure_hidden/ensure_visible 文件行为;安装落位与
+重装幂等;`--no-hide` 参数解析。
+
+- 安装规则后非 root 运行守护进程:hidraw 读写与 /dev/uhid 打开不再
+  EACCES(装完 root 两步后以普通用户跑 `apex4d` 冒烟,或看服务日志)。
+- USB 有线插入 → 用户服务自动创建虚拟 DualSense Edge → Steam 识别
+  (spec 验收 1 的部署链路):`journalctl --user -u apex4d -f` 观察会话
+  建立,Steam 控制器列表出现虚拟手柄。
+- `udevadm trigger --subsystem-match=misc` 的即时生效语义:不重启
+  机器,装完规则后 /dev/uhid 权限立即带 ACL(uaccess 命中)。
+- SDL2 与 SDL3 游戏默认只看到虚拟手柄(无双重输入):重启 Steam 后
+  设备列表/游戏内验证。
+- `--no-hide` 调试路径:`apex4d --no-hide` 启动一次 → 重启 Steam →
+  物理手柄重新可见;恢复隐身 = 重启服务(默认启动自愈写回 hint)。
+
 ## 待实机验证 / 待定(工单 10 灯效)
 
 手柄未插,以下各项全部待实机裁决;接缝测试已覆盖字节级行为。
