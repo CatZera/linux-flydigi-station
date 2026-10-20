@@ -4,8 +4,9 @@
 //! `apex4ds5/legacy.py`(参考实现)与笔记 02;样例逐字节转抄,不得改写。
 
 use apex4_protocol::command::{
-    CMD_GET_DEVICE_INFO, CMD_REPORT_ID, COMMAND_FRAME_LEN, ECHO_OFFSET, command_echo,
-    encode_command_frame, is_known_echo,
+    BATTERY_CHARGING, BATTERY_MAX_LEVEL, CMD_GET_DEVICE_INFO, CMD_REPORT_ID, COMMAND_FRAME_LEN,
+    DEVICE_TYPE_APEX4, ECHO_OFFSET, command_echo, encode_command_frame, is_known_echo,
+    parse_device_info,
 };
 
 /// PROTOCOL.md 附录逐字转抄的一条真实 236 应答(底座连接,截断处补零
@@ -96,4 +97,80 @@ fn constants_match_reference_verbatim() {
     assert_eq!(CMD_GET_DEVICE_INFO, 236);
     assert_eq!(COMMAND_FRAME_LEN, 12);
     assert_eq!(ECHO_OFFSET, 15);
+}
+
+/// 金样本:PROTOCOL.md 附录逐字注解的真实 236 应答,全部字段按表解码。
+///
+/// ```text
+/// 04 ff f0 54 00 07 ce 96 54 35 68 04 02 00 02 ec
+///       ^^ ^^    ^^^^^^^^^^^ ^^ ^^ ^^ ^^ ^^ ^^ ^^
+///       |  |     MAC         fw    |  |  |  |  echo 0xEC
+///       |  DeviceType 84      |    |  |  |  motion 2
+///       |                     |    |  |  connection 0 = dongle
+///       |                     |    |  CPU 2 = wch ch573
+///       |                     |    battery 4 of 5
+/// ```
+#[test]
+fn parses_every_field_of_the_recorded_reply() {
+    let info = parse_device_info(&REAL_REPLY_236).expect("金样本应答必须解析成功");
+
+    assert_eq!(info.device_type, 84);
+    assert_eq!(info.mac, [0x07, 0xce, 0x96, 0x54]);
+    assert_eq!(info.firmware, [0x35, 0x68]);
+    assert_eq!(info.battery_level, 4);
+    assert_eq!(info.cpu_type, 2);
+    assert_eq!(info.connection, 0);
+    assert_eq!(info.motion_sensor_type, 2);
+}
+
+/// 固件两字节按 nibble 展开为 H2.H1.L2.L1,先读 byte 10 再读 byte 9
+/// (参考实现返回 `(data[10], data[9])`;版本格式出处 SS4 分析 §6)。
+/// 样例 bytes 9,10 = 35 68 → 6.8.3.5(与 SS4 实测的 6.8.3.x 系列吻合)。
+#[test]
+fn firmware_decodes_as_nibbles_high_byte_first() {
+    let info = parse_device_info(&REAL_REPLY_236).unwrap();
+    assert_eq!(info.firmware_version(), "6.8.3.5");
+}
+
+/// 电量是等级不是百分比:0..5 共 5 级,6 是"充电中"哨兵。
+/// 当百分比读会得到"4% 挂一整晚"而手柄屏显几乎满电
+/// (PROTOCOL.md L157–L159,flydigictl issue #5 的根因)。
+#[test]
+fn battery_is_a_level_with_charging_sentinel() {
+    let info = parse_device_info(&REAL_REPLY_236).unwrap();
+    assert_eq!(info.battery_level, 4);
+    assert!(!info.battery_charging());
+
+    let mut charging = REAL_REPLY_236;
+    charging[11] = BATTERY_CHARGING;
+    let info = parse_device_info(&charging).unwrap();
+    assert!(info.battery_charging());
+    assert_eq!(info.battery_level, 6, "充电哨兵原样保留,不换算");
+}
+
+/// 回显不是 236 的帧不是设备信息应答;短帧一概拒绝。
+#[test]
+fn non_device_info_frames_are_rejected() {
+    assert_eq!(parse_device_info(&PLAIN_INPUT_FRAME), None);
+    assert_eq!(parse_device_info(&REAL_REPLY_236[..31]), None);
+    assert_eq!(parse_device_info(&[]), None);
+}
+
+/// 照抄守卫:语义常量与参考实现逐字一致(legacy.py L40–L45、L176–L177)。
+#[test]
+fn semantic_constants_match_reference_verbatim() {
+    assert_eq!(DEVICE_TYPE_APEX4, 84);
+    assert_eq!(BATTERY_MAX_LEVEL, 5);
+    assert_eq!(BATTERY_CHARGING, 6);
+}
+
+/// 连接类型语义(有线=1、底座=0)来自"一根 USB 线推翻邻字节"的实测
+/// (PROTOCOL.md L161–L164):byte 13 在插线后变 1,byte 14 恒为 2。
+#[test]
+fn connection_byte_semantics_survive_a_cable() {
+    let mut wired = REAL_REPLY_236;
+    wired[13] = 1; // 插上 USB 线后唯一变化的字节
+    let info = parse_device_info(&wired).unwrap();
+    assert_eq!(info.connection, 1);
+    assert_eq!(info.motion_sensor_type, 2, "byte 14 不随连接方式变化");
 }

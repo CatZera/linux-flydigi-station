@@ -25,6 +25,78 @@ pub const ECHO_OFFSET: usize = 15;
 /// 设备信息命令(236 = `0xEC`)。
 pub const CMD_GET_DEVICE_INFO: u8 = 236;
 
+/// DeviceType 84 = Apex 4。
+pub const DEVICE_TYPE_APEX4: u8 = 84;
+
+/// 电量满级:0..5 共 5 级(是等级,不是百分比)。
+pub const BATTERY_MAX_LEVEL: u8 = 5;
+
+/// 电量"充电中"哨兵值。
+pub const BATTERY_CHARGING: u8 = 6;
+
+/// 一条 236 应答解码出的设备信息。
+///
+/// 字段偏移照抄 PROTOCOL.md "Device info reply" 表(逐字段实测):
+/// byte 3 DeviceType、5–8 MAC、9/10 固件、11 电量、12 CPU、
+/// 13 连接类型、14 运动传感器型号。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceInfo {
+    /// 84 = Apex 4(`DEVICE_TYPE_APEX4`)。
+    pub device_type: u8,
+    /// 应答 bytes 5–8。只有 4 字节——参考实现原样打印 `hex(":")`,
+    /// 本协议就这么多(见 legacy.py `parse_device_info`)。
+    pub mac: [u8; 4],
+    /// 固件原始两字节 `[r[9], r[10]]`,展示用 [`Self::firmware_version`]。
+    pub firmware: [u8; 2],
+    /// 电量等级 0..5;6 = 充电中(不是百分比)。
+    pub battery_level: u8,
+    /// CPU 型号,2 = `wch ch573`(本机实测值)。
+    pub cpu_type: u8,
+    /// 连接类型:0 = 2.4G 底座,1 = 有线。
+    pub connection: u8,
+    /// 运动传感器型号(本机为 2)。
+    pub motion_sensor_type: u8,
+}
+
+impl DeviceInfo {
+    /// 这台设备是不是 Apex 4。
+    pub fn is_apex4(&self) -> bool {
+        self.device_type == DEVICE_TYPE_APEX4
+    }
+
+    /// 电量是否为"充电中"哨兵。
+    pub fn battery_charging(&self) -> bool {
+        self.battery_level == BATTERY_CHARGING
+    }
+
+    /// 固件版本串:两字节按 nibble 展开为 `H2.H1.L2.L1`,先读 byte 10
+    /// 再读 byte 9(参考实现 `(data[10], data[9])`;格式出处 SS4 分析 §6
+    /// "Version format everywhere is 4 nibbles H2.H1.L2.L1 from two bytes")。
+    pub fn firmware_version(&self) -> String {
+        let [lo, hi] = self.firmware;
+        format!("{}.{}.{}.{}", hi >> 4, hi & 0x0f, lo >> 4, lo & 0x0f)
+    }
+}
+
+/// 解码一条 236(设备信息)应答。
+///
+/// `reply` 是完整输入帧(report id `0x04` 计为偏移 0)。回显不是 236、
+/// 或帧形态不对时返回 `None`。
+pub fn parse_device_info(reply: &[u8]) -> Option<DeviceInfo> {
+    if !is_input_report(reply) || reply[ECHO_OFFSET] != CMD_GET_DEVICE_INFO {
+        return None;
+    }
+    Some(DeviceInfo {
+        device_type: reply[3],
+        mac: [reply[5], reply[6], reply[7], reply[8]],
+        firmware: [reply[9], reply[10]],
+        battery_level: reply[11],
+        cpu_type: reply[12],
+        connection: reply[13],
+        motion_sensor_type: reply[14],
+    })
+}
+
 /// 编码一条命令帧:`[0x05, cmd, args...]` 零填充至 12 字节。
 ///
 /// `args` 超过 10 字节时截断(协议帧没有更长的形态,调用方协议错误
