@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use apex4_protocol::command::{
     CMD_REPORT_ID, COMMAND_FRAME_LEN, PARCEL_FRAME_LEN, SPECIFY_CONFIG_ID, command_echo,
-    is_write_ack_echo,
+    is_payload_echo, is_write_ack_echo,
 };
 use apex4d::arbitration::DeviceClaim;
 use apex4d::discovery::discover;
@@ -22,7 +22,24 @@ use apex4d::hid::HidrawSource;
 /// 一条 vendor 命令的传输通道。
 pub trait CommandTransport {
     /// 发送一条已编码的命令帧(12 字节,`05` 前缀),返回设备应答原始字节。
+    ///
+    /// 应答以输入流 byte 15 的命令回显对齐(命令 id 在参考实现的回显
+    /// 集合 `(EC,EB,EA,E7,E5,33,11)` 内时使用)。
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>>;
+
+    /// 只写不等回显:发一条命令帧后立即返回。
+    ///
+    /// 给不回显的命令用——典型是 `05 0F` 震动(参考实现 fire-and-forget,
+    /// 0x0F 不在回显集合里,走 [`Self::transact`] 只会白等超时)。写入
+    /// 失败(设备拔出等)照常报错。
+    fn send(&mut self, command: &[u8]) -> io::Result<()>;
+
+    /// 发命令并等一条 payload 回显在**偏移 3** 的应答(F2 族)。
+    ///
+    /// 这些命令的应答不走 byte-15 回显(0xF2 不在集合里),以帧偏移 3
+    /// 起与 `echo` 前缀逐字节相等判别(如睡眠时间读的 `[0xF2, 0x03]`)。
+    /// 返回匹配的整帧,其余输入流帧在期限内照常跳过。
+    fn transact_payload_echo(&mut self, command: &[u8], echo: &[u8]) -> io::Result<Vec<u8>>;
 }
 
 /// 校验一条出帧确实是命令形态,返回命令字节。两种合法形态:
@@ -85,6 +102,25 @@ impl CommandTransport for FakeTransport {
         self.replies
             .pop_front()
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "假传输层:应答已耗尽(设备静默)"))
+    }
+
+    fn send(&mut self, command: &[u8]) -> io::Result<()> {
+        self.sent_frames.push(command.to_vec());
+        Ok(())
+    }
+
+    fn transact_payload_echo(&mut self, command: &[u8], echo: &[u8]) -> io::Result<Vec<u8>> {
+        self.sent_frames.push(command.to_vec());
+        // 与真实传输同语义:跳过不匹配的帧,等到第一条 payload 回显匹配
+        while let Some(reply) = self.replies.pop_front() {
+            if is_payload_echo(&reply, echo) {
+                return Ok(reply);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "假传输层:没有 payload 回显匹配的应答(设备静默)",
+        ))
     }
 }
 
@@ -187,25 +223,55 @@ fn pump_frames(mut reader: Box<dyn apex4d::hid::HidDevice>, frames_tx: mpsc::Sen
 
 impl CommandTransport for HidrawTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
-        let cmd = validate_command_frame(command)?;
-
         // data parcel 命令(05 33/05 22)的 ack 回显是 start 命令的 id
         // 而不是自己的 id(LED 实测 ack 全部回 231),按写应答族等;
         // 其余命令按字面回显等。
         let is_data_parcel = command.len() == PARCEL_FRAME_LEN && command[12] == SPECIFY_CONFIG_ID;
+        let cmd = self.write_command(command)?;
+        self.wait_for_reply(&format!("命令 {cmd:#04x}"), move |frame| {
+            match command_echo(frame) {
+                Some(echo) if is_data_parcel => is_write_ack_echo(echo),
+                Some(echo) => echo == cmd,
+                None => false,
+            }
+        })
+    }
 
+    fn send(&mut self, command: &[u8]) -> io::Result<()> {
+        self.write_command(command).map(|_| ())
+    }
+
+    fn transact_payload_echo(&mut self, command: &[u8], echo: &[u8]) -> io::Result<Vec<u8>> {
+        self.write_command(command)?;
+        self.wait_for_reply(&format!("payload 回显 {echo:02x?}"), |frame| {
+            is_payload_echo(frame, echo)
+        })
+    }
+}
+
+impl HidrawTransport {
+    /// 校验并写出一条命令帧,返回命令字节。
+    fn write_command(&mut self, command: &[u8]) -> io::Result<u8> {
+        let cmd = validate_command_frame(command)?;
         self.writer.write_all(command)?;
         self.writer.flush()?;
+        Ok(cmd)
+    }
 
-        // 应答混在输入流里:在期限内逐帧扫描,直到 byte 15 的命令
-        // 回显与所发命令对齐为止;普通输入帧一律跳过。
+    /// 在应答期限内逐帧扫描输入流,直到某帧被 `matches` 判为应答;
+    /// 其余帧(普通输入流、别的命令的应答)一律跳过。
+    fn wait_for_reply(
+        &mut self,
+        what: &str,
+        matches: impl Fn(&[u8]) -> bool,
+    ) -> io::Result<Vec<u8>> {
         let deadline = Instant::now() + self.timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    format!("设备在 {:?} 内未应答命令 {cmd:#04x}", self.timeout),
+                    format!("设备在 {:?} 内未应答({what})", self.timeout),
                 ));
             }
             let frame = self
@@ -214,19 +280,13 @@ impl CommandTransport for HidrawTransport {
                 .map_err(|e| match e {
                     mpsc::RecvTimeoutError::Timeout => io::Error::new(
                         io::ErrorKind::TimedOut,
-                        format!("设备在 {:?} 内未应答命令 {cmd:#04x}", self.timeout),
+                        format!("设备在 {:?} 内未应答({what})", self.timeout),
                     ),
                     mpsc::RecvTimeoutError::Disconnected => {
                         io::Error::new(io::ErrorKind::NotConnected, "设备输入流已关闭(手柄被拔出?)")
                     }
                 })?;
-            let echoed = command_echo(&frame);
-            let matches = match echoed {
-                Some(echo) if is_data_parcel => is_write_ack_echo(echo),
-                Some(echo) => echo == cmd,
-                None => false,
-            };
-            if matches {
+            if matches(&frame) {
                 return Ok(frame);
             }
             // 普通输入帧或别的命令的应答:继续等
