@@ -4,6 +4,7 @@
 pub mod arbitration;
 pub mod discovery;
 pub mod hid;
+pub mod lifecycle;
 pub mod monitor;
 pub mod relay;
 pub mod sysfs;

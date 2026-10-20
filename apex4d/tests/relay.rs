@@ -540,7 +540,7 @@ fn steam_stop_report_forwards_a_stop_and_unchanged_levels_are_not_rewritten() {
     let mut relay = Relay::new(&backend).unwrap();
     let mut vendor = RecordingVendor::default();
 
-    let mut push = |backend: &FakeUhidBackend, data: Vec<u8>| {
+    let push = |backend: &FakeUhidBackend, data: Vec<u8>| {
         backend.push_event(UhidEvent::Output { rtype: 1, data });
     };
 
@@ -566,6 +566,64 @@ fn steam_stop_report_forwards_a_stop_and_unchanged_levels_are_not_rewritten() {
             vec![0x05, 0x0F, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0],
         ],
         "起震一次、停止一次;同电平与 lightbar-only 更新不产生写"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 会话收尾(工单 07):结束 = 无条件补一帧 05 0F 00 00 + 电平记忆复位
+// ---------------------------------------------------------------------------
+
+#[test]
+fn stop_rumble_writes_a_zero_haptic_frame_and_resets_the_level_memory() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+    let mut vendor = RecordingVendor::default();
+
+    // 游戏起震:(左 0x64, 右 0xC8)
+    backend.push_event(UhidEvent::Output {
+        rtype: 1,
+        data: ds_output(0x01, 0, 0xC8, 0x64),
+    });
+    relay.pump_uhid(&mut vendor).unwrap();
+    assert_eq!(vendor.frames.len(), 1);
+
+    // 会话结束(拔线/SIGTERM):必须补一帧 05 0F 00 00——手柄会保持
+    // 最后收到的电平,没有这一帧震动就活得比会话久
+    relay.stop_rumble(&mut vendor).unwrap();
+    assert_eq!(
+        vendor.frames[1],
+        vec![0x05, 0x0F, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0],
+        "结束帧 = 12 字节零填充 05 0F 00 00"
+    );
+
+    // 电平记忆已随停震复位:游戏之后重新要求同一电平必须再写一次。
+    // 若记忆没复位,去重会把这次起震吞掉,手柄保持停止
+    backend.push_event(UhidEvent::Output {
+        rtype: 1,
+        data: ds_output(0x01, 0, 0xC8, 0x64),
+    });
+    relay.pump_uhid(&mut vendor).unwrap();
+    assert_eq!(
+        vendor.frames.len(),
+        3,
+        "停震复位后,同一电平的再次请求不能再被去重"
+    );
+}
+
+#[test]
+fn stop_rumble_writes_even_when_motors_never_ran() {
+    let backend = FakeUhidBackend::default();
+    let mut relay = Relay::new(&backend).unwrap();
+    let mut vendor = RecordingVendor::default();
+
+    // 无条件:从未起震也要写——电平记忆只反映"我们发过什么",不保证
+    // 设备真实状态(会话中途接管、写入丢失等都可能)
+    relay.stop_rumble(&mut vendor).unwrap();
+
+    assert_eq!(
+        vendor.frames,
+        vec![vec![0x05, 0x0F, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]],
+        "空闲会话的结束同样补一帧零电平"
     );
 }
 
