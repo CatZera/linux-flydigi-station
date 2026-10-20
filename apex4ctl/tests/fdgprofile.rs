@@ -212,3 +212,33 @@ fn export_rejects_structurally_invalid_dumps() {
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{name}:{err}");
     }
 }
+
+// ---- 往返一致(工单验收:转换往返不丢字节) ----
+
+/// `.fdgprofile → import → export → .fdgprofile` 逐字节一致:config 段
+/// 在两个方向上都原样搬运,往返不得引入任何变化。
+#[test]
+fn fdgprofile_round_trips_through_a_dump_byte_for_byte() {
+    let fdg = golden_fdgprofile_v30();
+    let imported = import_fdg_profile(&fdg, 3, 42).expect("导入必须成功");
+    let exported = export_fdg_from_dump(&imported.file_bytes).expect("导出必须成功");
+
+    assert_eq!(exported.fdg_bytes, fdg, "往返必须逐字节一致");
+    assert_eq!(exported.slot, 3, "导入时的槽位要能往返读回");
+}
+
+/// `dump → export → import → dump 的 config 段` 逐字节一致:从真实
+/// dump(带设备元数据的 v1 文件)导出的 .fdgprofile 再导入回来,
+/// config 数据不丢、不重排。
+#[test]
+fn dump_config_section_survives_the_export_import_round_trip() {
+    let dump = hand_written_dump_v30();
+    let exported = export_fdg_from_dump(&dump).expect("导出必须成功");
+    let reimported = import_fdg_profile(&exported.fdg_bytes, 5, 7).expect("再导入必须成功");
+
+    assert_eq!(
+        &reimported.file_bytes[30..30 + 790],
+        &dump[30..30 + 790],
+        "config 段往返必须逐字节一致"
+    );
+}
