@@ -27,11 +27,11 @@ pub const CONFIG_PARCELS_V30: usize = 79;
 /// 该布局(笔记 08 #12),读路径按头处理。
 pub const CONFIG_PARCELS_V31: usize = 84;
 
-/// LED blob(V2.0)固定 500 B。
-pub const LED_BLOB_LEN: usize = 500;
+/// LED blob(V2.0)长度。与工单 10 的 LED 域模型共用同一常量,单一事实来源。
+pub use crate::led::LED_BLOB_LEN;
 
 /// LED blob 的 parcel 数(500 B ÷ 10 B)。
-pub const LED_BLOB_PARCELS: usize = 50;
+pub const LED_BLOB_PARCELS: usize = LED_BLOB_LEN / PARCEL_PAYLOAD_LEN;
 
 /// 从首 parcel 的 10 字节数据(即 blob 头 blob[0..10])推导 config 包数。
 ///
