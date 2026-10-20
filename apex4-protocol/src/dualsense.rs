@@ -70,7 +70,7 @@ pub fn report_descriptor() -> Vec<u8> {
 /// `None`,由中继以 `-EINVAL` 应答。
 pub fn served_feature_report(rnum: u8) -> Option<Vec<u8>> {
     let blob = match rnum {
-        0x05 => neutral_calibration(&unhex(FEATURE_BLOB_05_HEX)),
+        0x05 => served_calibration_blob(),
         0x09 => unhex(FEATURE_BLOB_09_HEX),
         0x0B => unhex(FEATURE_BLOB_0B_HEX),
         0x20 => unhex(FEATURE_BLOB_20_HEX),
@@ -80,6 +80,13 @@ pub fn served_feature_report(rnum: u8) -> Option<Vec<u8>> {
     report.push(rnum);
     report.extend_from_slice(&blob);
     Some(report)
+}
+
+/// 服务给内核的 0x05 校准 blob(**不含** report id),即中性重写后的
+/// 版本——中继发进 DS 输入报文的传感器 raw 要用同一份 blob 的尺度
+/// 换算(见 [`crate::calibration::ds_calibration`]),两边才成对。
+pub fn served_calibration_blob() -> Vec<u8> {
+    neutral_calibration(&unhex(FEATURE_BLOB_05_HEX))
 }
 
 /// 把捕获的校准 blob 重写为"偏移归零、尺度不变"的版本。

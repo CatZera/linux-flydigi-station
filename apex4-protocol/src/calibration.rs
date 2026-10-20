@@ -85,3 +85,61 @@ pub fn pad_to_physical(input: &crate::vendor_input::VendorInput, config: &ImuCon
         accel_g,
     }
 }
+
+// ---------------------------------------------------------------------------
+// DS 侧:从服务的(中性)0x05 校准 blob 推导换算因子
+// ---------------------------------------------------------------------------
+
+/// 虚拟 DualSense 侧的传感器换算因子,**从服务的 0x05 blob 推导而得,
+/// 不硬编码**(inputtino 的老注释写 10000 raw/g 是错的,blob 本身给出
+/// ≈8192)。镜像内核 `ds_get_calibration_data()` 的算法,期望值与参考
+/// 实现 `calibration_factors()` 一致。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DsCalibration {
+    /// 每轴 raw per deg/s(本 blob ≈16.4,即 1 deg/s ≈ 16.4 raw)。
+    pub gyro_raw_per_deg_s: [f64; 3],
+    /// 每轴 raw per g(本 blob ≈8192)。
+    pub accel_raw_per_g: [f64; 3],
+    /// DS 侧加速度计偏移(raw)——中性重写后恒 0,但按算法推导而非
+    /// 假定,与参考实现同形。
+    pub accel_bias: [i32; 3],
+}
+
+/// 从**服务给内核的**(即中性重写后的)0x05 blob 推导 DS 侧因子。
+///
+/// gyro 每轴:`(|plus−bias|+|minus−bias|)/speed_2x`,其中
+/// `speed_2x = s16(18)+s16(20)`(本 blob = 540+540 = 1080);
+/// accel 每轴:`(range_2g/2, plus − range_2x/2 向下取整)`,
+/// `range_2g = plus − minus`。blob 不含 report id,偏移即 blob 内偏移。
+pub fn ds_calibration() -> DsCalibration {
+    let blob = crate::dualsense::served_calibration_blob();
+    let s16 = |i: usize| i16::from_le_bytes([blob[i], blob[i + 1]]);
+
+    let bias = [s16(0), s16(2), s16(4)];
+    let plus = [s16(6), s16(10), s16(14)];
+    let minus = [s16(8), s16(12), s16(16)];
+    let speed_2x = s16(18) + s16(20);
+    let gyro_raw_per_deg_s = std::array::from_fn(|i| {
+        if speed_2x == 0 {
+            0.0
+        } else {
+            ((plus[i] - bias[i]).unsigned_abs() + (minus[i] - bias[i]).unsigned_abs()) as f64
+                / speed_2x as f64
+        }
+    });
+
+    let mut accel_raw_per_g = [0.0; 3];
+    let mut accel_bias = [0; 3];
+    for i in 0..3 {
+        let p = s16(22 + i * 4);
+        let m = s16(24 + i * 4);
+        let range_2g = p - m;
+        accel_raw_per_g[i] = range_2g as f64 / 2.0;
+        accel_bias[i] = p as i32 - (range_2g as i32).div_euclid(2);
+    }
+    DsCalibration {
+        gyro_raw_per_deg_s,
+        accel_raw_per_g,
+        accel_bias,
+    }
+}

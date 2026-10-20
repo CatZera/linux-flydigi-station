@@ -7,7 +7,7 @@
 
 use apex4_protocol::calibration::{
     ACCEL_BIAS, ACCEL_LSB_PER_G, GYRO_DEG_PER_LSB, GYRO_SIGN_PITCH, GYRO_SIGN_YAW, ImuConfig,
-    pad_to_physical,
+    ds_calibration, pad_to_physical,
 };
 use apex4_protocol::vendor_input::decode_input;
 
@@ -55,6 +55,29 @@ fn moving_frame_golden_matches_the_reference_chain() {
         reading.accel_g,
         [1.1084322140873517, 0.9993777224642191, -0.01767230497349154]
     );
+}
+
+#[test]
+fn ds_factors_derive_from_the_served_neutral_blob() {
+    // 期望值从中性 0x05 blob 的金样本对(tests/dualsense_calibration.rs
+    // 已钉死)按内核算法手算,与参考实现 calibration_factors() 输出一致:
+    // gyro = (|plus−bias|+|minus−bias|)/speed_2x,bias 已归零、
+    // speed_2x = s16(18)+s16(20) = 540+540 = 1080:
+    //   (8850+8850)/1080、(8832+8832)/1080、(8842+8842)/1080
+    // accel = ((plus−minus)/2, plus−(plus−minus)//2),中性对
+    // ±8197/±8191/±8199 → bias 全 0(inputtino 注释的 10000 是错的)。
+    let ds = ds_calibration();
+
+    assert_eq!(ds.gyro_raw_per_deg_s[0], 17700.0 / 1080.0);
+    assert_eq!(ds.gyro_raw_per_deg_s[1], 17664.0 / 1080.0);
+    assert_eq!(ds.gyro_raw_per_deg_s[2], 17684.0 / 1080.0);
+    // ≈16.37/16.36/16.37 raw/deg/s(笔记 04 §4 的推导值)
+    for f in ds.gyro_raw_per_deg_s {
+        assert!((16.3..16.4).contains(&f), "gyro 因子应 ≈16.4,得 {f}");
+    }
+
+    assert_eq!(ds.accel_raw_per_g, [8197.0, 8191.0, 8199.0]); // ≈8192/g
+    assert_eq!(ds.accel_bias, [0, 0, 0], "中性重写后 DS 侧偏移为 0");
 }
 
 #[test]
