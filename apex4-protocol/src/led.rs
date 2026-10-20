@@ -178,11 +178,14 @@ impl LedEffect {
         blob[9..20].copy_from_slice(&RESERVED);
 
         let units = self.units();
-        let fill_all_groups = matches!(self.mode, LedMode::Close | LedMode::Default);
-        for group in 0..LED_GROUP_SLOTS {
-            if group >= LED_ACTIVE_GROUPS_APEX4 && !fill_all_groups {
-                break; // 未激活组保持全零
-            }
+        // Close 要把全部 16 组清零;其余模式只填激活组(未激活组保持全零,
+        // Default 的出厂色也只进激活组——参考实现 setFactoryDefault 如此)。
+        let group_slots = if self.mode == LedMode::Close {
+            LED_GROUP_SLOTS
+        } else {
+            LED_ACTIVE_GROUPS_APEX4
+        };
+        for group in 0..group_slots {
             for (unit, colour) in units.iter().enumerate() {
                 let offset = 20 + group * LED_UNITS_PER_GROUP * 3 + unit * 3;
                 blob[offset..offset + 3].copy_from_slice(&[colour.r, colour.g, colour.b]);
