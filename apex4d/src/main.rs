@@ -6,11 +6,11 @@
 //! 在同一拍内完成;拔线(读错误)即结束会话、销毁虚拟设备,回到
 //! 监听。完整的拔插/睡眠恢复见工单 07。
 
-use std::fs::File;
 use std::io;
 use std::thread;
 use std::time::Duration;
 
+use apex4d::hid::{HidDevice, HidrawSource};
 use apex4d::monitor::{Monitor, MonitorEvent};
 use apex4d::relay::Relay;
 use apex4d::sysfs::SysfsHidrawSource;
@@ -67,7 +67,7 @@ fn main() {
 ///
 /// 上电初期"先应答命令、数秒后才开始流式"的窗口由 Relay 内部容忍:
 /// 命令应答帧安静跳过,流式开始前会话空转、不误报。
-fn run_relay_session(mut vendor: File, backend: &DevUhidBackend) -> io::Result<()> {
+fn run_relay_session(mut vendor: Box<dyn HidDevice>, backend: &DevUhidBackend) -> io::Result<()> {
     let mut relay = Relay::new(backend)?; // /dev/uhid 缺失/无权限:给人话的错误
     println!("apex4d: 虚拟 DualSense Edge 已创建(/dev/uhid),等待 hid-playstation 绑定");
 
