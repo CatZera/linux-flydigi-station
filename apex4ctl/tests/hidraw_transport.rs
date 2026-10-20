@@ -220,3 +220,55 @@ fn absent_device_is_a_clear_not_found() {
         "错误信息要点名设备:{err}"
     );
 }
+
+/// blob 读的流式形态:transact 取回首条 parcel 应答后,后续 parcel 用
+/// wait_reply 逐条等(跳过普通输入帧);drain_pending 排空队列后,
+/// 下一次等待不受残留帧污染(尾随 parcel 防护)。
+#[test]
+fn wait_reply_streams_parcels_and_drain_clears_the_queue() {
+    let pad = FakePad::new();
+    let source = FakePadSource {
+        pad: pad.clone(),
+        present: true,
+    };
+
+    let mut parcel = |index: u8| {
+        let mut frame = [0u8; 32];
+        frame[0] = 0x04;
+        frame[1] = 0xff;
+        frame[2] = 0xf0;
+        frame[3] = index;
+        frame[5] = index;
+        frame[15] = 235;
+        frame.to_vec()
+    };
+
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&parcel(0));
+    pad.push_frame(&PLAIN_INPUT_FRAME);
+    pad.push_frame(&parcel(1));
+    // 尾随的旧 parcel:读完两个包后还挂在队列里
+    pad.push_frame(&parcel(1));
+
+    let mut transport = HidrawTransport::open(&source, test_claim("stream"))
+        .unwrap()
+        .with_timeout(Duration::from_millis(200));
+
+    // 首条:transact(写 05 EB 后扫到 235 应答,普通帧被跳过)
+    let first = transport
+        .transact(&encode_command_frame(235, &[0]))
+        .expect("首条 parcel 应答必须等到");
+    assert_eq!(first[3], 0);
+
+    // 后续:wait_reply 不再发命令
+    let second = transport.wait_reply(235).expect("第二条 parcel 必须等到");
+    assert_eq!(second[3], 1);
+    assert_eq!(pad.written().len(), 1, "wait_reply 不得写出命令");
+
+    // 给读线程留出交付尾随 parcel 的时间(真机上这是"最后 parcel 后
+    // 约 30 ms 再排一次"的窗口),然后排空:残留必须被丢弃
+    std::thread::sleep(Duration::from_millis(50));
+    transport.drain_pending();
+    let err = transport.wait_reply(235).expect_err("排空后必须静默超时");
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+}

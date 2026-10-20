@@ -20,6 +20,20 @@ use apex4d::hid::HidrawSource;
 pub trait CommandTransport {
     /// 发送一条已编码的命令帧(12 字节,`05` 前缀),返回设备应答原始字节。
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>>;
+
+    /// 排空输入队列里尚未消费的帧,丢弃之。
+    ///
+    /// blob 读的防护动作(笔记 07 §8 陷阱 1):读完一个 blob 后设备可能
+    /// 再吐 1–2 个旧 parcel,不排空会被下一次读的组装器吃掉(串槽)。
+    /// 每次 blob 读前、以及读完约 30 ms 后各排空一次。
+    fn drain_pending(&mut self);
+
+    /// 不发新命令,等下一条回显为 `cmd` 的应答帧。
+    ///
+    /// blob 读 = 一条命令换一串 parcel 应答:首条经 [`Self::transact`]
+    /// 取回,后续 parcel 逐条经此方法等待;回显不符的帧(普通输入流)
+    /// 一律跳过。
+    fn wait_reply(&mut self, cmd: u8) -> io::Result<Vec<u8>>;
 }
 
 /// 校验一条出帧确实是命令形态:12 字节、`05` 前缀;返回命令字节。
@@ -69,6 +83,23 @@ impl CommandTransport for FakeTransport {
         self.replies
             .pop_front()
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "假传输层:应答已耗尽(设备静默)"))
+    }
+
+    fn drain_pending(&mut self) {
+        self.replies.clear();
+    }
+
+    fn wait_reply(&mut self, cmd: u8) -> io::Result<Vec<u8>> {
+        // 与真实实现同语义:跳过回显不符的帧,取下一条对齐的应答
+        while let Some(reply) = self.replies.pop_front() {
+            if command_echo(&reply) == Some(cmd) {
+                return Ok(reply);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "假传输层:应答已耗尽(设备静默)",
+        ))
     }
 }
 
@@ -176,8 +207,24 @@ impl CommandTransport for HidrawTransport {
         self.writer.write_all(command)?;
         self.writer.flush()?;
 
-        // 应答混在输入流里:在期限内逐帧扫描,直到 byte 15 的命令
-        // 回显与所发命令对齐为止;普通输入帧一律跳过。
+        self.wait_for_echo(cmd)
+    }
+
+    fn drain_pending(&mut self) {
+        // 非阻塞排空读线程已交付的全部帧;此后到达的帧不受影响
+        while self.frames_rx.try_recv().is_ok() {}
+    }
+
+    fn wait_reply(&mut self, cmd: u8) -> io::Result<Vec<u8>> {
+        self.wait_for_echo(cmd)
+    }
+}
+
+impl HidrawTransport {
+    /// 在期限内逐帧扫描输入流,直到 byte 15 的命令回显与 `cmd` 对齐;
+    /// 普通输入帧一律跳过。`transact`(写出命令后等应答)与
+    /// `wait_reply`(parcel 流的后续包)共用这一段。
+    fn wait_for_echo(&mut self, cmd: u8) -> io::Result<Vec<u8>> {
         let deadline = Instant::now() + self.timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
