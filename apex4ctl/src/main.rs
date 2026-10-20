@@ -8,6 +8,7 @@ use std::io;
 use std::process::ExitCode;
 
 use apex4ctl::info::run_info;
+use apex4ctl::led::{led_usage, parse_led_args, run_led};
 use apex4ctl::rumble::{RUMBLE_PULSE, run_rumble};
 use apex4ctl::sleep::{run_sleep_get, run_sleep_set};
 use apex4ctl::transport::HidrawTransport;
@@ -20,6 +21,7 @@ fn main() -> ExitCode {
         Some("info") if args.len() == 1 => with_transport(|t| run_info(t)),
         Some("rumble") => cmd_rumble(&args[1..]),
         Some("sleep") => cmd_sleep(&args[1..]),
+        Some("led") => cmd_led(&args[1..]),
         Some("help") | Some("--help") | Some("-h") => {
             print_usage();
             ExitCode::SUCCESS
@@ -111,6 +113,23 @@ fn cmd_sleep(args: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_led(args: &[String]) -> ExitCode {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{}", led_usage());
+        return ExitCode::SUCCESS;
+    }
+    let request = match parse_led_args(args) {
+        Ok(request) => request,
+        Err(message) => {
+            eprintln!("apex4ctl led: {message}");
+            eprintln!();
+            eprint!("{}", led_usage());
+            return ExitCode::FAILURE;
+        }
+    };
+    with_transport(|t| run_led(t, &request))
+}
+
 fn print_usage() {
     println!(
         "apex4ctl {} —— Flydigi Apex 4 配置管理
@@ -121,7 +140,7 @@ fn print_usage() {
   info             设备信息:型号/MAC/固件/电量(0–5 级,6=充电)/CPU/连接类型/传感器 [安全]
   rumble <左> <右>  震动测试:左右马达各按 0–255 强度震一下,确认链路与马达健康 [安全]
   sleep [分钟]      查询/设置自动睡眠时间(分钟,0–255;省略参数 = 查询)[安全]
-  led              灯效设置(后续工单)[安全]
+  led <预设>        灯效设置:on/breath/gradient/rainbow/off/default,立即生效、断电不保持(详见 led --help)[安全]
   config           配置档备份与恢复(后续工单)[写入需确认;保存到 flash 二次确认]",
         env!("CARGO_PKG_VERSION")
     );

@@ -18,9 +18,9 @@
 | `05 F5 01` | 模块版本 | — | 待验证 |
 | `05 EB <cfgId>`(235) | 读 config blob(790B,79 包) | — | 待验证(工单 11) |
 | `05 EA`/`05 22` | 写 config blob | — | 待验证(工单 12) |
-| `05 E5 <cfgId>`(229) | 读 LED blob(500B) | — | 待验证(工单 10) |
-| `05 E7`/`05 33` | 写 LED blob | — | 待验证(工单 10) |
-| `05 50 03 <hi> <lo>` | 保存到 flash | — | 待验证(工单 12) |
+| `05 E5 <cfgId>`(229) | 读 LED blob(500B) | 帧编码(读命令走 12B 短命令形态) | 待验证(工单 10;读组装属工单 11 dump) |
+| `05 E7 <cfgId> <N>` / `05 33 <10B> A0 <idx>` | 写 LED blob(start 14B + 50 parcel) | 帧编码、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF)、blob 布局(On/Breath/Gradient/Close/Default)、CLI 全流程与失败路径 | 待验证(工单 10) |
+| `05 50 03 <hi> <lo>` | 保存到 flash | — | 待验证(工单 12;led 断电保持依赖此命令) |
 | `05 50 05 <slot>` | 切换激活配置 | — | 待验证 |
 | `05 ED` | 模式切换 → XInput(触发重枚举) | — | 待验证 |
 
@@ -29,3 +29,28 @@
 ```
 - YYYY-MM-DD `05 EC` 底座 固件 6.8.3.x:字段全部按表解码,电量 4/5,连接 0。by <who>
 ```
+
+## 待实机验证 / 待定(工单 10 灯效)
+
+手柄未插,以下各项全部待实机裁决;接缝测试已覆盖字节级行为。
+
+- `apex4ctl led <预设>` 实际生效:写入后灯效立即变化(DInput 通道;
+  文档依据 mac protocol.md §3——仅 XInput 有"单独写 LED 被 ack 但被
+  忽略"的 quirk,DInput 不受影响)。
+- ack 时序实测:头包 0xFF + 50 个 1-based 序号是否与 FakeTransport
+  推演一致;乱序/丢失 ack 的重发语义未实测,当前实现选择"报错终止"
+  而非重试(参考实现只数 ack 不核对序号,我们更严格)。
+- 断电重启后灯效丢失(不保存 flash 的预期行为),以及随后执行
+  `05 50 03` 保存后断电保持——与工单 12 联测。
+- 写非激活槽(如槽 2 激活时写槽 0)是否即时可见。
+
+### 不提供的预设(布局文档不足以构造,不猜)
+
+- **Flow(mode 1)**:Space Station 把 Flow 从 k2 模式列表排除,硬件上
+  k2 把 Flow 播成 Breath(mac protocol.md §12);构造规则
+  ("colours untouched, loopEnd = groups")依赖既有 blob 状态,无从
+  从零构造。待实测 Flow 的真实观感后再定。
+- **Feedback(mode 4)**:Space Station 只给 Vader 4 提供 Feedback
+  (Apex 4 无此模式);`ClickFeedback` 字节的实测行为无从对照。
+- 两者在 `apex4ctl led --help` 中不出现;若实测推翻,再加预设并补
+  金样本测试。
