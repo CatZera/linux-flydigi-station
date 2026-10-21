@@ -26,7 +26,10 @@ const MACRO_REGION_LEN: usize = 538;
 /// 构造一份 790B 合成 blob:未建模字节填 0xA5(后续往返测试用它证明
 /// "其余字节逐字节保留"),宏区整区由调用方给定字节覆写。
 fn synthetic_blob(region: &[u8]) -> Vec<u8> {
-    assert!(region.len() <= MACRO_REGION_LEN, "测试构造:宏区最长 538 字节");
+    assert!(
+        region.len() <= MACRO_REGION_LEN,
+        "测试构造:宏区最长 538 字节"
+    );
     let mut blob = vec![0xa5u8; 790];
     blob[0] = 0x00; // protoVersion LE = 0x0300("3.0")
     blob[1] = 0x03;
@@ -88,11 +91,8 @@ fn offset_table_chains_multiple_macros() {
     let region: &[u8] = &[
         0x02, 0x00, 0x05, 0x00, 0x00, 0x00, // count=2,宏0 从 0 单位、宏1 从 5 单位
         0x12, 0x04, 0x00, 0x02, // M1:4 步(占 1+4=5 单位)
-        0x00, 0x00, 0x04, 0x01,
-        0x0a, 0x00, 0x04, 0x00,
-        0x14, 0x00, 0x05, 0x01,
-        0x1e, 0x00, 0x05, 0x00,
-        0x13, 0x01, 0x00, 0x03, // M2:1 步,enable=click
+        0x00, 0x00, 0x04, 0x01, 0x0a, 0x00, 0x04, 0x00, 0x14, 0x00, 0x05, 0x01, 0x1e, 0x00, 0x05,
+        0x00, 0x13, 0x01, 0x00, 0x03, // M2:1 步,enable=click
         0x00, 0x00, 0x0c, 0x01, // t=0(0ms)L2 按
     ];
     let table = MacroTable::parse(&synthetic_blob(region)).expect("偏移链形态必须解析成功");
@@ -115,12 +115,8 @@ fn offset_table_chains_multiple_macros() {
 #[test]
 fn round_trip_without_edits_is_byte_identical() {
     let region: &[u8] = &[
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x12, 0x04, 0x00, 0x02,
-        0x00, 0x00, 0x04, 0x01,
-        0x0a, 0x00, 0x04, 0x00,
-        0x14, 0x00, 0x05, 0x01,
-        0x1e, 0x00, 0x05, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x04, 0x00, 0x02, 0x00, 0x00, 0x04, 0x01, 0x0a,
+        0x00, 0x04, 0x00, 0x14, 0x00, 0x05, 0x01, 0x1e, 0x00, 0x05, 0x00,
     ];
     let blob = synthetic_blob(region);
     let table = MacroTable::parse(&blob).unwrap();
@@ -144,10 +140,7 @@ fn factory_baseline_macro_region_is_empty_and_round_trips() {
     assert_eq!(blob[MACRO_REGION_OFFSET], 0x00, "出厂宏区 count = 0");
 
     let table = MacroTable::parse(&blob).expect("出厂基线必须解析成功");
-    assert!(
-        table.macros().is_empty(),
-        "count=0 → 没有宏,不做任何猜测"
-    );
+    assert!(table.macros().is_empty(), "count=0 → 没有宏,不做任何猜测");
     assert_eq!(table.to_blob(), blob, "不编辑必须逐字节一致");
 }
 
@@ -185,10 +178,7 @@ fn count_above_the_ss4_limit_is_an_error() {
         MacroTableError::InvalidMacroCount { count } => assert_eq!(*count, 6),
         other => panic!("应为 InvalidMacroCount,得到 {other:?}"),
     }
-    assert!(
-        format!("{err}").contains("5"),
-        "错误应说明上限 5:{err}"
-    );
+    assert!(format!("{err}").contains("5"), "错误应说明上限 5:{err}");
 }
 
 /// 逐宏字节的畸形:key 字节 0x20(32,不是键 id)、enable 字节 4、
@@ -197,9 +187,7 @@ fn count_above_the_ss4_limit_is_an_error() {
 fn malformed_macro_bytes_are_structured_errors() {
     // 绑定键字节 0x20 = 32,超出 0..=31
     let bad_key = synthetic_blob(&[
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x20, 0x01, 0x00, 0x02,
-        0x00, 0x00, 0x04, 0x01,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x01, 0x00, 0x02, 0x00, 0x00, 0x04, 0x01,
     ]);
     match MacroTable::parse(&bad_key).unwrap_err() {
         MacroTableError::InvalidMacroKey { index, key } => {
@@ -211,9 +199,7 @@ fn malformed_macro_bytes_are_structured_errors() {
 
     // enable 字节 4(只有 0 none/1 once/2 press/3 click)
     let bad_enable = synthetic_blob(&[
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x12, 0x01, 0x00, 0x04,
-        0x00, 0x00, 0x04, 0x01,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00, 0x04, 0x00, 0x00, 0x04, 0x01,
     ]);
     match MacroTable::parse(&bad_enable).unwrap_err() {
         MacroTableError::InvalidMacroEnable { index, value } => {
@@ -225,9 +211,7 @@ fn malformed_macro_bytes_are_structured_errors() {
 
     // 动作里的 key 字节 0xFF
     let bad_action_key = synthetic_blob(&[
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x12, 0x01, 0x00, 0x02,
-        0x00, 0x00, 0xff, 0x01,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00, 0x02, 0x00, 0x00, 0xff, 0x01,
     ]);
     match MacroTable::parse(&bad_action_key).unwrap_err() {
         MacroTableError::InvalidMacroKey { index, key } => {
@@ -239,12 +223,14 @@ fn malformed_macro_bytes_are_structured_errors() {
 
     // 动作里的 event 字节 2(只有 0 松/1 按)
     let bad_event = synthetic_blob(&[
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x12, 0x01, 0x00, 0x02,
-        0x00, 0x00, 0x04, 0x02,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x01, 0x00, 0x02, 0x00, 0x00, 0x04, 0x02,
     ]);
     match MacroTable::parse(&bad_event).unwrap_err() {
-        MacroTableError::InvalidMacroEvent { index, action, value } => {
+        MacroTableError::InvalidMacroEvent {
+            index,
+            action,
+            value,
+        } => {
             assert_eq!(index, 0);
             assert_eq!(action, 0, "错误指明第几步动作");
             assert_eq!(value, 2);
@@ -294,7 +280,11 @@ fn action_count_larger_than_the_slot_is_an_error() {
         0x12, 0x08, 0x00, 0x02, // 声明 8 步
     ]);
     match MacroTable::parse(&chained).unwrap_err() {
-        MacroTableError::ActionCountMismatch { index, declared, available } => {
+        MacroTableError::ActionCountMismatch {
+            index,
+            declared,
+            available,
+        } => {
             assert_eq!(index, 0);
             assert_eq!(declared, 8);
             assert_eq!(available, 20);
@@ -303,11 +293,12 @@ fn action_count_larger_than_the_slot_is_an_error() {
     }
 
     let lone = synthetic_blob(&[
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x12, 0xc8, 0x00, 0x02, // 声明 200 步
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0xc8, 0x00, 0x02, // 声明 200 步
     ]);
     match MacroTable::parse(&lone).unwrap_err() {
-        MacroTableError::ActionCountMismatch { index, declared, .. } => {
+        MacroTableError::ActionCountMismatch {
+            index, declared, ..
+        } => {
             assert_eq!(index, 0);
             assert_eq!(declared, 200);
         }
@@ -343,10 +334,26 @@ fn m1_combo() -> Macro {
         key: key(18),
         enable: MacroEnable::Press,
         actions: vec![
-            MacroAction { t_ms: 0, key: key(4), event: MacroEvent::Press },
-            MacroAction { t_ms: 100, key: key(4), event: MacroEvent::Release },
-            MacroAction { t_ms: 200, key: key(5), event: MacroEvent::Press },
-            MacroAction { t_ms: 300, key: key(5), event: MacroEvent::Release },
+            MacroAction {
+                t_ms: 0,
+                key: key(4),
+                event: MacroEvent::Press,
+            },
+            MacroAction {
+                t_ms: 100,
+                key: key(4),
+                event: MacroEvent::Release,
+            },
+            MacroAction {
+                t_ms: 200,
+                key: key(5),
+                event: MacroEvent::Press,
+            },
+            MacroAction {
+                t_ms: 300,
+                key: key(5),
+                event: MacroEvent::Release,
+            },
         ],
     }
 }
@@ -387,11 +394,11 @@ fn writing_one_macro_encodes_the_golden_region_bytes() {
     );
 
     // 宏区外逐字节保留
-    let diffs: Vec<usize> = (0..blob.len())
-        .filter(|&i| edited[i] != blob[i])
-        .collect();
+    let diffs: Vec<usize> = (0..blob.len()).filter(|&i| edited[i] != blob[i]).collect();
     assert!(
-        diffs.iter().all(|&i| i >= MACRO_REGION_OFFSET && i < MACRO_REGION_OFFSET + MACRO_REGION_LEN),
+        diffs
+            .iter()
+            .all(|&i| (MACRO_REGION_OFFSET..MACRO_REGION_OFFSET + MACRO_REGION_LEN).contains(&i)),
         "改动只允许落在宏区内,实际 diffs {diffs:?}"
     );
     assert_eq!(edited.len(), 790, "blob 总长不变");
@@ -407,7 +414,11 @@ fn writing_two_macros_recalculates_the_offset_chain() {
     let m2 = Macro {
         key: key(19),
         enable: MacroEnable::Click,
-        actions: vec![MacroAction { t_ms: 0, key: key(12), event: MacroEvent::Press }],
+        actions: vec![MacroAction {
+            t_ms: 0,
+            key: key(12),
+            event: MacroEvent::Press,
+        }],
     };
     let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
     table.set_macros(&[m1_combo(), m2]).unwrap();
@@ -478,10 +489,7 @@ fn a_sixth_macro_is_rejected_before_any_byte_changes() {
         MacroTableError::TooManyMacros { count } => assert_eq!(*count, 6),
         other => panic!("应为 TooManyMacros,得到 {other:?}"),
     }
-    assert!(
-        format!("{err}").contains("5"),
-        "错误应说明上限 5:{err}"
-    );
+    assert!(format!("{err}").contains("5"), "错误应说明上限 5:{err}");
     assert_eq!(table.to_blob(), before, "拒绝后 blob 必须一字节未动");
 }
 
@@ -491,7 +499,10 @@ fn more_than_sixty_four_actions_in_one_macro_is_rejected() {
     let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
     let err = table.set_macro(step_macro(18, 65)).unwrap_err();
     match &err {
-        MacroTableError::TooManyActions { key: binding, count } => {
+        MacroTableError::TooManyActions {
+            key: binding,
+            count,
+        } => {
             assert_eq!(*binding, key(18), "错误指明绑定键 M1");
             assert_eq!(*count, 65);
         }
@@ -521,7 +532,9 @@ fn a_macro_set_that_overflows_the_region_is_rejected() {
     // 4 × 260 + 256 = 1296 仍 > 532 —— 宏区实际只能装下约 2 个 64 步宏。
     // 2 × 260 = 520 ≤ 532,这是能装下的最大组合之一。
     let fits: Vec<Macro> = (0..2u8).map(|id| step_macro(18 + id, 64)).collect();
-    table.set_macros(&fits).expect("2 个 64 步宏 = 520 字节,装得下");
+    table
+        .set_macros(&fits)
+        .expect("2 个 64 步宏 = 520 字节,装得下");
 }
 
 /// 时间点三宗罪:不是 10ms 整倍数(7ms)、超过 u16 × 10ms 上限
@@ -535,13 +548,21 @@ fn bad_time_points_are_rejected_with_the_step_index() {
         enable: MacroEnable::Press,
         actions: times
             .iter()
-            .map(|&t| MacroAction { t_ms: t, key: key(4), event: MacroEvent::Press })
+            .map(|&t| MacroAction {
+                t_ms: t,
+                key: key(4),
+                event: MacroEvent::Press,
+            })
             .collect(),
     };
 
     let err = table.set_macro(mk(&[0, 7])).unwrap_err();
     match &err {
-        MacroTableError::TimeNotAligned { key: binding, index, t_ms } => {
+        MacroTableError::TimeNotAligned {
+            key: binding,
+            index,
+            t_ms,
+        } => {
             assert_eq!(*binding, key(18));
             assert_eq!(*index, 1, "错误指明第几步");
             assert_eq!(*t_ms, 7);
@@ -561,7 +582,9 @@ fn bad_time_points_are_rejected_with_the_step_index() {
         other => panic!("应为 TimeTooLarge,得到 {other:?}"),
     }
     // 恰好 655350ms(u16 × 10ms 的最大累计时间点)合法
-    table.set_macro(mk(&[0, 655_350])).expect("u16 上限内的时间点合法");
+    table
+        .set_macro(mk(&[0, 655_350]))
+        .expect("u16 上限内的时间点合法");
 
     let mut two = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
     match two.set_macro(mk(&[100, 50])).unwrap_err() {
@@ -573,7 +596,8 @@ fn bad_time_points_are_rejected_with_the_step_index() {
     }
 
     // 相同时间点:同拍"按下又松开"是合法 wire 形态,不拒
-    two.set_macro(mk(&[100, 100])).expect("时间点不降即可,相同合法");
+    two.set_macro(mk(&[100, 100]))
+        .expect("时间点不降即可,相同合法");
 }
 
 /// set_macro 是按绑定键的 upsert:新键追加、同键替换(其余宏保持)。
@@ -716,10 +740,16 @@ fn json_syntax_error_and_non_object_root_are_rejected() {
 
 #[test]
 fn unknown_json_fields_are_rejected_with_their_path() {
-    let extra_top = replaced(&valid_json(), r#""version":1"#, r#""version":1,"macros":[]"#);
+    let extra_top = replaced(
+        &valid_json(),
+        r#""version":1"#,
+        r#""version":1,"macros":[]"#,
+    );
     assert_eq!(
         MacroDomain::from_json_str(&extra_top).unwrap_err(),
-        MacroJsonError::UnknownField { path: "macros".into() }
+        MacroJsonError::UnknownField {
+            path: "macros".into()
+        }
     );
 
     let extra_action = replaced(
@@ -729,7 +759,9 @@ fn unknown_json_fields_are_rejected_with_their_path() {
     );
     assert_eq!(
         MacroDomain::from_json_str(&extra_action).unwrap_err(),
-        MacroJsonError::UnknownField { path: "actions[0].delay".into() },
+        MacroJsonError::UnknownField {
+            path: "actions[0].delay".into()
+        },
         "动作里的未知字段要带 actions[i] 路径"
     );
 }
@@ -752,27 +784,43 @@ fn missing_json_fields_are_rejected_with_their_path() {
     let no_actions = r#"{"version":1,"key":"M1","enable":"press"}"#;
     assert_eq!(
         MacroDomain::from_json_str(no_actions).unwrap_err(),
-        MacroJsonError::MissingField { path: "actions".into() }
+        MacroJsonError::MissingField {
+            path: "actions".into()
+        }
     );
 
     let no_t = replaced(&valid_json(), r#""t_ms":0,"#, "");
     assert_eq!(
         MacroDomain::from_json_str(&no_t).unwrap_err(),
-        MacroJsonError::MissingField { path: "actions[0].t_ms".into() }
+        MacroJsonError::MissingField {
+            path: "actions[0].t_ms".into()
+        }
     );
 }
 
 #[test]
 fn wrong_json_value_types_are_rejected() {
     // version 是小数
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), "\"version\":1", "\"version\":1.5")).unwrap_err();
-    assert_eq!(err, MacroJsonError::WrongType { path: "version".into(), expected: "整数" });
-
-    // key 是数字
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"M1""#, r#""key":5"#)).unwrap_err();
+    let err =
+        MacroDomain::from_json_str(&replaced(&valid_json(), "\"version\":1", "\"version\":1.5"))
+            .unwrap_err();
     assert_eq!(
         err,
-        MacroJsonError::WrongType { path: "key".into(), expected: "字符串(引号包起来)" }
+        MacroJsonError::WrongType {
+            path: "version".into(),
+            expected: "整数"
+        }
+    );
+
+    // key 是数字
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"M1""#, r#""key":5"#))
+        .unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::WrongType {
+            path: "key".into(),
+            expected: "字符串(引号包起来)"
+        }
     );
 
     // actions 不是数组
@@ -782,13 +830,23 @@ fn wrong_json_value_types_are_rejected() {
         r#""actions":7"#,
     ))
     .unwrap_err();
-    assert_eq!(err, MacroJsonError::WrongType { path: "actions".into(), expected: "数组" });
-
-    // t_ms 是小数(wire 只有 10ms 拍,小数毫秒必错)
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""t_ms":0"#, r#""t_ms":12.5"#)).unwrap_err();
     assert_eq!(
         err,
-        MacroJsonError::WrongType { path: "actions[0].t_ms".into(), expected: "整数(毫秒)" }
+        MacroJsonError::WrongType {
+            path: "actions".into(),
+            expected: "数组"
+        }
+    );
+
+    // t_ms 是小数(wire 只有 10ms 拍,小数毫秒必错)
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""t_ms":0"#, r#""t_ms":12.5"#))
+        .unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::WrongType {
+            path: "actions[0].t_ms".into(),
+            expected: "整数(毫秒)"
+        }
     );
 
     // 动作项不是对象
@@ -798,28 +856,48 @@ fn wrong_json_value_types_are_rejected() {
         r#"["按下A"]"#,
     ))
     .unwrap_err();
-    assert_eq!(err, MacroJsonError::WrongType { path: "actions[0]".into(), expected: "对象" });
+    assert_eq!(
+        err,
+        MacroJsonError::WrongType {
+            path: "actions[0]".into(),
+            expected: "对象"
+        }
+    );
 }
 
 #[test]
 fn unknown_version_key_enable_and_event_names_are_rejected() {
     // 版本 2:留扩展,现在拒绝
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), "\"version\":1", "\"version\":2")).unwrap_err();
+    let err =
+        MacroDomain::from_json_str(&replaced(&valid_json(), "\"version\":1", "\"version\":2"))
+            .unwrap_err();
     assert_eq!(err, MacroJsonError::UnsupportedVersion { version: 2 });
-    assert!(format!("{err}").contains("1"), "错误应说明只支持版本 1:{err}");
+    assert!(
+        format!("{err}").contains("1"),
+        "错误应说明只支持版本 1:{err}"
+    );
 
     // 绑定键名不在键表(表里是 L1,不是 LB)
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"M1""#, r#""key":"LB""#)).unwrap_err();
+    let err =
+        MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"M1""#, r#""key":"LB""#))
+            .unwrap_err();
     assert_eq!(
         err,
-        MacroJsonError::UnknownKey { path: "key".into(), name: "LB".into() }
+        MacroJsonError::UnknownKey {
+            path: "key".into(),
+            name: "LB".into()
+        }
     );
 
     // 动作键名不在键表
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"A""#, r#""key":"QQ""#)).unwrap_err();
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"A""#, r#""key":"QQ""#))
+        .unwrap_err();
     assert_eq!(
         err,
-        MacroJsonError::UnknownKey { path: "actions[0].key".into(), name: "QQ".into() }
+        MacroJsonError::UnknownKey {
+            path: "actions[0].key".into(),
+            name: "QQ".into()
+        }
     );
     assert!(
         format!("{err}").contains("actions[0].key"),
@@ -827,14 +905,32 @@ fn unknown_version_key_enable_and_event_names_are_rejected() {
     );
 
     // enable 值不认识
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""enable":"press""#, r#""enable":"hold""#)).unwrap_err();
-    assert_eq!(err, MacroJsonError::UnknownEnable { name: "hold".into() });
-
-    // event 值不认识(是 press/release,不是 down)
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""event":"press""#, r#""event":"down""#)).unwrap_err();
+    let err = MacroDomain::from_json_str(&replaced(
+        &valid_json(),
+        r#""enable":"press""#,
+        r#""enable":"hold""#,
+    ))
+    .unwrap_err();
     assert_eq!(
         err,
-        MacroJsonError::UnknownEvent { path: "actions[0].event".into(), name: "down".into() }
+        MacroJsonError::UnknownEnable {
+            name: "hold".into()
+        }
+    );
+
+    // event 值不认识(是 press/release,不是 down)
+    let err = MacroDomain::from_json_str(&replaced(
+        &valid_json(),
+        r#""event":"press""#,
+        r#""event":"down""#,
+    ))
+    .unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::UnknownEvent {
+            path: "actions[0].event".into(),
+            name: "down".into()
+        }
     );
 }
 
@@ -864,10 +960,15 @@ fn empty_or_overlong_action_lists_are_rejected() {
 #[test]
 fn bad_json_time_points_are_rejected_with_step_and_reason() {
     // 7ms:不是 10ms 整倍数
-    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""t_ms":0"#, r#""t_ms":7"#)).unwrap_err();
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""t_ms":0"#, r#""t_ms":7"#))
+        .unwrap_err();
     assert_eq!(
         err,
-        MacroJsonError::BadTimePoint { index: 0, t_ms: 7, problem: TimePointProblem::NotTickMultiple }
+        MacroJsonError::BadTimePoint {
+            index: 0,
+            t_ms: 7,
+            problem: TimePointProblem::NotTickMultiple
+        }
     );
     assert!(
         format!("{err}").contains("actions[0]"),
@@ -881,7 +982,11 @@ fn bad_json_time_points_are_rejected_with_step_and_reason() {
     let err = MacroDomain::from_json_str(too_large).unwrap_err();
     assert_eq!(
         err,
-        MacroJsonError::BadTimePoint { index: 1, t_ms: 655360, problem: TimePointProblem::TooLarge }
+        MacroJsonError::BadTimePoint {
+            index: 1,
+            t_ms: 655360,
+            problem: TimePointProblem::TooLarge
+        }
     );
 
     // 时间线倒退
@@ -891,6 +996,10 @@ fn bad_json_time_points_are_rejected_with_step_and_reason() {
     let err = MacroDomain::from_json_str(decreasing).unwrap_err();
     assert_eq!(
         err,
-        MacroJsonError::BadTimePoint { index: 1, t_ms: 50, problem: TimePointProblem::Decreasing }
+        MacroJsonError::BadTimePoint {
+            index: 1,
+            t_ms: 50,
+            problem: TimePointProblem::Decreasing
+        }
     );
 }

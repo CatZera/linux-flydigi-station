@@ -229,7 +229,10 @@ pub enum MacroJsonError {
     /// 缺必填字段(路径同上)。
     MissingField { path: String },
     /// 字段类型不对(路径 + 期望类型的描述)。
-    WrongType { path: String, expected: &'static str },
+    WrongType {
+        path: String,
+        expected: &'static str,
+    },
     /// version 不是 1(留扩展,目前只有 1)。
     UnsupportedVersion { version: u64 },
     /// 键名字不在键表里。
@@ -258,7 +261,10 @@ impl std::fmt::Display for MacroJsonError {
             }
             MacroJsonError::NotAnObject => write!(f, "宏文件顶层必须是 JSON 对象"),
             MacroJsonError::UnknownField { path } => {
-                write!(f, "未知字段 {path}(只认 version/key/enable/actions 与动作的 t_ms/key/event)")
+                write!(
+                    f,
+                    "未知字段 {path}(只认 version/key/enable/actions 与动作的 t_ms/key/event)"
+                )
             }
             MacroJsonError::MissingField { path } => write!(f, "缺少必填字段 {path}"),
             MacroJsonError::WrongType { path, expected } => {
@@ -271,20 +277,22 @@ impl std::fmt::Display for MacroJsonError {
                 f,
                 "字段 {path} 的键名 {name} 不在键表里(名字以键表为准,如 M1/A/上)"
             ),
-            MacroJsonError::UnknownEnable { name } => write!(
-                f,
-                "enable 值 {name} 不认识(只能是 none/once/press/click)"
-            ),
+            MacroJsonError::UnknownEnable { name } => {
+                write!(f, "enable 值 {name} 不认识(只能是 none/once/press/click)")
+            }
             MacroJsonError::UnknownEvent { path, name } => write!(
                 f,
                 "字段 {path} 的 event 值 {name} 不认识(只能是 press/release)"
             ),
             MacroJsonError::EmptyActions => write!(f, "actions 为空:宏至少要有一步动作"),
-            MacroJsonError::TooManyActions { count } => write!(
-                f,
-                "动作数 {count} 超过每宏上限 {MAX_ACTIONS} 步"
-            ),
-            MacroJsonError::BadTimePoint { index, t_ms, problem } => {
+            MacroJsonError::TooManyActions { count } => {
+                write!(f, "动作数 {count} 超过每宏上限 {MAX_ACTIONS} 步")
+            }
+            MacroJsonError::BadTimePoint {
+                index,
+                t_ms,
+                problem,
+            } => {
                 let why = match problem {
                     TimePointProblem::NotTickMultiple => {
                         format!("不是 {TICK_MS}ms 的整倍数(v3.0 固件只认 10ms 拍)")
@@ -311,13 +319,17 @@ impl Macro {
         let obj = root.as_object().ok_or(MacroJsonError::NotAnObject)?;
         for field in obj.keys() {
             if !matches!(field.as_str(), "version" | "key" | "enable" | "actions") {
-                return Err(MacroJsonError::UnknownField { path: field.clone() });
+                return Err(MacroJsonError::UnknownField {
+                    path: field.clone(),
+                });
             }
         }
 
         let version = obj
             .get("version")
-            .ok_or(MacroJsonError::MissingField { path: "version".into() })?
+            .ok_or(MacroJsonError::MissingField {
+                path: "version".into(),
+            })?
             .as_u64()
             .ok_or(wrong_type("version", "整数"))?;
         if version != 1 {
@@ -331,12 +343,15 @@ impl Macro {
         })?;
 
         let enable_name = str_field(obj, "enable", "enable")?;
-        let enable = MacroEnable::from_name(enable_name)
-            .ok_or(MacroJsonError::UnknownEnable { name: enable_name.into() })?;
+        let enable = MacroEnable::from_name(enable_name).ok_or(MacroJsonError::UnknownEnable {
+            name: enable_name.into(),
+        })?;
 
         let items = obj
             .get("actions")
-            .ok_or(MacroJsonError::MissingField { path: "actions".into() })?
+            .ok_or(MacroJsonError::MissingField {
+                path: "actions".into(),
+            })?
             .as_array()
             .ok_or(wrong_type("actions", "数组"))?;
         if items.is_empty() {
@@ -362,7 +377,9 @@ impl Macro {
             let t_path = format!("actions[{index}].t_ms");
             let t_ms = item_obj
                 .get("t_ms")
-                .ok_or(MacroJsonError::MissingField { path: t_path.clone() })?
+                .ok_or(MacroJsonError::MissingField {
+                    path: t_path.clone(),
+                })?
                 .as_u64()
                 .ok_or(wrong_type(&t_path, "整数(毫秒)"))?;
             let problem = if t_ms % u64::from(TICK_MS) != 0 {
@@ -378,15 +395,20 @@ impl Macro {
                 None
             };
             if let Some(problem) = problem {
-                return Err(MacroJsonError::BadTimePoint { index, t_ms, problem });
+                return Err(MacroJsonError::BadTimePoint {
+                    index,
+                    t_ms,
+                    problem,
+                });
             }
 
             let key_path = format!("actions[{index}].key");
             let action_key_name = str_field(item_obj, "key", &key_path)?;
-            let action_key = KeyId::from_name(action_key_name).ok_or(MacroJsonError::UnknownKey {
-                path: key_path,
-                name: action_key_name.into(),
-            })?;
+            let action_key =
+                KeyId::from_name(action_key_name).ok_or(MacroJsonError::UnknownKey {
+                    path: key_path,
+                    name: action_key_name.into(),
+                })?;
 
             let event_path = format!("actions[{index}].event");
             let event_name = str_field(item_obj, "event", &event_path)?;
@@ -444,13 +466,25 @@ pub enum MacroTableError {
     /// enable 字节不是 0..=3。
     InvalidMacroEnable { index: usize, value: u8 },
     /// 动作 event 字节不是 0/1。
-    InvalidMacroEvent { index: usize, action: usize, value: u8 },
+    InvalidMacroEvent {
+        index: usize,
+        action: usize,
+        value: u8,
+    },
     /// 偏移表项指向宏体之外(单位 = 4 字节)。
     BadOffset { index: usize, offset: usize },
     /// 相邻偏移倒挂或空槽(后一个起点 < 前一个起点,或槽 < 4 字节)。
-    SlotsOutOfOrder { index: usize, start: usize, end: usize },
+    SlotsOutOfOrder {
+        index: usize,
+        start: usize,
+        end: usize,
+    },
     /// actionCount 声明的动作数放不进偏移表划出的槽。
-    ActionCountMismatch { index: usize, declared: usize, available: usize },
+    ActionCountMismatch {
+        index: usize,
+        declared: usize,
+        available: usize,
+    },
     /// 写入的宏数超过 [`MAX_MACROS`]。
     TooManyMacros { count: usize },
     /// 写入的单个宏动作数超过 [`MAX_ACTIONS`]。
@@ -476,15 +510,18 @@ impl std::fmt::Display for MacroTableError {
                 f,
                 "宏区 count 字节 {count} 大于上限 {MAX_MACROS}(SS4 MAX_HONG_NUMS)"
             ),
-            MacroTableError::InvalidMacroKey { index, key } => write!(
-                f,
-                "第 {index} 个宏的绑定键字节 {key} 不是 0..=31 的键 id"
-            ),
+            MacroTableError::InvalidMacroKey { index, key } => {
+                write!(f, "第 {index} 个宏的绑定键字节 {key} 不是 0..=31 的键 id")
+            }
             MacroTableError::InvalidMacroEnable { index, value } => write!(
                 f,
                 "第 {index} 个宏的 enable 字节 {value} 不是 0(none)/1(once)/2(press)/3(click)"
             ),
-            MacroTableError::InvalidMacroEvent { index, action, value } => write!(
+            MacroTableError::InvalidMacroEvent {
+                index,
+                action,
+                value,
+            } => write!(
                 f,
                 "第 {index} 个宏第 {action} 步动作的 event 字节 {value} 不是 0(松)/1(按)"
             ),
@@ -496,14 +533,17 @@ impl std::fmt::Display for MacroTableError {
                 f,
                 "宏区偏移表倒挂:第 {index} 个宏的槽位 {start}..{end}(4 字节单位)为空或错序"
             ),
-            MacroTableError::ActionCountMismatch { index, declared, available } => write!(
+            MacroTableError::ActionCountMismatch {
+                index,
+                declared,
+                available,
+            } => write!(
                 f,
                 "第 {index} 个宏声明 {declared} 步动作,但偏移表只给它留了 {available} 字节"
             ),
-            MacroTableError::TooManyMacros { count } => write!(
-                f,
-                "宏数 {count} 超过上限 {MAX_MACROS}(SS4 MAX_HONG_NUMS)"
-            ),
+            MacroTableError::TooManyMacros { count } => {
+                write!(f, "宏数 {count} 超过上限 {MAX_MACROS}(SS4 MAX_HONG_NUMS)")
+            }
             MacroTableError::TooManyActions { key, count } => write!(
                 f,
                 "键 {} 上的宏有 {count} 步动作,超过上限 {MAX_ACTIONS} 步",
@@ -572,7 +612,10 @@ impl MacroTable {
     fn slot(&self, index: usize) -> Result<(usize, usize), MacroTableError> {
         let start = self.blob[MACRO_REGION_OFFSET + 1 + index] as usize;
         if start > BODY_UNITS {
-            return Err(MacroTableError::BadOffset { index, offset: start });
+            return Err(MacroTableError::BadOffset {
+                index,
+                offset: start,
+            });
         }
         let end = if index + 1 < self.macro_count() {
             let end = self.blob[MACRO_REGION_OFFSET + 2 + index] as usize;
@@ -599,8 +642,7 @@ impl MacroTable {
             index,
             key: self.blob[base],
         })?;
-        let action_count =
-            u16::from_le_bytes([self.blob[base + 1], self.blob[base + 2]]) as usize;
+        let action_count = u16::from_le_bytes([self.blob[base + 1], self.blob[base + 2]]) as usize;
         // 声明的动作放不进槽 = 布局自相矛盾(最后一个宏的槽到宏区末尾,
         // 尾部 0xFF 填充不影响:只按 actionCount 读,不多读)。
         if 4 + action_count * 4 > slot_len {
@@ -620,9 +662,11 @@ impl MacroTable {
         for j in 0..action_count {
             let p = base + 4 + j * 4;
             let ticks = u16::from_le_bytes([self.blob[p], self.blob[p + 1]]);
-            let action_key = KeyId::from_index(self.blob[p + 2]).ok_or(
-                MacroTableError::InvalidMacroKey { index, key: self.blob[p + 2] },
-            )?;
+            let action_key =
+                KeyId::from_index(self.blob[p + 2]).ok_or(MacroTableError::InvalidMacroKey {
+                    index,
+                    key: self.blob[p + 2],
+                })?;
             let event = MacroEvent::from_byte(self.blob[p + 3]).ok_or(
                 MacroTableError::InvalidMacroEvent {
                     index,
@@ -681,7 +725,9 @@ impl MacroTable {
     /// 错误,调用方 blob 不动)。
     fn encode_region(macros: &[Macro]) -> Result<Vec<u8>, MacroTableError> {
         if macros.len() > MAX_MACROS {
-            return Err(MacroTableError::TooManyMacros { count: macros.len() });
+            return Err(MacroTableError::TooManyMacros {
+                count: macros.len(),
+            });
         }
         let mut region = vec![0xFF; MACRO_REGION_LEN];
         let mut head = [0u8; HEADER_LEN];
