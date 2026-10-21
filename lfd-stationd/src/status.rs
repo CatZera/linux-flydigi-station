@@ -28,9 +28,8 @@ pub struct StatusV1 {
 impl StatusV1 {
     /// 渲染成 v1 JSON 对象(字段序即输出序,见金样本)。
     pub fn to_json(&self) -> Json {
-        let info = |field: fn(&DeviceInfo) -> Json| {
-            self.info.as_ref().map(field).unwrap_or(Json::Null)
-        };
+        let info =
+            |field: fn(&DeviceInfo) -> Json| self.info.as_ref().map(field).unwrap_or(Json::Null);
         Json::obj(vec![
             ("schema", Json::Num(STATUS_SCHEMA_V1 as f64)),
             ("version", Json::str(env!("CARGO_PKG_VERSION"))),
