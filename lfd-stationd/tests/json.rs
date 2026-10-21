@@ -37,10 +37,7 @@ fn dump_is_compact_and_preserves_construction_order() {
         ("schema", Json::Num(1.0)),
         ("name", Json::str("lfd-stationd")),
         ("on", Json::Bool(true)),
-        (
-            "tags",
-            Json::Arr(vec![Json::str("a"), Json::Num(2.0)]),
-        ),
+        ("tags", Json::Arr(vec![Json::str("a"), Json::Num(2.0)])),
     ]);
     assert_eq!(
         value.dump(),
