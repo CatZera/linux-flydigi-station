@@ -5,6 +5,7 @@ mod common;
 
 use common::write_acks;
 use lfd_station_protocol::keymap::{KEY_TABLE_OFFSET, KeyId, KeyTarget, TurboEnable};
+use lfd_stationctl::config::parse_slot_only_args;
 use lfd_stationctl::keymap::{
     KeymapSetRequest, TurboSpec, parse_keymap_set_args, run_keymap_set, run_keymap_show,
 };
@@ -337,4 +338,20 @@ fn show_renders_all_key_targets_and_turbo_states() {
         out.contains("未激活"),
         "频率 0 的 enable 字节要如实标注:\n{out}"
     );
+}
+
+#[test]
+fn show_slot_args_accept_positional_or_flag() {
+    // show 的槽位形态:[] → 0、[槽] 位置参数、--slot N;越界/重复拒绝
+    let owned = |args: &[&str]| -> Vec<String> { args.iter().map(|s| s.to_string()).collect() };
+    assert_eq!(parse_slot_only_args(&owned(&[])).unwrap(), 0);
+    assert_eq!(parse_slot_only_args(&owned(&["3"])).unwrap(), 3);
+    assert_eq!(parse_slot_only_args(&owned(&["--slot", "2"])).unwrap(), 2);
+    assert!(parse_slot_only_args(&owned(&["9"])).is_err());
+    assert!(parse_slot_only_args(&owned(&["--slot", "9"])).is_err());
+    assert!(
+        parse_slot_only_args(&owned(&["1", "2"])).is_err(),
+        "第二个位置参数必须拒绝"
+    );
+    assert!(parse_slot_only_args(&owned(&["--wat"])).is_err());
 }

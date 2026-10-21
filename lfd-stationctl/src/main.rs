@@ -16,6 +16,7 @@ use lfd_stationctl::config::{
 use lfd_stationctl::fdgprofile::{ProfileLayout, export_fdg_from_dump, import_fdg_profile};
 use lfd_stationctl::info::run_info;
 use lfd_stationctl::install::{resolve_exec, run_install};
+use lfd_stationctl::keymap::keymap_usage;
 use lfd_stationctl::led::{led_usage, parse_led_args, run_led};
 use lfd_stationctl::rumble::{RUMBLE_PULSE, run_rumble};
 use lfd_stationctl::sleep::{run_sleep_get, run_sleep_set};
@@ -31,6 +32,7 @@ fn main() -> ExitCode {
         Some("rumble") => cmd_rumble(&args[1..]),
         Some("sleep") => cmd_sleep(&args[1..]),
         Some("led") => cmd_led(&args[1..]),
+        Some("keymap") => cmd_keymap(&args[1..]),
         Some("forceadapt") => cmd_forceadapt(&args[1..]),
         Some("config") => cmd_config(&args[1..]),
         Some("install") => cmd_install(&args[1..]),
@@ -155,6 +157,40 @@ fn cmd_forceadapt(args: &[String]) -> ExitCode {
             eprintln!(
                 "lfd-stationctl forceadapt: 需要 show 或 set,实际 {other:?}\n\n{}",
                 forceadapt_usage()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `lfd-stationctl keymap show|set`(M4-1 工单 03):键表查看/单键设置,
+/// 均为薄接线,逻辑在库里;set 的 diff/`--yes` 门禁同 restore 纪律。
+fn cmd_keymap(args: &[String]) -> ExitCode {
+    use lfd_stationctl::config::parse_slot_only_args;
+    use lfd_stationctl::keymap::{parse_keymap_set_args, run_keymap_set, run_keymap_show};
+    match args.first().map(String::as_str) {
+        Some("show") => match parse_slot_only_args(&args[1..]) {
+            Ok(slot) => with_transport(|t| run_keymap_show(t, slot)),
+            Err(e) => {
+                eprintln!("lfd-stationctl keymap: {e}\n\n{}", keymap_usage());
+                ExitCode::FAILURE
+            }
+        },
+        Some("set") => match parse_keymap_set_args(args) {
+            Ok(req) => with_transport(|t| run_keymap_set(t, &req)),
+            Err(e) => {
+                eprintln!("lfd-stationctl keymap: {e}\n\n{}", keymap_usage());
+                ExitCode::FAILURE
+            }
+        },
+        Some("help") | Some("--help") | Some("-h") => {
+            println!("{}", keymap_usage());
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!(
+                "lfd-stationctl keymap: 需要 show 或 set,实际 {other:?}\n\n{}",
+                keymap_usage()
             );
             ExitCode::FAILURE
         }
@@ -498,6 +534,13 @@ fn print_usage() {
   rumble <左> <右>  震动测试:左右马达各按 0–255 强度震一下,确认链路与马达健康 [安全]
   sleep [分钟]      查询/设置自动睡眠时间(分钟,0–255;省略参数 = 查询)[安全]
   led <预设>        灯效设置:on/breath/gradient/rainbow/off/default,立即生效、断电不保持(详见 led --help)[安全]
+  keymap show [槽]
+                   按键映射查看:32 键逐行渲染 target(本体/重映射到 X/宏/键鼠)
+                   与连发状态;纯读 [安全]
+  keymap set <键> <目标> [--turbo press|click --freq N] [--slot 0-7] [--yes]
+                   改单键映射:目标 = identity(本体)|键名/键 id(重映射)|macro(宏)|
+                   keymouse(键鼠);--turbo 连发(press 按住/click 点击/off 关);
+                   先 diff 后 --yes 才写(详见 keymap --help)[需确认]
   config dump [槽位] [文件]
                    导出配置档备份:790B config blob + 500B LED blob + 元数据(格式见 docs/dump-format.md);
                    槽位 0–3 = 手柄配置档、4–7 = NS 模式,默认 0;文件省略时用

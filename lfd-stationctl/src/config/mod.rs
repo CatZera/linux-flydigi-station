@@ -18,7 +18,7 @@ mod dump_file;
 
 pub use cli::{
     RestoreArgs, SaveArgs, config_usage, load_restore_file, parse_restore_args, parse_save_args,
-    parse_slot_positional, parse_slot_value,
+    parse_slot_only_args, parse_slot_positional, parse_slot_value,
 };
 pub use device::{
     RESTORE_SLOT_MAX, RestoreDiff, RestoreRequest, read_config_blob, read_led_blob,

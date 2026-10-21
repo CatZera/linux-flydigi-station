@@ -52,6 +52,30 @@ pub fn parse_slot_positional(arg: Option<&str>) -> Result<u8, String> {
     parse_slot_value(arg.unwrap_or("0"))
 }
 
+/// "只收槽位"的 show 形态:`[槽]` 位置参数或 `--slot N`,缺省 0
+/// (keymap/macro 的 show 共用;第二个位置参数与未知选项拒绝)。
+pub fn parse_slot_only_args(args: &[String]) -> Result<u8, String> {
+    let mut slot: Option<u8> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--slot" => {
+                let v = it.next().ok_or("--slot 需要值")?;
+                slot = Some(parse_slot_value(v)?);
+            }
+            other if !other.starts_with('-') && slot.is_none() => {
+                slot = Some(parse_slot_value(other)?);
+            }
+            other => {
+                return Err(format!(
+                    "无法识别的参数 {other:?}(show 只收 [槽] 或 --slot N)"
+                ));
+            }
+        }
+    }
+    Ok(slot.unwrap_or(0))
+}
+
 /// 解析 `lfd-stationctl config restore` 的参数(不含子命令名)。
 ///
 /// 形态:`restore [--factory] <文件> [--slot 0-7] [--yes]`。
