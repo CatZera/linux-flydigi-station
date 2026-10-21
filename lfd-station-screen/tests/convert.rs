@@ -9,6 +9,22 @@ use image::{DynamicImage, ImageBuffer, Rgb};
 /// 合成纯色 PNG(指定尺寸)。
 fn solid_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
     let img = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(w, h, Rgb(rgb)));
+    img_to_png(&img)
+}
+
+/// 合成左红右蓝的双色 PNG(左半 `w/2` 列红、其余列蓝)。
+fn half_red_half_blue_png(w: u32, h: u32) -> Vec<u8> {
+    let mut buf = ImageBuffer::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let color = if x < w / 2 { [255, 0, 0] } else { [0, 0, 255] };
+            buf.put_pixel(x, y, Rgb(color));
+        }
+    }
+    img_to_png(&DynamicImage::ImageRgb8(buf))
+}
+
+fn img_to_png(img: &DynamicImage) -> Vec<u8> {
     let mut v = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Png)
         .unwrap();
@@ -79,4 +95,55 @@ fn quantisation_is_per_channel_independent() {
     let png = solid_png(8, 8, [255, 127, 0]);
     let anim = lfd_station_screen::convert(&png).expect("纯色图必须能转换");
     assert_all_pixels(&anim.frames[0], 0xFC, 0x00);
+}
+
+/// 取帧内 (x, y) 像素的 RGB565 大端字节对。row-major:偏移 4 + (y*160 + x)*2。
+fn pixel(frame: &[u8; 25_604], x: usize, y: usize) -> [u8; 2] {
+    let off = 4 + (y * 160 + x) * 2;
+    [frame[off], frame[off + 1]]
+}
+
+#[test]
+fn pixels_are_rgb565_big_endian_row_major() {
+    // 160×80 原生尺寸(无重采样):左半红、右半蓝。
+    // 手算:红 (255,0,0) → 0xF800 → 大端字节 F8 00;蓝 (0,0,255) → 0x001F → 00 1F。
+    // 大端 = 高字节在前;若实现误写小端,红将变成 00 F8,此测试即红。
+    let png = half_red_half_blue_png(160, 80);
+
+    let anim = lfd_station_screen::convert(&png).expect("原生尺寸图必须能转换");
+    let frame = &anim.frames[0];
+
+    // row-major 抽查:四角与中线两侧
+    assert_eq!(pixel(frame, 0, 0), [0xF8, 0x00], "左上角必须是红");
+    assert_eq!(pixel(frame, 79, 0), [0xF8, 0x00], "首行最后一列红");
+    assert_eq!(pixel(frame, 80, 0), [0x00, 0x1F], "首行第 81 列起必须是蓝");
+    assert_eq!(pixel(frame, 159, 0), [0x00, 0x1F]);
+    assert_eq!(pixel(frame, 0, 79), [0xF8, 0x00], "末行首列仍是红(row-major 纵向连续)");
+    assert_eq!(pixel(frame, 159, 79), [0x00, 0x1F]);
+
+    // 全帧核对:每行前 80 像素红、后 80 像素蓝
+    for y in 0..80 {
+        for x in 0..160 {
+            let expect = if x < 80 { [0xF8, 0x00] } else { [0x00, 0x1F] };
+            assert_eq!(pixel(frame, x, y), expect, "像素 ({x},{y})");
+        }
+    }
+}
+
+#[test]
+fn arbitrary_input_size_stretches_to_160x80_and_header_stays_panel_size() {
+    // 2×1 输入(image crate 可靠编解码,探测已证):头仍按面板 160×80 输出,与输入尺寸无关。
+    let png = half_red_half_blue_png(2, 1);
+
+    let anim = lfd_station_screen::convert(&png).expect("任意尺寸图必须能转换");
+    let frame = &anim.frames[0];
+
+    assert_eq!(&frame[..4], &[0x04, 0x80, 0x02, 0x0A], "头恒为 160×80,不随输入变");
+    // 拉伸策略:单列红像素放大为左 80 列,蓝为右 80 列(最近邻,确定性)
+    for y in 0..80 {
+        for x in 0..160 {
+            let expect = if x < 80 { [0xF8, 0x00] } else { [0x00, 0x1F] };
+            assert_eq!(pixel(frame, x, y), expect, "2×1 拉伸后像素 ({x},{y})");
+        }
+    }
 }
