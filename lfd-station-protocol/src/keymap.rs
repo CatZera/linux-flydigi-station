@@ -262,4 +262,45 @@ impl KeyTable {
             turbo_freq: freq,
         })
     }
+
+    /// 行首字节偏移。
+    fn row_offset(key: KeyId) -> usize {
+        KEY_TABLE_OFFSET + key.index() as usize * 3
+    }
+
+    /// 编辑一个键的 target:只写行首字节,turbo 两字节原样保留。
+    ///
+    /// 规范化(照参考实现 `GamepadConfig.bytes` 的编码分支):identity
+    /// 写 `0xFF`;`Remap(自身)` 与 identity 语义相同,同样写 `0xFF`。
+    /// 宏 `0x20`、键鼠 `0xFE`。
+    pub fn set_target(&mut self, key: KeyId, target: KeyTarget) {
+        let byte = match target {
+            KeyTarget::Identity => 0xFF,
+            KeyTarget::Remap(to) if to == key => 0xFF, // 重映射到自身 = 本体
+            KeyTarget::Remap(to) => to.index(),
+            KeyTarget::Macro => 0x20,
+            KeyTarget::KeyboardMouse => 0xFE,
+        };
+        self.blob[Self::row_offset(key)] = byte;
+    }
+
+    /// 编辑一个键的连发:只写行内 turbo 两字节(enable、freq)。
+    ///
+    /// 一个例外照参考实现的编码:给 **0xFF 形式的 identity 行**开连发时,
+    /// 行首字节同时改写为**自身 id**——参考实现把连发编码为
+    /// `.turbo(自身)`,`0xFF + freq>0` 在其解码里语义是 turbo(none)。
+    /// 关闭连发保留 frequency 字节(参考实现 `.close` 分支同样保留)。
+    pub fn set_turbo(&mut self, key: KeyId, enable: TurboEnable, freq: u8) {
+        let o = Self::row_offset(key);
+        if enable != TurboEnable::Close && freq > 0 && self.blob[o] == 0xFF {
+            self.blob[o] = key.index();
+        }
+        self.blob[o + 1] = enable.as_byte();
+        self.blob[o + 2] = freq;
+    }
+
+    /// 序列化回 config blob:除被编辑的行外逐字节保留(含未建模区)。
+    pub fn to_blob(&self) -> Vec<u8> {
+        self.blob.clone()
+    }
 }
