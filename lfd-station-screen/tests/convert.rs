@@ -4,12 +4,32 @@
 //! 头 4B Little-Endian `04 80 02 0A`、像素 160×80 RGB565 **大端** row-major、
 //! 帧总长 25 604 B、量化 `min(31|63, floor(c/8|4 + 0.5))`、GIF ≤35 帧、延时取 GIF centisecond。
 
-use image::{DynamicImage, ImageBuffer, Rgb};
+use image::codecs::gif::GifEncoder;
+use image::{Delay, DynamicImage, Frame, ImageBuffer, Rgb};
 
 /// 合成纯色 PNG(指定尺寸)。
 fn solid_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
     let img = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(w, h, Rgb(rgb)));
     img_to_png(&img)
+}
+
+/// 合成 GIF:逐帧纯色,延时为毫秒(10 的倍数,GIF centisecond 精确往返,探测已证)。
+fn solid_gif(w: u32, h: u32, frames: &[[u8; 3]], delays_ms: &[u32]) -> Vec<u8> {
+    assert_eq!(frames.len(), delays_ms.len());
+    let mut v = Vec::new();
+    let mut enc = GifEncoder::new(&mut v);
+    for (rgb, ms) in frames.iter().zip(delays_ms) {
+        let img = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(w, h, Rgb(*rgb)));
+        enc.encode_frame(Frame::from_parts(
+            img.to_rgba8(),
+            0,
+            0,
+            Delay::from_numer_denom_ms(*ms, 1),
+        ))
+        .unwrap();
+    }
+    drop(enc);
+    v
 }
 
 /// 合成左红右蓝的双色 PNG(左半 `w/2` 列红、其余列蓝)。
@@ -146,4 +166,48 @@ fn arbitrary_input_size_stretches_to_160x80_and_header_stays_panel_size() {
             assert_eq!(pixel(frame, x, y), expect, "2×1 拉伸后像素 ({x},{y})");
         }
     }
+}
+
+#[test]
+fn gif_converts_every_frame_with_centisecond_delays() {
+    // 3 帧 2×1 GIF,延时 100/250/50 ms(GIF 内部即 10/25/5 centisecond)。
+    let gif = solid_gif(
+        2,
+        1,
+        &[[255, 0, 0], [0, 255, 0], [0, 0, 255]],
+        &[100, 250, 50],
+    );
+
+    let anim = lfd_station_screen::convert(&gif).expect("GIF 必须能转换");
+
+    assert_eq!(anim.frames.len(), 3, "GIF 每一帧都要输出");
+    assert_eq!(anim.delays_ms, vec![100, 250, 50], "延时取 GIF centisecond×10");
+    for (i, frame) in anim.frames.iter().enumerate() {
+        assert_eq!(frame.len(), 25_604, "第 {i} 帧缩放到 160×80 后仍为完整帧");
+    }
+    // 帧内容按序:红 → 全像素 F8 00;绿 → 07 E0;蓝 → 00 1F(手算)
+    assert_all_pixels(&anim.frames[0], 0xF8, 0x00);
+    assert_all_pixels(&anim.frames[1], 0x07, 0xE0);
+    assert_all_pixels(&anim.frames[2], 0x00, 0x1F);
+}
+
+#[test]
+fn gif_at_35_frame_limit_is_accepted_but_36_is_rejected_upfront() {
+    // 协议原文:max 35 frames for k2。35 帧恰好放行。
+    let (colors, delays): (Vec<[u8; 3]>, Vec<u32>) =
+        (0..35).map(|i| ([i as u8, 0, 0], 20)).unzip();
+    let gif = solid_gif(2, 1, &colors, &delays);
+    let anim = lfd_station_screen::convert(&gif).expect("35 帧在上限内必须放行");
+    assert_eq!(anim.frames.len(), 35);
+    assert_eq!(anim.delays_ms.len(), 35);
+
+    // 36 帧:解码后、逐帧转换前拒绝(前置),携带帧数与上限。
+    let (colors, delays): (Vec<[u8; 3]>, Vec<u32>) =
+        (0..36).map(|i| ([i as u8, 0, 0], 20)).unzip();
+    let gif = solid_gif(2, 1, &colors, &delays);
+    let err = lfd_station_screen::convert(&gif).expect_err("36 帧必须被拒绝");
+    assert_eq!(
+        err,
+        lfd_station_screen::ConvertError::TooManyFrames { frames: 36, max: 35 }
+    );
 }

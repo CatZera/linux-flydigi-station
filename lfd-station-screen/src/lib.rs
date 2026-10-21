@@ -19,8 +19,9 @@
 //!
 //! Alpha 通道舍弃:RGB565 TRUE_COLOR 无透明,透明像素按其解码出的 RGB(通常为黑)处理。
 
+use image::codecs::gif::GifDecoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, GenericImageView};
+use image::{AnimationDecoder, DynamicImage, GenericImageView};
 
 /// 面板物理宽度(像素)。
 pub const FRAME_WIDTH: u32 = 160;
@@ -63,11 +64,46 @@ impl std::fmt::Display for ConvertError {
 impl std::error::Error for ConvertError {}
 
 /// 把任意图像字节(PNG/静态图或 GIF)转换成面板动画帧序列。
+///
+/// GIF 逐帧输出,延时取自 GIF 的 centisecond(→毫秒);静态图输出单帧、延时 0。
+/// GIF 超过 [`MAX_FRAMES`] 帧在逐帧转换前即拒绝。
 pub fn convert(data: &[u8]) -> Result<Animation, ConvertError> {
+    let format = image::guess_format(data).map_err(|_| ConvertError::Undecodable)?;
+    if format == image::ImageFormat::Gif {
+        return convert_gif(data);
+    }
     let img = image::load_from_memory(data).map_err(|_| ConvertError::Undecodable)?;
     Ok(Animation {
         frames: vec![encode_frame(&img)],
         delays_ms: vec![0],
+    })
+}
+
+/// GIF → 帧序列:先整段解码、核对帧数(前置拒绝),再逐帧编码。
+fn convert_gif(data: &[u8]) -> Result<Animation, ConvertError> {
+    let decoder =
+        GifDecoder::new(std::io::Cursor::new(data)).map_err(|_| ConvertError::Undecodable)?;
+    let frames = decoder
+        .into_frames()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| ConvertError::Undecodable)?;
+    if frames.len() > MAX_FRAMES {
+        return Err(ConvertError::TooManyFrames {
+            frames: frames.len(),
+            max: MAX_FRAMES,
+        });
+    }
+    let mut out = Vec::with_capacity(frames.len());
+    let mut delays = Vec::with_capacity(frames.len());
+    for frame in frames {
+        // GIF 解码器给出的延时已是毫秒比值(centisecond×10,分母 1)
+        let (numer, denom) = frame.delay().numer_denom_ms();
+        delays.push(numer / denom);
+        out.push(encode_frame(&DynamicImage::ImageRgba8(frame.into_buffer())));
+    }
+    Ok(Animation {
+        frames: out,
+        delays_ms: delays,
     })
 }
 
