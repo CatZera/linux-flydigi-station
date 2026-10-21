@@ -26,3 +26,13 @@ fn static_png_converts_to_a_single_frame_with_zero_delay() {
     assert_eq!(anim.frames[0].len(), 25_604);
     assert_eq!(anim.delays_ms, vec![0], "静态图无动画语义,延时为 0");
 }
+
+#[test]
+fn frame_header_is_the_gold_bytes_04_80_02_0a() {
+    // 协议原文逐字:cf=4 | w=160<<10 | h=80<<21,Little-Endian → 04 80 02 0A
+    let png = solid_png(8, 8, [255, 255, 255]);
+
+    let anim = lfd_station_screen::convert(&png).expect("任意静态图必须能转换");
+
+    assert_eq!(&anim.frames[0][..4], &[0x04, 0x80, 0x02, 0x0A]);
+}
