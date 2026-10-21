@@ -15,3 +15,4 @@ pub mod keymap;
 pub mod led;
 pub mod macros;
 pub mod vendor_input;
+pub mod xinput_screen;

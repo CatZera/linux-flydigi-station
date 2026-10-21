@@ -1,0 +1,69 @@
+//! XInput 通道的 LCD 屏幕上传帧编解码(A5 D0/D1/D2/D3)与应答解析。
+//!
+//! 事实来源:mac 项目 `docs/protocol.md` §2(XInput framing)与 §6
+//! (Screen upload,逐字):
+//!
+//! - 通用 XInput 命令帧 15 字节 `A5 <cmd> <args…> <crc>`,crc = bytes
+//!   `[0..13]` 之和 &0xFF,零填充;
+//! - 屏幕上传四命令(§6,start/data/end/EndAll)各有自己的 CRC 位置
+//!   (中段、零尾),crc = **不含 A5** 的 args 字节和;
+//! - 应答不是独立 report:它混在 64 字节 Xbox 输入报文里,vendor payload
+//!   从偏移 14 起;`r[14]==0x5A && r[15]==0xA5` 才是 screen 应答
+//!   (§2),cmd=`r[16]`(D0..D3)、ret=`r[18]`(0=ok,1=resend)、
+//!   size/offset=`r[19..20]` **大端**;
+//! - 固件以 **D2** 应答 EndAll(不是 D3)——已知 quirk,解析器必须接受。
+//!
+//! 上传只在有线 XInput 通道进行;DInput 版 start(`05 A5 D0 …`)是砖路
+//! (进上传模式后固件 NAK 全部 HID OUT,恢复 = 拔电),本模块**没有**
+//! DInput 形态的编码入口。
+
+/// 通用 XInput 命令帧总长(§2:"Command packets are 15 bytes")。
+pub const XINPUT_COMMAND_FRAME_LEN: usize = 15;
+
+/// start 命令字节(`A5 D0`,§6)。
+pub const SCREEN_CMD_START: u8 = 0xD0;
+
+/// data 命令字节(`A5 D1`,§6)。
+pub const SCREEN_CMD_DATA: u8 = 0xD1;
+
+/// end 命令字节(`A5 D2`,§6)。
+pub const SCREEN_CMD_END: u8 = 0xD2;
+
+/// EndAll 命令字节(`A5 D3`,§6)。固件以 **D2** 应答它(quirk)。
+pub const SCREEN_CMD_END_ALL: u8 = 0xD3;
+
+/// §6 记录的 gifType(GIF 上传;单帧壁纸走同一形态)。
+pub const GIF_TYPE_GIF: u8 = 1;
+
+/// 帧间隔字节:照 Space Station 3.4 硬编码 02(§6;SS4 语义为 100ms
+/// 单位,实测按 3.4 发送)。
+pub const PERIOD_SS34: u8 = 0x02;
+
+/// 编码一条 start 帧(§6,总长 15 字节 = 通用命令帧形态):
+/// `A5 D0 09 01 <gifType> <N> <num> <period> <sizeHi> <sizeLo> <crc> 00 00 00 00`,
+/// crc = sum(bytes 1..9) &0xFF(不含 A5 与零尾),period 固定
+/// [`PERIOD_SS34`]。
+pub fn encode_screen_start(
+    gif_type: u8,
+    total_frames: u8,
+    frame_num: u8,
+    size: u16,
+) -> [u8; XINPUT_COMMAND_FRAME_LEN] {
+    let mut frame = [0u8; XINPUT_COMMAND_FRAME_LEN];
+    frame[0] = 0xA5;
+    frame[1] = SCREEN_CMD_START;
+    frame[2] = 0x09;
+    frame[3] = 0x01;
+    frame[4] = gif_type;
+    frame[5] = total_frames;
+    frame[6] = frame_num;
+    frame[7] = PERIOD_SS34;
+    frame[8..10].copy_from_slice(&size.to_be_bytes());
+    frame[10] = byte_sum(&frame[1..10]);
+    frame
+}
+
+/// bytes 字节和 &0xFF。
+fn byte_sum(bytes: &[u8]) -> u8 {
+    (bytes.iter().fold(0u16, |acc, b| acc + u16::from(*b)) & 0xFF) as u8
+}
