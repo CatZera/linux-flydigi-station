@@ -4,8 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] start/data/end/EndAll 编码金样本(含 CRC 与填充)
 - [ ] 应答解析:ret 0/1(重发)、offset 链、D3→D2 quirk
 - [ ] 三关全绿
+
+## Comments
+
+- 2026-10-22:实现子代理 TDD 完成并合入 9624bce(16 测试,API 见该模块;TDD 修掉一处解析越界)。
