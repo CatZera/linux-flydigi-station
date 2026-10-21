@@ -79,3 +79,74 @@ fn parses_the_documented_four_action_macro_on_m1() {
         assert_eq!(action.event, event);
     }
 }
+
+/// 偏移表语义:第 i 项 = 宏 i 的起点(4 字节单位,相对头部之后),
+/// 最后一个宏的结束固定为宏区末尾。金样本:两个宏——M1 上 4 步
+/// (5 单位),偏移表第 2 项 = 05 指向 M2 的 1 步宏。
+#[test]
+fn offset_table_chains_multiple_macros() {
+    let region: &[u8] = &[
+        0x02, 0x00, 0x05, 0x00, 0x00, 0x00, // count=2,宏0 从 0 单位、宏1 从 5 单位
+        0x12, 0x04, 0x00, 0x02, // M1:4 步(占 1+4=5 单位)
+        0x00, 0x00, 0x04, 0x01,
+        0x0a, 0x00, 0x04, 0x00,
+        0x14, 0x00, 0x05, 0x01,
+        0x1e, 0x00, 0x05, 0x00,
+        0x13, 0x01, 0x00, 0x03, // M2:1 步,enable=click
+        0x00, 0x00, 0x0c, 0x01, // t=0(0ms)L2 按
+    ];
+    let table = MacroTable::parse(&synthetic_blob(region)).expect("偏移链形态必须解析成功");
+
+    let macros = table.macros();
+    assert_eq!(macros.len(), 2);
+    assert_eq!(macros[0].key, key(18), "第一个宏绑定 M1");
+    assert_eq!(macros[0].actions.len(), 4);
+    let m2 = &macros[1];
+    assert_eq!(m2.key, key(19), "第二个宏绑定 M2");
+    assert_eq!(m2.enable, MacroEnable::Click);
+    assert_eq!(m2.actions.len(), 1);
+    assert_eq!(m2.actions[0].t_ms, 0);
+    assert_eq!(m2.actions[0].key, key(12), "L2");
+    assert_eq!(m2.actions[0].event, MacroEvent::Press);
+}
+
+/// 解析 → 不编辑 → 序列化 == 原字节(含 0xA5 未建模填充;宏区后部
+/// 的 0xFF 填充原样保留)。
+#[test]
+fn round_trip_without_edits_is_byte_identical() {
+    let region: &[u8] = &[
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x12, 0x04, 0x00, 0x02,
+        0x00, 0x00, 0x04, 0x01,
+        0x0a, 0x00, 0x04, 0x00,
+        0x14, 0x00, 0x05, 0x01,
+        0x1e, 0x00, 0x05, 0x00,
+    ];
+    let blob = synthetic_blob(region);
+    let table = MacroTable::parse(&blob).unwrap();
+    assert_eq!(table.to_blob(), blob, "不编辑必须逐字节一致");
+}
+
+// ---------------------------------------------------------------------------
+// 真实出厂基线回归:fixtures/factory-config-v30.bin(v3.0,790 B)。
+// 对该 blob 宏区的人读:offset 230 处 count=00、其后 5 字节偏移表
+// 全 00,再往后整区 0xFF —— 即"没有宏"(与参考实现 encodeMacros([])
+// 的输出形态一致)。
+// ---------------------------------------------------------------------------
+
+use std::fs;
+
+/// 出厂基线的宏区如实断言:count=0 → 空宏表;不编辑往返逐字节一致。
+#[test]
+fn factory_baseline_macro_region_is_empty_and_round_trips() {
+    let blob = fs::read("tests/fixtures/factory-config-v30.bin").expect("fixture 必须存在");
+    assert_eq!(blob.len(), 790);
+    assert_eq!(blob[MACRO_REGION_OFFSET], 0x00, "出厂宏区 count = 0");
+
+    let table = MacroTable::parse(&blob).expect("出厂基线必须解析成功");
+    assert!(
+        table.macros().is_empty(),
+        "count=0 → 没有宏,不做任何猜测"
+    );
+    assert_eq!(table.to_blob(), blob, "不编辑必须逐字节一致");
+}
