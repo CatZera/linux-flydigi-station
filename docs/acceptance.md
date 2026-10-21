@@ -79,7 +79,7 @@
 对应 spec 验收 3;待验行 [C4 / C8](verified.md#acc3)。服务保持停止
 (CLI 直连)。
 
-- [ ] `apex4ctl led on #ff0033`:灯效**立即**变为指定常色(C4)
+- [x] `apex4ctl led on #ff0033`:灯效**立即**变为指定常色(C4)
 - [ ] 逐个预设:`apex4ctl led rainbow`、`led breath #00ff00`、
       `led gradient #ff0000 #0000ff`、`led off`、`led default`,
       各自立即生效;`led --help` 参数(--speed/--brightness/--slot)
@@ -90,7 +90,7 @@
 - [ ] flash 保存后保持:`apex4ctl led breath #00ffff` →
       `apex4ctl config save --yes`(二次确认提示应出现)→ 手柄
       关机再开机 → 灯效保持(C8 后半)
-- [ ] 震动顺检:`apex4ctl rumble 200 40`,左右马达按不同强度震一下
+- [x] 震动顺检:`apex4ctl rumble 200 40`,左右马达按不同强度震一下
       后停(C2;与验收 5 的"无残留"互为印证)
 
 ## 验收 4:config dump/restore 字节往返一致、恢复出厂可用
