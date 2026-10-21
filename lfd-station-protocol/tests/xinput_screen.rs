@@ -152,3 +152,94 @@ fn generic_xinput_command_pads_args_and_covers_header_in_crc() {
     assert_eq!(frame[4..14], [0x00; 10][..]);
     assert_eq!(frame[14], 0x36);
 }
+
+// ---------------------------------------------------------------------------
+// 应答解析(§2/§6):应答不是独立 report,它混在 64 字节 Xbox 输入报文
+// 里,vendor payload 从偏移 14 起;`r[14]==0x5A && r[15]==0xA5` 才是
+// screen 应答,cmd=r[16]、ret=r[18](0=ok,1=resend)、size/offset=
+// r[19..20] 大端。§6 未记录完整真实样本,金样例按文档字段偏移构造,
+// 字节字面量手写。
+// ---------------------------------------------------------------------------
+
+use lfd_station_protocol::xinput_screen::{
+    RET_OK, RET_RESEND, ScreenReply, parse_screen_reply,
+};
+
+/// 构造一条 64 字节输入报文,r[16]/r[18]/r[19..20] 按文档偏移填入。
+fn screen_reply_report(cmd: u8, ret: u8, value: [u8; 2]) -> [u8; 64] {
+    let mut report = [0u8; 64];
+    report[14] = 0x5A;
+    report[15] = 0xA5;
+    report[16] = cmd;
+    report[18] = ret;
+    report[19] = value[0];
+    report[20] = value[1];
+    report
+}
+
+/// D1 应答 ret=0(ok):下一包 offset 在 r[19..20] 大端。第一包(26 字节)
+/// 送达后固件回 26(0x00 1A)。
+#[test]
+fn data_reply_ok_decodes_next_offset_big_endian() {
+    let reply = parse_screen_reply(&screen_reply_report(
+        SCREEN_CMD_DATA,
+        RET_OK,
+        [0x00, 0x1A],
+    ))
+    .expect("D1 ok 应答应解析");
+    assert_eq!(
+        reply,
+        ScreenReply {
+            cmd: SCREEN_CMD_DATA,
+            ret: RET_OK,
+            size_or_offset: 26,
+        }
+    );
+    assert!(!reply.wants_resend());
+}
+
+/// D1 应答 ret=1(resend):同一包重发,offset 链保持大端——r[19]=0x01、
+/// r[20]=0x00 必须解出 256(小端会解出 1,判据即此)。
+#[test]
+fn data_reply_resend_keeps_big_endian_offset_chain() {
+    let reply = parse_screen_reply(&screen_reply_report(
+        SCREEN_CMD_DATA,
+        RET_RESEND,
+        [0x01, 0x00],
+    ))
+    .expect("D1 resend 应答应解析");
+    assert_eq!(reply.ret, RET_RESEND);
+    assert_eq!(reply.size_or_offset, 256, "0x0100 大端 = 256,不是 1");
+    assert!(reply.wants_resend());
+}
+
+/// D0(start)应答:ret=0,r[19..20] 是 size 回显(25 604 = 0x6404 大端)。
+#[test]
+fn start_reply_echoes_size_big_endian() {
+    let reply = parse_screen_reply(&screen_reply_report(
+        SCREEN_CMD_START,
+        RET_OK,
+        [0x64, 0x04],
+    ))
+    .expect("D0 应答应解析");
+    assert_eq!(reply.cmd, SCREEN_CMD_START);
+    assert_eq!(reply.size_or_offset, 25_604);
+}
+
+/// EndAll 的应答是 **D2**,不是 D3(§6 已知 quirk:固件以 D2 应答
+/// EndAll)。解析器必须原样接受 D2——编排层发 D3 后等的就是它。
+#[test]
+fn end_all_is_acked_as_d2_quirk_and_parser_accepts_it() {
+    // 这是发出 A5 D3 后实际会回来的形状:cmd = D2
+    let reply = parse_screen_reply(&screen_reply_report(SCREEN_CMD_END, RET_OK, [0x00, 0x00]))
+        .expect("EndAll 的 D2 应答必须解析成功(已知 quirk)");
+    assert_eq!(reply.cmd, SCREEN_CMD_END);
+    assert!(!reply.wants_resend());
+}
+
+/// 照抄守卫:ret 语义字节与文档一致(0=ok,1=resend)。
+#[test]
+fn ret_constants_match_sources_verbatim() {
+    assert_eq!(RET_OK, 0);
+    assert_eq!(RET_RESEND, 1);
+}

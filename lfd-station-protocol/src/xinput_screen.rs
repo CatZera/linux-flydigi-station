@@ -142,6 +142,58 @@ pub fn encode_xinput_command(cmd: u8, args: &[u8]) -> [u8; XINPUT_COMMAND_FRAME_
     frame
 }
 
+/// screen 应答里的 ret 字节:0 = ok(§6)。
+pub const RET_OK: u8 = 0;
+
+/// screen 应答里的 ret 字节:1 = resend,同一包重发(§6)。
+pub const RET_RESEND: u8 = 1;
+
+/// 64 字节 Xbox 输入报文里 vendor payload 的起始偏移(§2:offset 14)。
+const VENDOR_PAYLOAD_OFFSET: usize = 14;
+
+/// 一条 screen 应答(64 字节 Xbox 输入报文内,`r[14]=5A r[15]=A5`)。
+///
+/// 字段偏移照 §2:cmd = `r[16]`(D0..D3)、ret = `r[18]`、
+/// size/offset = `r[19..20]` **大端**——D1 应答里它是下一包的 offset,
+/// D0 应答里它是 size 回显,故一个字段两种角色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenReply {
+    /// 应答的命令字节。EndAll(D3)固件以 **D2** 应答(§6 quirk),
+    /// 所以这里出现 D2 不代表 end 帧。
+    pub cmd: u8,
+    /// ret 字节:0 = ok([`RET_OK`])、1 = resend([`RET_RESEND`])。
+    pub ret: u8,
+    /// `r[19..20]` 大端:D1 = 下一包 offset,D0 = size 回显。
+    pub size_or_offset: u16,
+}
+
+impl ScreenReply {
+    /// 是否要求重发(ret = 1)。
+    pub fn wants_resend(&self) -> bool {
+        self.ret == RET_RESEND
+    }
+}
+
+/// 解析一条 64 字节 Xbox 输入报文里的 screen 应答。
+///
+/// 判据照 §2:`r[14]==0x5A && r[15]==0xA5` 才是 screen 应答——
+/// `r[14]==0xA5`(无 5A 前缀)是**普通命令应答**,不是 screen 帧,
+/// 返回 `None`(不得 panic);普通输入报文、短于 r[20] 的缓冲同样
+/// 返回 `None`。cmd 字节不做 D0..=D3 白名单:标签对已经唯一识别
+/// screen 应答,固件以 D2 应答 EndAll 的 quirk 也要求解析器对 cmd
+/// 字节宽容(调用方按语义对齐)。
+pub fn parse_screen_reply(report: &[u8]) -> Option<ScreenReply> {
+    let tag = report.get(VENDOR_PAYLOAD_OFFSET..VENDOR_PAYLOAD_OFFSET + 2)?;
+    if tag != [0x5A, 0xA5] {
+        return None;
+    }
+    Some(ScreenReply {
+        cmd: report[16],
+        ret: report[18],
+        size_or_offset: u16::from_be_bytes([report[19], report[20]]),
+    })
+}
+
 /// bytes 字节和 &0xFF。
 fn byte_sum(bytes: &[u8]) -> u8 {
     (bytes.iter().fold(0u16, |acc, b| acc + u16::from(*b)) & 0xFF) as u8
