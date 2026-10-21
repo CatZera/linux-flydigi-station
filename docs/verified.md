@@ -58,6 +58,10 @@
 | L6 | 手柄不在 ≥10 分钟:进程稳定空转、内存无增长(journal 无刷屏) | `journalctl --user -u lfd-stationd` 观察 | — | — | 待验证 | [工单 07](#sec-07) |
 | L7 | dongle 形态 pad 关机静默:会话保持、读数冻结——冻结值是否需要中性化待裁决 | 底座连接 + pad 关机观测 | — | — | 待验证 | [工单 07](#sec-07) |
 | L8 | SIGTERM 实测:`systemctl --user stop lfd-stationd` 退出码 0、日志出现"已退出(震动已清零、虚拟设备已销毁)" | `systemctl --user stop lfd-stationd` | 有线 | 6.8.3.6 | ✅ 已验证:stop → 日志"已退出(震动已清零、虚拟设备已销毁)";ExecMainStatus=0,journal 17:02/18:26 两见 | [工单 07](#sec-07) |
+| F3 | forceadapt show:真机渲染两扳机(出厂档应显示键表 fixture 同源状态) | `lfd-stationctl forceadapt show`(停服务直连) | — | — | 待验证 | [M4-2](#sec-10) |
+| F4 | forceadapt set --yes:真机写入后 show 反映新参数、dump 的 adapter 块与写入一致 | forceadapt set 左/右 扳机+模式+参数 --yes → show 与 dump 对照 | — | — | 待验证 | [M4-2](#sec-10) |
+| F5 | ForceAdapt 物理效果裁决:Apex 4 `IsSupportTriggerVibration=false`(k2),adapter 块写入后扳机是否有物理反馈 | 游戏内/桌面按扳机感受;与 pad 屏幕菜单 "Trig mode" 同路径 | — | — | 待验证 | [M4-2](#sec-10) |
+| F6 | 菜单预设尾 4 字节(bytes 16..19)实机补全:用 pad 屏幕 Trig mode 设各模式后 dump 对照 | pad 菜单设置 → `config dump` → 对 adapter 块 bytes16..19 | — | — | 待验证 | [M4-2](#sec-10) |
 | F1 | 真实 `.fdgprofile` 样本:解析与布局解释与 Windows/mac 空间站导出的真实文件对拍 | `lfd-stationctl config import-fdg <真实样本>` | — | — | 待验证 | [工单 13](#sec-13) |
 | F2 | v3.1 布局(840 B):本固件未出现;真机为 v3.1 固件时实测导入与 restore 效果 | `import-fdg` + `restore`(仅 v3.1 固件适用) | — | — | 待验证 | [工单 13](#sec-13) |
 
