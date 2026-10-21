@@ -28,9 +28,14 @@ impl RateCounter {
     }
 
     /// 当前窗口内的事件数(询问时刻的瞬时速率)。
+    ///
+    /// 判据 `t + window > now`(不走饱和减法):事件恰在 `now = t+window`
+    /// 时过期;时钟从 0 起的新计数器不会丢首帧。
     pub fn rate(&self, now_ms: u64) -> u64 {
-        let cutoff = now_ms.saturating_sub(self.window_ms);
-        self.events.iter().filter(|&&t| t > cutoff).count() as u64
+        self.events
+            .iter()
+            .filter(|&&t| t + self.window_ms > now_ms)
+            .count() as u64
     }
 
     /// 在册时间戳数(修剪行为的观测口)。
@@ -38,10 +43,14 @@ impl RateCounter {
         self.events.len()
     }
 
-    /// 丢弃早于等于 `now_ms − window` 的时间戳。
+    /// 修剪:丢弃已过期(`t + window <= now`)的时间戳,与 [`Self::rate`]
+    /// 的过期时刻一致。
     fn prune(&mut self, now_ms: u64) {
-        let cutoff = now_ms.saturating_sub(self.window_ms);
-        while self.events.front().is_some_and(|&t| t <= cutoff) {
+        while self
+            .events
+            .front()
+            .is_some_and(|&t| t + self.window_ms <= now_ms)
+        {
             self.events.pop_front();
         }
     }

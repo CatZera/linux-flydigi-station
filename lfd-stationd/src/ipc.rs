@@ -250,3 +250,188 @@ fn read_limited_line(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 设备登记处与 daemon 真实执行面
+// ---------------------------------------------------------------------------
+
+use std::sync::{Mutex, MutexGuard};
+
+use lfd_station_protocol::command::{
+    CMD_GET_DEVICE_INFO, DeviceInfo, encode_command_frame, parse_device_info,
+};
+
+use crate::hid::HidDevice;
+use crate::led::{build_led_request, run_led};
+use crate::rumble::run_rumble;
+use crate::shared_device::{DEFAULT_REPLY_TIMEOUT, SharedVendor};
+use crate::status::StatusCore;
+use crate::transport::CommandTransport;
+
+/// 当前中继会话句柄的登记处:监督者接入时登记、拆台时取走;命令路径
+/// 从这里拿共享句柄执行(拔插竞态下拿到的是残留 Arc——事务自然报错,
+/// 不误伤新会话)。
+#[derive(Default)]
+pub struct DeviceSlot {
+    current: Mutex<Option<Arc<SharedVendor>>>,
+}
+
+impl DeviceSlot {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记一个新打开的设备(包成共享句柄)。
+    pub fn install(&self, device: Box<dyn HidDevice>) -> Arc<SharedVendor> {
+        let shared = SharedVendor::new(device);
+        *self.current_slot() = Some(Arc::clone(&shared));
+        shared
+    }
+
+    /// 登记一个已建好的共享句柄(监督者自己持有一份用于中继拍)。
+    pub fn install_shared(&self, shared: Arc<SharedVendor>) {
+        *self.current_slot() = Some(shared);
+    }
+
+    /// 取走当前登记(会话结束);返回值供调用方丢弃。
+    pub fn take(&self) -> Option<Arc<SharedVendor>> {
+        self.current_slot().take()
+    }
+
+    /// 当前登记的共享句柄(无会话为 `None`)。
+    pub fn shared(&self) -> Option<Arc<SharedVendor>> {
+        self.current
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn current_slot(&self) -> MutexGuard<'_, Option<Arc<SharedVendor>>> {
+        self.current
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// daemon 侧真实执行面:status 走缓存,命令走共享句柄(分时复用)。
+pub struct DaemonIpc {
+    core: Arc<StatusCore>,
+    devices: DeviceSlot,
+}
+
+impl DaemonIpc {
+    pub fn new(core: Arc<StatusCore>) -> Self {
+        Self {
+            core,
+            devices: DeviceSlot::new(),
+        }
+    }
+
+    /// 设备登记处(监督者接线用)。
+    pub fn devices(&self) -> &DeviceSlot {
+        &self.devices
+    }
+
+    /// 强制向设备查询一次 info 并回写缓存(info 命令与缓存过期的
+    /// status 共用此路)。
+    fn refresh_info(&self) -> Result<DeviceInfo, String> {
+        let info = self.query_info()?;
+        self.core.set_info(info.clone());
+        Ok(info)
+    }
+
+    fn query_info(&self) -> Result<DeviceInfo, String> {
+        let shared = self.no_device_guard()?;
+        let mut transport = shared.transport(DEFAULT_REPLY_TIMEOUT);
+        let reply = transport
+            .transact(&encode_command_frame(CMD_GET_DEVICE_INFO, &[]))
+            .map_err(|err| format!("设备信息查询失败:{err}"))?;
+        parse_device_info(&reply)
+            .ok_or_else(|| "设备信息应答无法解析(回显不是 236 或帧形态不对)".to_string())
+    }
+
+    fn no_device_guard(&self) -> Result<Arc<SharedVendor>, String> {
+        self.devices
+            .shared()
+            .ok_or_else(|| "手柄不在位(等待设备:插上后自动恢复,命令无需重试队列)".to_string())
+    }
+}
+
+impl IpcHandler for DaemonIpc {
+    fn handle(&self, request: Request) -> Response {
+        match request {
+            Request::Status => {
+                // 低速字段:缓存未过期直接答;过期/缺失先向设备问一轮。
+                // 查询失败不拖垮快照——设备在位但详情未知也是有效状态
+                // (面板显示"在位、详情待取",好过整页报错刷屏)。
+                if !self.core.info_fresh() && self.devices.shared().is_some() {
+                    let _ = self.refresh_info();
+                }
+                Response::Ok(self.core.status_v1().to_json())
+            }
+            Request::Info => match self.refresh_info() {
+                Ok(info) => Response::Ok(info_json(&info)),
+                Err(message) => Response::Err(message),
+            },
+            Request::Led {
+                preset,
+                colors,
+                speed,
+                brightness,
+                slot,
+            } => {
+                let refs: Vec<&str> = colors.iter().map(String::as_str).collect();
+                let request = match build_led_request(&preset, &refs, speed, brightness, slot) {
+                    Ok(request) => request,
+                    Err(message) => return Response::Err(message),
+                };
+                let shared = match self.no_device_guard() {
+                    Ok(shared) => shared,
+                    Err(message) => return Response::Err(message),
+                };
+                let mut transport = shared.transport(DEFAULT_REPLY_TIMEOUT);
+                match run_led(&mut transport, &request) {
+                    Ok(text) => Response::Ok(message_json(text)),
+                    Err(err) => Response::Err(format!("LED 写失败:{err}")),
+                }
+            }
+            Request::Rumble {
+                left,
+                right,
+                duration_ms,
+            } => {
+                let shared = match self.no_device_guard() {
+                    Ok(shared) => shared,
+                    Err(message) => return Response::Err(message),
+                };
+                let mut transport = shared.transport(DEFAULT_REPLY_TIMEOUT);
+                match run_rumble(
+                    &mut transport,
+                    left,
+                    right,
+                    Duration::from_millis(duration_ms),
+                ) {
+                    Ok(text) => Response::Ok(message_json(text)),
+                    Err(err) => Response::Err(format!("震动测试失败:{err}")),
+                }
+            }
+        }
+    }
+}
+
+/// info 命令的负载:设备派生字段(status 快照的设备半边,单独取用)。
+fn info_json(info: &DeviceInfo) -> Json {
+    Json::obj(vec![
+        ("device_type", Json::Num(info.device_type as f64)),
+        ("connection", Json::Num(info.connection as f64)),
+        ("battery_level", Json::Num(info.battery_level as f64)),
+        ("battery_charging", Json::Bool(info.battery_charging())),
+        ("firmware", Json::str(info.firmware_version())),
+        ("cpu_type", Json::Num(info.cpu_type as f64)),
+    ])
+}
+
+/// 文本型命令结果的统一负载。
+fn message_json(text: String) -> Json {
+    Json::obj(vec![("message", Json::str(text))])
+}

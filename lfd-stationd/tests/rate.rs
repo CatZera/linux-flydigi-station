@@ -49,3 +49,13 @@ fn idle_counter_reports_zero_without_events() {
     assert_eq!(counter.rate(0), 0);
     assert_eq!(counter.rate(123456), 0);
 }
+
+#[test]
+fn a_fresh_counters_first_event_at_zero_is_not_dropped() {
+    // 时钟从 0 起的新会话(注入假钟/进程刚启动):窗口未满时全部在窗内
+    let mut counter = RateCounter::new(1000);
+    for t in 0..5 {
+        counter.record(t);
+    }
+    assert_eq!(counter.rate(4), 5, "now < window 时所有事件都在窗口内");
+}
