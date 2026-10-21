@@ -1,8 +1,8 @@
 # `.ap4dump` 配置档备份文件格式(版本 1)
 
-> 工单 11(`apex4ctl config dump`)的导出产物;工单 12(restore)与
-> 工单 13(`.fdgprofile` 互导)的地基。权威实现:`apex4ctl::config`
-> (`encode_dump_file`);布局由 `apex4ctl/tests/config.rs` 的手写金样本
+> 工单 11(`lfd-stationctl config dump`)的导出产物;工单 12(restore)与
+> 工单 13(`.fdgprofile` 互导)的地基。权威实现:`lfd-stationctl::config`
+> (`encode_dump_file`);布局由 `lfd-stationctl/tests/config.rs` 的手写金样本
 > 逐字节钉死。修改布局必须升格式版本,不得在版本 1 内偷改。
 
 ## 设计约束
@@ -59,7 +59,7 @@ offset  size  field          说明
 3. `config_len`/`led_len` 合理(config: 790 或 840;LED: 500)——
    长度异常按损坏文件拒绝,不猜。
 
-工单 12 的权威读取实现:`apex4ctl::config::parse_dump_file`
+工单 12 的权威读取实现:`lfd-stationctl::config::parse_dump_file`
 (restore 与 `--factory` 基线回写共用)。restore 写回按头内长度
 取数;若 config 长度与设备当前 blob 不一致(v3.0/v3.1 布局冲突),
 restore 硬拒绝写入,`--yes` 不放行。

@@ -25,12 +25,12 @@
 
 | 编号 | 验证项 | 命令/操作 | 模式 | 固件版本 | 结果 | 详节 |
 |---|---|---|---|---|---|---|
-| <a id="acc1"></a>A1 | 安装落位后非 root 可跑守护进程(hidraw/uhid 无 EACCES) | `apex4ctl install` + root 两步;普通用户 `apex4d` 冒烟 | 有线 | 6.8.3.6 | ✅ 已验证:用户级服务常驻,发现/读写 vendor hidraw15、经 /dev/uhid 创建虚拟 Edge,全程无 EACCES | [工单 08](#sec-08) |
+| <a id="acc1"></a>A1 | 安装落位后非 root 可跑守护进程(hidraw/uhid 无 EACCES) | `lfd-stationctl install` + root 两步;普通用户 `lfd-stationd` 冒烟 | 有线 | 6.8.3.6 | ✅ 已验证:用户级服务常驻,发现/读写 vendor hidraw15、经 /dev/uhid 创建虚拟 Edge,全程无 EACCES | [工单 08](#sec-08) |
 | A2 | `udevadm trigger --subsystem-match=misc` 即时生效(/dev/uhid ACL 立即带 uaccess) | 装规则后不重启机器:`getfacl /dev/uhid` | 有线 | 6.8.3.6 | ✅ 已验证:trigger(含 misc)后 /dev/uhid 以普通用户打开成功(虚拟设备创建即证) | [工单 08](#sec-08) |
-| A3 | USB 有线插入 → 用户服务自启 → 虚拟 DualSense Edge 创建 → Steam 识别(spec 验收 1 部署链) | 插线;`journalctl --user -u apex4d -f`;Steam 控制器列表 | 有线 | 6.8.3.6 | ◐ 部分验证:USB 重枚举后服务自动接入、hid-playstation 注册 DualSense Edge(手柄/Motion/Touchpad/Headset 四节点);Steam 识别待人工 | [工单 08](#sec-08) |
+| A3 | USB 有线插入 → 用户服务自启 → 虚拟 DualSense Edge 创建 → Steam 识别(spec 验收 1 部署链) | 插线;`journalctl --user -u lfd-stationd -f`;Steam 控制器列表 | 有线 | 6.8.3.6 | ◐ 部分验证:USB 重枚举后服务自动接入、hid-playstation 注册 DualSense Edge(手柄/Motion/Touchpad/Headset 四节点);Steam 识别待人工 | [工单 08](#sec-08) |
 | A4 | SDL2/SDL3 游戏只见虚拟手柄(无双重输入) | 重启 Steam 后设备列表/游戏内 | — | — | 待验证 | [工单 08](#sec-08) |
-| A5 | `--no-hide` 调试路径与默认自愈 | `apex4d --no-hide` → 重启 Steam;再 `systemctl --user restart apex4d` | — | — | 待验证 | [工单 08](#sec-08) |
-| A6 | 2.4G 底座发现与中继(与有线同 VID:PID `04b4:2412`、产品字符串不同,识别不靠名字) | 底座插入;中继工作;`apex4ctl info` 连接=0 | — | — | 待验证 | [工单 01/02](#sec-relay) |
+| A5 | `--no-hide` 调试路径与默认自愈 | `lfd-stationd --no-hide` → 重启 Steam;再 `systemctl --user restart lfd-stationd` | — | — | 待验证 | [工单 08](#sec-08) |
+| A6 | 2.4G 底座发现与中继(与有线同 VID:PID `04b4:2412`、产品字符串不同,识别不靠名字) | 底座插入;中继工作;`lfd-stationctl info` 连接=0 | — | — | 待验证 | [工单 01/02](#sec-relay) |
 | R1 | 基本输入逐项正确:按键/hat/摇杆/线性扳机/Home(vendor 流 byte 8 bit 3 → DS PS 键) | `evtest` 虚拟 Edge 节点;Steam | — | — | 待验证 | [工单 03](#sec-relay) |
 | R2 | 陀螺仪可用:Steam gyro-to-mouse 光标跟随;DS 原生六轴游戏内可用(spec 故事 8) | Steam 控制器设置开 gyro-to-mouse 转动手柄 | 有线 | 6.8.3.6 | ◐ 部分验证:evdev 侧活六轴(2 秒 155 个 ABS);Steam gyro-to-mouse 待人工 | [工单 04](#sec-04) |
 | R3 | 静止读数参考:平放脸朝上 accel ≈(0, +0.12, +1) g、gyro ≈ 0;若有常值偏移优先怀疑 blob 服务链 | Steam 运动传感器读数/游戏内观测 | 有线 | 6.8.3.6 | ✅ 已验证:平放重力轴 ≈8130(DS 8192/g ≈ 0.99g),水平两轴 ±1 LSB 抖动,gyro ≈ 0 | [工单 04](#sec-04) |
@@ -39,26 +39,26 @@
 | R6 | 震动转发:真机双马达按强度震动、Steam 停止报文后无残留 | 游戏内震动/退出震动场景 | — | — | 待验证 | [`05 0F` 行](#cmd-table) |
 | R7 | IMU 推流门控(笔记 08 开放问题"IMU 是否无条件推流"的实机裁决):config blob byte 137(motion mapType)≠ 0 才推 IMU | 改 byte137 前后对比原始 vendor 流 | 有线 | 6.8.3.6 | ✅ 已验证:出厂档 byte137=0 → IMU 区全零;写 1 后 accel Z=799≈1g(792.2 LSB/g),流维持 ~500 Hz | [工单 04](#sec-04) |
 | R8 | 摇杆左右归属(笔记 08 #3 的实机裁决):vendor 17/19=左、21/22=右(macOS §9 布局) | Steam testing device input 左右互反 → 翻转解码 | 有线 | 6.8.3.6 | ✅ 已验证:首跑左右反,翻转后待用户复测;PROTOCOL.md 底座口径(17/19=右)疑误记或底座/有线差异 | [中继详节](#sec-relay) |
-| <a id="acc2"></a>C1 | `apex4ctl info` 字段全对:DeviceType 84/MAC/固件/电量 0–5 级(6=充电)/CPU/连接类型/传感器(spec 验收 2) | `apex4ctl info`(有线时连接=1) | 有线 | 6.8.3.6 | ✅ 已验证:Apex 4(84)/MAC 8a:83:91:54/6.8.3.6/电量 4 级/ch573(2)/有线=1/传感器 2 | [`05 EC` 行](#cmd-table) |
-| C2 | 震动测试:双马达按强度、`00 00` 确为停震、12 字节零填充形态、Steam 关闭后无残留 | `apex4ctl rumble <左> <右>` | 有线 | 6.8.3.6 | ✅ 已验证:200/40 与 40/200 两轮,左右强弱正确换边、0.5s 后干净停止(用户体感确认) | [`05 0F` 行](#cmd-table) |
-| C3 | 睡眠时间:读/写方向(读 03/写 02)、值在 byte 5 且单位为分钟、设置后手柄按新时间休眠 | `apex4ctl sleep`;`apex4ctl sleep <分钟>` 后等待观测 | — | — | 待验证 | [`05 F2` 行](#cmd-table) |
-| <a id="acc3"></a>C4 | 灯效写入立即生效(DInput 通道;非激活槽是否即时可见) | `apex4ctl led <预设>` | 有线 | 6.8.3.6 | ✅ 已验证:on 红/绿常亮颜色纯正、rainbow 流动,写入即时生效(用户目视确认);断电保持未 save 待 C11 裁决 | [工单 10](#sec-10) |
+| <a id="acc2"></a>C1 | `lfd-stationctl info` 字段全对:DeviceType 84/MAC/固件/电量 0–5 级(6=充电)/CPU/连接类型/传感器(spec 验收 2) | `lfd-stationctl info`(有线时连接=1) | 有线 | 6.8.3.6 | ✅ 已验证:Apex 4(84)/MAC 8a:83:91:54/6.8.3.6/电量 4 级/ch573(2)/有线=1/传感器 2 | [`05 EC` 行](#cmd-table) |
+| C2 | 震动测试:双马达按强度、`00 00` 确为停震、12 字节零填充形态、Steam 关闭后无残留 | `lfd-stationctl rumble <左> <右>` | 有线 | 6.8.3.6 | ✅ 已验证:200/40 与 40/200 两轮,左右强弱正确换边、0.5s 后干净停止(用户体感确认) | [`05 0F` 行](#cmd-table) |
+| C3 | 睡眠时间:读/写方向(读 03/写 02)、值在 byte 5 且单位为分钟、设置后手柄按新时间休眠 | `lfd-stationctl sleep`;`lfd-stationctl sleep <分钟>` 后等待观测 | — | — | 待验证 | [`05 F2` 行](#cmd-table) |
+| <a id="acc3"></a>C4 | 灯效写入立即生效(DInput 通道;非激活槽是否即时可见) | `lfd-stationctl led <预设>` | 有线 | 6.8.3.6 | ✅ 已验证:on 红/绿常亮颜色纯正、rainbow 流动,写入即时生效(用户目视确认);断电保持未 save 待 C11 裁决 | [工单 10](#sec-10) |
 | C5 | LED 写 ack 时序实测:头包 0xFF + 50 个 1-based 序号与推演一致;乱序/丢失 ack 的"报错终止"语义 | 写入过程观测(日志/抓包) | 有线 | 6.8.3.6 | ✅ 已验证(并驱动实现修订):观测到 ack 滞后(config 第 5 块→ack 4)与尾随 ack(LED start 吃到 0x4f=79);逐块严格核对已按参考纪律放宽 | [工单 10](#sec-10) |
-| C6 | config dump 读全:790B 完整拼装(79 包,序号/粘包) | `apex4ctl config dump` | 有线 | 6.8.3.6 | ✅ 已验证:790B+500B 精确导出;重复 dump 一致 | [`05 EB` 行](#cmd-table) |
-| <a id="acc4"></a>C7 | **验收 4(核心)**:`dump → restore --yes → 再 dump` 真机往返 790B + 500B 逐字节一致 | `apex4ctl config dump` / `restore --yes`;`cmp` 两份 dump | 有线 | 6.8.3.6 | ✅ 已验证(相同内容回写):baseline→restore --yes→再 dump,config+LED 逐字节一致;先改后还原场景待补 | [工单 12](#sec-12) |
-| C8 | flash 保存断电语义:**不保存 → 断电丢失如实发生;`save --yes` 后断电保持**;保存改写 dataVersion;`r[5]==1` 判据;id=随机 id+1 的 BE 拆字节 | `apex4ctl config save --yes`;断电重启再 dump/看灯 | — | — | 待验证 | [工单 12](#sec-12) |
+| C6 | config dump 读全:790B 完整拼装(79 包,序号/粘包) | `lfd-stationctl config dump` | 有线 | 6.8.3.6 | ✅ 已验证:790B+500B 精确导出;重复 dump 一致 | [`05 EB` 行](#cmd-table) |
+| <a id="acc4"></a>C7 | **验收 4(核心)**:`dump → restore --yes → 再 dump` 真机往返 790B + 500B 逐字节一致 | `lfd-stationctl config dump` / `restore --yes`;`cmp` 两份 dump | 有线 | 6.8.3.6 | ✅ 已验证(相同内容回写):baseline→restore --yes→再 dump,config+LED 逐字节一致;先改后还原场景待补 | [工单 12](#sec-12) |
+| C8 | flash 保存断电语义:**不保存 → 断电丢失如实发生;`save --yes` 后断电保持**;保存改写 dataVersion;`r[5]==1` 判据;id=随机 id+1 的 BE 拆字节 | `lfd-stationctl config save --yes`;断电重启再 dump/看灯 | — | — | 待验证 | [工单 12](#sec-12) |
 | C9 | `05 50 02` 查随机 id 应答形状(payload `[80,2,hi,lo,cfg]` 在 r[3..]) | save 执行时的 id 查询观测(日志/抓包) | — | — | 待验证 | [`05 50 02` 行](#cmd-table) |
-| C10 | 恢复出厂(基线回写)后再 dump 与基线一致(k2 无设备端恢复出厂命令) | `apex4ctl config restore --factory <基线>` → `dump` → `cmp` | — | — | 待验证 | [工单 12](#sec-12) |
-| C11 | **spec 内部矛盾裁决**:用户故事 19 要求"LED 断电重启保持",但 spec 对 flash 保存(`05 50 03`)只挂在 config blob 上——实现取保守口径(led 写不落 flash,需 `config save --yes` 才持久)。裁决:led 写后**不** save 断电重启看灯效:保持 → 故事 19 原生成立、C8"不保存即丢"对 LED 不成立(需改口径与文案);丢失 → 保守口径正确,故事 19 需经 save 满足 | `apex4ctl led breath #00ffff` 后不 save,手柄关机再开机(或拔线重插)看灯效 | 有线 | 6.8.3.6 | ✅ 已验证(前半):led 写后不 save,手柄关机再开机灯效回退——出厂状态=不亮(本机槽 0),"不保存即丢"成立;save 后保持待 C8 后半 | [工单 10](#sec-10) |
+| C10 | 恢复出厂(基线回写)后再 dump 与基线一致(k2 无设备端恢复出厂命令) | `lfd-stationctl config restore --factory <基线>` → `dump` → `cmp` | — | — | 待验证 | [工单 12](#sec-12) |
+| C11 | **spec 内部矛盾裁决**:用户故事 19 要求"LED 断电重启保持",但 spec 对 flash 保存(`05 50 03`)只挂在 config blob 上——实现取保守口径(led 写不落 flash,需 `config save --yes` 才持久)。裁决:led 写后**不** save 断电重启看灯效:保持 → 故事 19 原生成立、C8"不保存即丢"对 LED 不成立(需改口径与文案);丢失 → 保守口径正确,故事 19 需经 save 满足 | `lfd-stationctl led breath #00ffff` 后不 save,手柄关机再开机(或拔线重插)看灯效 | 有线 | 6.8.3.6 | ✅ 已验证(前半):led 写后不 save,手柄关机再开机灯效回退——出厂状态=不亮(本机槽 0),"不保存即丢"成立;save 后保持待 C8 后半 | [工单 10](#sec-10) |
 | <a id="acc5"></a>L1 | 睡眠→唤醒后中继自动恢复:陀螺仪/背键/震动继续工作 | `systemctl suspend`;唤醒后 evtest/游戏 | — | — | 待验证 | [工单 07](#sec-07) |
 | L2 | USB 拔插 ≥5 次:每次自动恢复、无人工干预、`ls /dev/hidraw*` 与 evdev 无残留失效虚拟设备 | 拔插循环 | — | — | 待验证 | [工单 07](#sec-07) |
 | L3 | 手柄开关机 ≥5 次:每次自动恢复、无残留 | 开关机循环 | 有线 | 6.8.3.6 | ◐ 部分验证:1 次开关机循环——00:23:00 会话 EIO 干净拆台、00:23:06 自动重接重建;≥5 次循环待做(另注意:旧虚拟 input 节点残留,Steam 重启后消失) | [工单 07](#sec-07) |
-| L4 | 全过程无残留震动:游戏震动中拔线/开关机/`systemctl --user stop apex4d`,马达立即停 | 震动中执行上述操作 | — | — | 待验证 | [工单 07](#sec-07) |
-| L5 | 上电静默窗口:刚插上/刚开机数秒无流,不误报离线、不重复建虚拟设备(日志只有一次"找到 Apex 4") | 刚插入看 `journalctl --user -u apex4d` | — | — | 待验证 | [工单 07](#sec-07) |
-| L6 | 手柄不在 ≥10 分钟:进程稳定空转、内存无增长(journal 无刷屏) | `journalctl --user -u apex4d` 观察 | — | — | 待验证 | [工单 07](#sec-07) |
+| L4 | 全过程无残留震动:游戏震动中拔线/开关机/`systemctl --user stop lfd-stationd`,马达立即停 | 震动中执行上述操作 | — | — | 待验证 | [工单 07](#sec-07) |
+| L5 | 上电静默窗口:刚插上/刚开机数秒无流,不误报离线、不重复建虚拟设备(日志只有一次"找到 Apex 4") | 刚插入看 `journalctl --user -u lfd-stationd` | — | — | 待验证 | [工单 07](#sec-07) |
+| L6 | 手柄不在 ≥10 分钟:进程稳定空转、内存无增长(journal 无刷屏) | `journalctl --user -u lfd-stationd` 观察 | — | — | 待验证 | [工单 07](#sec-07) |
 | L7 | dongle 形态 pad 关机静默:会话保持、读数冻结——冻结值是否需要中性化待裁决 | 底座连接 + pad 关机观测 | — | — | 待验证 | [工单 07](#sec-07) |
-| L8 | SIGTERM 实测:`systemctl --user stop apex4d` 退出码 0、日志出现"已退出(震动已清零、虚拟设备已销毁)" | `systemctl --user stop apex4d` | 有线 | 6.8.3.6 | ✅ 已验证:stop → 日志"已退出(震动已清零、虚拟设备已销毁)";ExecMainStatus=0,journal 17:02/18:26 两见 | [工单 07](#sec-07) |
-| F1 | 真实 `.fdgprofile` 样本:解析与布局解释与 Windows/mac 空间站导出的真实文件对拍 | `apex4ctl config import-fdg <真实样本>` | — | — | 待验证 | [工单 13](#sec-13) |
+| L8 | SIGTERM 实测:`systemctl --user stop lfd-stationd` 退出码 0、日志出现"已退出(震动已清零、虚拟设备已销毁)" | `systemctl --user stop lfd-stationd` | 有线 | 6.8.3.6 | ✅ 已验证:stop → 日志"已退出(震动已清零、虚拟设备已销毁)";ExecMainStatus=0,journal 17:02/18:26 两见 | [工单 07](#sec-07) |
+| F1 | 真实 `.fdgprofile` 样本:解析与布局解释与 Windows/mac 空间站导出的真实文件对拍 | `lfd-stationctl config import-fdg <真实样本>` | — | — | 待验证 | [工单 13](#sec-13) |
 | F2 | v3.1 布局(840 B):本固件未出现;真机为 v3.1 固件时实测导入与 restore 效果 | `import-fdg` + `restore`(仅 v3.1 固件适用) | — | — | 待验证 | [工单 13](#sec-13) |
 
 以下详节保持各工单累积的原样(离线覆盖的证据与推导),只在需要处
@@ -67,10 +67,10 @@
 <a id="cmd-table"></a>
 ## 2026-10-21 首次实机会话(有线,固件 6.8.3.6)
 
-- 手柄初始处于 XInput(045e:028e,被 xpad 独占)。经 usbfs 发 `A5 17 … bc`(cmd 23,15B 帧,CRC=字节和)切换 → USB 重枚举为 `04b4:2412` 四接口("Flydigi Flydigi APEX 4")。脚本:调研目录 `switch-to-dinput.py`。by apex4d 验收会话(zcode)
-- udev 72-apex4d.rules + trigger(含 misc)后,四个 hidraw 节点即带 `user:pigsy:rw-` ACL;常驻服务(已 enable --now)在重枚举后 0 人工干预接入。by apex4d 验收会话(zcode)
-- 停服务直连 CLI(info/dump/restore/led/rumble)→ 复起服务自动接回,flock 仲裁实机工作正常。by apex4d 验收会话(zcode)
-- 原始 vendor 流地面真值(读帧脚本):静置摇杆中心 0x7f、扳机 0、byte28=0x54;motion Off 时 IMU 区(3..16)全零。by apex4d 验收会话(zcode)
+- 手柄初始处于 XInput(045e:028e,被 xpad 独占)。经 usbfs 发 `A5 17 … bc`(cmd 23,15B 帧,CRC=字节和)切换 → USB 重枚举为 `04b4:2412` 四接口("Flydigi Flydigi APEX 4")。脚本:调研目录 `switch-to-dinput.py`。by lfd-stationd 验收会话(zcode)
+- udev 72-lfd-stationd.rules + trigger(含 misc)后,四个 hidraw 节点即带 `user:pigsy:rw-` ACL;常驻服务(已 enable --now)在重枚举后 0 人工干预接入。by lfd-stationd 验收会话(zcode)
+- 停服务直连 CLI(info/dump/restore/led/rumble)→ 复起服务自动接回,flock 仲裁实机工作正常。by lfd-stationd 验收会话(zcode)
+- 原始 vendor 流地面真值(读帧脚本):静置摇杆中心 0x7f、扳机 0、byte28=0x54;motion Off 时 IMU 区(3..16)全零。by lfd-stationd 验收会话(zcode)
 
 ## DInput 命令(`05 <cmd>`,12 字节零填充;应答在输入流 byte 15 回显对齐)
 
@@ -130,17 +130,17 @@ WantedBy=default.target)+ `systemd-analyze verify`;environment.d
 重装幂等;`--no-hide` 参数解析。
 
 - 安装规则后非 root 运行守护进程:hidraw 读写与 /dev/uhid 打开不再
-  EACCES(装完 root 两步后以普通用户跑 `apex4d` 冒烟,或看服务日志)。
+  EACCES(装完 root 两步后以普通用户跑 `lfd-stationd` 冒烟,或看服务日志)。
   (总览 A1)
 - USB 有线插入 → 用户服务自动创建虚拟 DualSense Edge → Steam 识别
-  (spec 验收 1 的部署链路):`journalctl --user -u apex4d -f` 观察会话
+  (spec 验收 1 的部署链路):`journalctl --user -u lfd-stationd -f` 观察会话
   建立,Steam 控制器列表出现虚拟手柄。(总览 A3)
 - `udevadm trigger --subsystem-match=misc` 的即时生效语义:不重启
   机器,装完规则后 /dev/uhid 权限立即带 ACL(uaccess 命中)。
   (总览 A2)
 - SDL2 与 SDL3 游戏默认只看到虚拟手柄(无双重输入):重启 Steam 后
   设备列表/游戏内验证。(总览 A4)
-- `--no-hide` 调试路径:`apex4d --no-hide` 启动一次 → 重启 Steam →
+- `--no-hide` 调试路径:`lfd-stationd --no-hide` 启动一次 → 重启 Steam →
   物理手柄重新可见;恢复隐身 = 重启服务(默认启动自愈写回 hint)。
   (总览 A5)
 
@@ -149,7 +149,7 @@ WantedBy=default.target)+ `systemd-analyze verify`;environment.d
 
 手柄未插,以下各项全部待实机裁决;接缝测试已覆盖字节级行为。
 
-- `apex4ctl led <预设>` 实际生效:写入后灯效立即变化(DInput 通道;
+- `lfd-stationctl led <预设>` 实际生效:写入后灯效立即变化(DInput 通道;
   文档依据 mac protocol.md §3——仅 XInput 有"单独写 LED 被 ack 但被
   忽略"的 quirk,DInput 不受影响)。(总览 C4)
 - ack 时序实测:头包 0xFF + 50 个 1-based 序号是否与 FakeTransport
@@ -161,7 +161,7 @@ WantedBy=default.target)+ `systemd-analyze verify`;environment.d
   spec 把 `05 50 03` flash 保存只挂在 config blob 上,却要求 LED 断电
   重启保持——两者不能同时自然成立。实现按保守口径:led 写不落
   flash,`config save --yes` 才持久(帮助文案与 README 同口径)。
-  真机裁决:`apex4ctl led <预设>` 写后**不** save,手柄关机再开机
+  真机裁决:`lfd-stationctl led <预设>` 写后**不** save,手柄关机再开机
   (或拔线重插)看灯效是否保持。保持 → 故事 19 原生成立,C8 的
   "不保存即丢"对 LED 不成立,口径与文案一并改;丢失 → 保守口径
   正确,故事 19 由 save 满足。结果如实记入总览 C11 与此处,不预设
@@ -176,7 +176,7 @@ WantedBy=default.target)+ `systemd-analyze verify`;environment.d
   从零构造。待实测 Flow 的真实观感后再定。
 - **Feedback(mode 4)**:Space Station 只给 Vader 4 提供 Feedback
   (Apex 4 无此模式);`ClickFeedback` 字节的实测行为无从对照。
-- 两者在 `apex4ctl led --help` 中不出现;若实测推翻,再加预设并补
+- 两者在 `lfd-stationctl led --help` 中不出现;若实测推翻,再加预设并补
   金样本测试。
 
 <a id="sec-12"></a>
@@ -206,7 +206,7 @@ WantedBy=default.target)+ `systemd-analyze verify`;environment.d
 **k2 旧方言没有文档化的"恢复出厂"wire 命令**(笔记 06 §6):两份
 协议文档均无;SS4 的 `ResetMappingConfig 4127` 是 IPC 不是设备命令;
 openflydigi 的命令 175(全槽重置)属新方言(VID 0x37D7),对 k2 未
-验证,**不得搬用**。因此 `apex4ctl config restore --factory <基线文件>`
+验证,**不得搬用**。因此 `lfd-stationctl config restore --factory <基线文件>`
 的语义是**基线回写**:把用户自备的出厂基线备份(首次拿到新手柄时
 `config dump` 导出)原样写回,写路径与普通 restore 完全一致,不虚
 构任何设备端命令字节。无基线文件时明确报错。待实机项:基线回写后
@@ -215,7 +215,7 @@ openflydigi 的命令 175(全槽重置)属新方言(VID 0x37D7),对 k2 未
 <a id="sec-07"></a>
 ## 生命周期韧性(工单 07)
 
-状态机与拆台顺序已由接缝测试覆盖(`apex4d/tests/lifecycle.rs`,
+状态机与拆台顺序已由接缝测试覆盖(`lfd-stationd/tests/lifecycle.rs`,
 假 hidraw 事件脚本 + 假 uhid 时间线):静默窗口 500 拍不误判离线、
 不重复建虚拟设备;EOF / ENODEV(带活动震动)结束会话,先写
 `05 0F 00 00` 后销毁虚拟设备、幂等;拔插恢复含节点号漂移
@@ -230,7 +230,7 @@ openflydigi 的命令 175(全槽重置)属新方言(VID 0x37D7),对 k2 未
 - [ ] USB 拔插 ≥5 次、手柄开关机 ≥5 次:每次自动恢复,无人工干预;
       `ls /dev/hidraw*` 与 evdev 无残留失效虚拟设备。
 - [ ] 全过程无残留震动:游戏震动中拔线/开关机/`systemctl --user
-      stop apex4d`,手柄马达立即停。
+      stop lfd-stationd`,手柄马达立即停。
 - [ ] 上电静默窗口:刚插上/刚开机数秒无流,不误报离线、不重复建
       虚拟设备(日志只有一次"找到 Apex 4")。
 - [ ] 手柄不在 ≥10 分钟:进程稳定空转、内存无增长(journal 无刷屏)。
@@ -238,13 +238,13 @@ openflydigi 的命令 175(全槽重置)属新方言(VID 0x37D7),对 k2 未
       读数冻结在最后一帧)——冻结值是否需要中性化(参考实现报摇杆
       中位)待实机裁决;当前选择:静默与流自发停顿不可区分,一律
       等待恢复(笔记 07 §1"流曾静默数分钟后自行恢复")。
-- [ ] SIGTERM 实测:`systemctl --user stop apex4d` 退出码 0、日志出现
+- [ ] SIGTERM 实测:`systemctl --user stop lfd-stationd` 退出码 0、日志出现
       "已退出(震动已清零、虚拟设备已销毁)"。
 
 <a id="sec-13"></a>
 ## `.fdgprofile` 互导(工单 13;纯文件转换,不涉设备命令)
 
-`apex4ctl config import-fdg` / `export-fdg` 是离线格式转换,没有新的
+`lfd-stationctl config import-fdg` / `export-fdg` 是离线格式转换,没有新的
 wire 命令,字节级行为全部由接缝测试覆盖(金样本按笔记 06 §2/§3 的
 偏移表手工构造,与实现独立;往返一致有专门测试)。待实机/真实样本
 裁决的项(总览 F1/F2):
@@ -262,15 +262,15 @@ wire 命令,字节级行为全部由接缝测试覆盖(金样本按笔记 06 §2
 
 ### 2026-10-21 追加记录(有线,固件 6.8.3.6)
 
-- `05 EC` 有线 6.8.3.6:七字段全对(84/8a:83:91:54/6.8.3.6/电量 4/wch ch573/有线 1/传感器 2)。by apex4d 验收会话
-- `05 0F` 有线 6.8.3.6:120/200 + 停震帧发送无错(体感待确认)。by apex4d 验收会话
-- `05 E7`+`05 33` 有线 6.8.3.6:rainbow 500B 写入 50/50 ack;头包 0xFF 正常,但 LED start 可能吃到上一事务尾随 ack(0x4f)——实现已放宽。by apex4d 验收会话
-- `05 EB`/`05 E5` 有线 6.8.3.6:790B+500B 导出精确,重复 dump 一致。by apex4d 验收会话
-- `05 EA`+`05 22` 有线 6.8.3.6:79 块写完成;ack 存在滞后(第 5 块回 4)与尾随现象,数据写入本身正确(byte137 改写生效 → IMU 开始推流)。by apex4d 验收会话
-- 中继(工单 04):motion 开启后虚拟 Edge Motion Sensors 节点 2 秒 2155 事件、155 ABS;重力轴 ≈8130(DS 8192/g ≈ 0.99g),水平轴 ±1 LSB,gyro ≈ 0——校准链实机正确。by apex4d 验收会话
-- 安装(工单 08):A1/A2 全链通过;A3 的 evdev 侧通过(Steam 侧待人工)。by apex4d 验收会话
-- 生命周期(工单 07):L8 SIGTERM 干净退出两见(ExecMainStatus=0);journal 18:26 模式切换重枚举 = 一次"找到"无重复建设备。by apex4d 验收会话
+- `05 EC` 有线 6.8.3.6:七字段全对(84/8a:83:91:54/6.8.3.6/电量 4/wch ch573/有线 1/传感器 2)。by lfd-stationd 验收会话
+- `05 0F` 有线 6.8.3.6:120/200 + 停震帧发送无错(体感待确认)。by lfd-stationd 验收会话
+- `05 E7`+`05 33` 有线 6.8.3.6:rainbow 500B 写入 50/50 ack;头包 0xFF 正常,但 LED start 可能吃到上一事务尾随 ack(0x4f)——实现已放宽。by lfd-stationd 验收会话
+- `05 EB`/`05 E5` 有线 6.8.3.6:790B+500B 导出精确,重复 dump 一致。by lfd-stationd 验收会话
+- `05 EA`+`05 22` 有线 6.8.3.6:79 块写完成;ack 存在滞后(第 5 块回 4)与尾随现象,数据写入本身正确(byte137 改写生效 → IMU 开始推流)。by lfd-stationd 验收会话
+- 中继(工单 04):motion 开启后虚拟 Edge Motion Sensors 节点 2 秒 2155 事件、155 ABS;重力轴 ≈8130(DS 8192/g ≈ 0.99g),水平轴 ±1 LSB,gyro ≈ 0——校准链实机正确。by lfd-stationd 验收会话
+- 安装(工单 08):A1/A2 全链通过;A3 的 evdev 侧通过(Steam 侧待人工)。by lfd-stationd 验收会话
+- 生命周期(工单 07):L8 SIGTERM 干净退出两见(ExecMainStatus=0);journal 18:26 模式切换重枚举 = 一次"找到"无重复建设备。by lfd-stationd 验收会话
 
-- 灯效/震动用户确认(2026-10-21):红→绿→彩虹顺序演示 + 左右强弱换边震动,全部符合;当前灯效=绿色常亮(未 save)。by apex4d 验收会话
+- 灯效/震动用户确认(2026-10-21):红→绿→彩虹顺序演示 + 左右强弱换边震动,全部符合;当前灯效=绿色常亮(未 save)。by lfd-stationd 验收会话
 
-- 2026-10-22 追加:C11 前半裁决(不保存断电回退,出厂=不亮);摇杆归属翻转(R8,实现已修,提交 3 文件);L3 首循环通过(EIO→6 秒重接);中继输出平滑性实测:间隔中位 0ms、最大 2.4ms、548 报/s——用户报的"卡"与中继无关,疑 Steam 抓残留节点(3 个旧 input 节点),重启 Steam 复测。by apex4d 验收会话
+- 2026-10-22 追加:C11 前半裁决(不保存断电回退,出厂=不亮);摇杆归属翻转(R8,实现已修,提交 3 文件);L3 首循环通过(EIO→6 秒重接);中继输出平滑性实测:间隔中位 0ms、最大 2.4ms、548 报/s——用户报的"卡"与中继无关,疑 Steam 抓残留节点(3 个旧 input 节点),重启 Steam 复测。by lfd-stationd 验收会话

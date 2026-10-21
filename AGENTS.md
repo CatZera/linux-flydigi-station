@@ -1,6 +1,6 @@
-# apex4d
+# lfd-stationd
 
-Flydigi Apex 4(飞智八爪鱼4)Linux 统一支持套件:输入增强(陀螺仪/背键/双马达震动中继成虚拟 DualSense Edge)+ 配置管理(灯效、配置档备份恢复)。Rust workspace:守护进程 `apex4d` + CLI `apex4ctl`。
+Flydigi Apex 4(飞智八爪鱼4)Linux 统一支持套件:输入增强(陀螺仪/背键/双马达震动中继成虚拟 DualSense Edge)+ 配置管理(灯效、配置档备份恢复)。Rust workspace:守护进程 `lfd-stationd` + CLI `lfd-stationctl`。
 
 - 需求定稿(MVP)spec:`.scratch/mvp/spec.md`
 - 协议参考材料(已实测的报文/命令/校准常数,开发时逐条对照):`/home/pigsy/data/projects/active/flydigi/materials/`

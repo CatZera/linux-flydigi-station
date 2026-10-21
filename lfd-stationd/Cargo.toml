@@ -1,0 +1,10 @@
+[package]
+name = "lfd-stationd"
+description = "Flydigi Apex 4 守护进程:hidraw 设备发现与(后续)DualSense Edge 中继"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lfd-station-protocol = { path = "../lfd-station-protocol" }
+libc = "0.2.191"

@@ -1,4 +1,4 @@
-NOTICE — apex4d
+NOTICE — lfd-stationd
 
 本项目(MIT)包含来自以下第三方开源项目的移植材料。按工单逐步登记;
 每一项注明移植范围,授权原文见各项目仓库。
@@ -20,7 +20,7 @@ https://github.com/Jackwmtr/flydigi-apex4-linux    (MIT, Copyright (c) 2026 Jack
     缩放使中性精确落 0x80(其 padin.py 的实测教训)。
   * 校准 blob 中性重写规则:偏移清零、plus/minus 对改 ±half 保 span
     (内核丢 bias 而 SDL 不丢的分歧处理)。
-  * 部署形态(工单 08):udev 规则 `72-apex4d.rules` 的结构与实测教训
+  * 部署形态(工单 08):udev 规则 `72-lfd-stationd.rules` 的结构与实测教训
     (编号必须 < 73 才被 73-seat-late.rules 消费;虚拟 DS 子设备需按
     054c/0ce6|0df2 双 product 匹配;trigger 要带 --subsystem-match=misc;
     其规则文件以 CC0-1.0 发布,本项目保留同一授权标注)、systemd 用户
@@ -29,7 +29,7 @@ https://github.com/Jackwmtr/flydigi-apex4-linux    (MIT, Copyright (c) 2026 Jack
     (SDL_JOYSTICK / SDL_GAMECONTROLLER_IGNORE_DEVICES)、安装器
     "用户侧直接落位 + root 步骤打印指引"的分工(其 install.sh,MIT)。
 
-其 DualSense 侧模块(apex4ds5/_ds5/,含 uhid.py / ds5.py / ds5_usb.py)
+其 DualSense 侧模块(lfd-stationds5/_ds5/,含 uhid.py / ds5.py / ds5_usb.py)
 按该项目自述来自 openflydigi,并携带 inputtino 归属(见下两条)。
 
 --------------------------------------------------------------------------------

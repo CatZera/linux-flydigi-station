@@ -1,4 +1,4 @@
-# Spec: apex4d MVP —— Flydigi Apex 4 Linux 统一支持套件(中继 + 基础配置 + 配置档备份)
+# Spec: lfd-stationd MVP —— Flydigi Apex 4 Linux 统一支持套件(中继 + 基础配置 + 配置档备份)
 
 Status: resolved
 来源:2026-10-20 需求访谈定稿 PROMPT.md v1.0(调研已完成、需求已与设备主人确认,本 spec 为其结构化转写,决策不再重议)。
@@ -11,16 +11,16 @@ Status: resolved
 
 一个 Rust workspace、两个发布物:
 
-- **`apex4d` 守护进程**:物理手柄常驻 DInput 模式,守护进程通过 hidraw 上的 vendor 接口读 1000 Hz 输入流(陀螺仪/加速度计、背键、线性扳机、摇杆),经 `/dev/uhid` 生成一个虚拟 **DualSense Edge**;内核 `hid-playstation` 接管后,Steam/游戏把它当原生 PS5 手柄(背键即 Edge P1–P4,Steam 可绑定,陀螺仪直接可用)。游戏的震动输出报文被转发回物理手柄的双马达。默认通过 SDL 隐身 hint 让游戏只看到虚拟手柄,配套 systemd 用户服务,插上 USB 即自动工作。
-- **`apex4ctl` CLI**:对同一 vendor 命令通道做配置管理——设备信息/电量、震动测试、灯效、睡眠时间;配置档(config blob + LED blob)整读整写的备份/恢复/恢复出厂。
+- **`lfd-stationd` 守护进程**:物理手柄常驻 DInput 模式,守护进程通过 hidraw 上的 vendor 接口读 1000 Hz 输入流(陀螺仪/加速度计、背键、线性扳机、摇杆),经 `/dev/uhid` 生成一个虚拟 **DualSense Edge**;内核 `hid-playstation` 接管后,Steam/游戏把它当原生 PS5 手柄(背键即 Edge P1–P4,Steam 可绑定,陀螺仪直接可用)。游戏的震动输出报文被转发回物理手柄的双马达。默认通过 SDL 隐身 hint 让游戏只看到虚拟手柄,配套 systemd 用户服务,插上 USB 即自动工作。
+- **`lfd-stationctl` CLI**:对同一 vendor 命令通道做配置管理——设备信息/电量、震动测试、灯效、睡眠时间;配置档(config blob + LED blob)整读整写的备份/恢复/恢复出厂。
 
-MVP 验收(实机):USB 有线插入 → 用户服务自启 → Steam 识别虚拟 DualSense Edge 且陀螺仪、背键可用;`apex4ctl info`/`led`/`config dump/restore` 全部正确;断电、拔插、睡眠唤醒后守护进程自恢复且无残留震动。
+MVP 验收(实机):USB 有线插入 → 用户服务自启 → Steam 识别虚拟 DualSense Edge 且陀螺仪、背键可用;`lfd-stationctl info`/`led`/`config dump/restore` 全部正确;断电、拔插、睡眠唤醒后守护进程自恢复且无残留震动。
 
 ## User Stories
 
 连接与生命周期
 
-1. 作为玩家,我把手柄用 USB-C 线插上电脑,apex4d 用户服务自动启动并开始工作,这样我不需要每次手动跑命令。
+1. 作为玩家,我把手柄用 USB-C 线插上电脑,lfd-stationd 用户服务自动启动并开始工作,这样我不需要每次手动跑命令。
 2. 作为玩家,我用 2.4G 底座连接手柄,守护进程同样能发现并中继,这样我不被线缆绑住(底座与有线同为 `04b4:2412`,产品字符串不同,识别不能靠名字)。
 3. 作为普通用户(非 root),udev 规则授权我对 hidraw 和 `/dev/uhid` 的读写,守护进程以用户身份运行,这样我不需要给游戏设备提权。
 4. 作为玩家,我拔插手柄、让电脑睡眠再唤醒、或对手柄开关机,守护进程自动重新发现并恢复中继,不留下残留震动或失效的虚拟手柄。
@@ -41,13 +41,13 @@ MVP 验收(实机):USB 有线插入 → 用户服务自启 → Steam 识别虚�
 
 配置管理(CLI)
 
-16. 作为用户,我运行 `apex4ctl info`,能看到型号(DeviceType 84 = Apex 4)、MAC、固件版本、电量、CPU、连接类型(0=底座,1=有线)、传感器类型,这样我不需要装空间站就能了解设备状态。
+16. 作为用户,我运行 `lfd-stationctl info`,能看到型号(DeviceType 84 = Apex 4)、MAC、固件版本、电量、CPU、连接类型(0=底座,1=有线)、传感器类型,这样我不需要装空间站就能了解设备状态。
 17. 作为用户,电量显示为 0–5 级(6=充电中)而非百分比,与设备真实语义一致,这样我不会误读电量。
 18. 作为用户,我运行震动测试命令,左右马达按指定强度震动一下,这样我能快速确认链路和马达健康。
-19. 作为用户,我运行 `apex4ctl led ...` 设置灯效,灯效立即生效,手柄断电重启后仍保持,这样灯效设置是持久的。
+19. 作为用户,我运行 `lfd-stationctl led ...` 设置灯效,灯效立即生效,手柄断电重启后仍保持,这样灯效设置是持久的。
 20. 作为用户,我能查询和设置手柄自动睡眠时间,这样我可以按自己的习惯省电或防休眠。
-21. 作为用户,我运行 `apex4ctl config dump` 把 790B config blob + 500B LED blob 完整导出成文件,这样我在空间站(或别人)配好的配置可以存档。
-22. 作为用户,我运行 `apex4ctl config restore <file>`,写入前先看到与当前配置的 diff,`--yes` 确认后才真正写入,这样我不会盲目覆盖精心调好的配置。
+21. 作为用户,我运行 `lfd-stationctl config dump` 把 790B config blob + 500B LED blob 完整导出成文件,这样我在空间站(或别人)配好的配置可以存档。
+22. 作为用户,我运行 `lfd-stationctl config restore <file>`,写入前先看到与当前配置的 diff,`--yes` 确认后才真正写入,这样我不会盲目覆盖精心调好的配置。
 23. 作为用户,恢复配置后我可以显式执行"保存到 flash"(`05 50 03`),并得到二次确认提示,这样我知道断电是否保留。
 24. 作为用户,我能恢复出厂设置,这样折腾坏了有退路。
 25. 作为用户,`config dump`/`restore` 往返字节一致(790B+500B 无损),这样备份是可信的。
@@ -59,14 +59,14 @@ MVP 验收(实机):USB 有线插入 → 用户服务自启 → Steam 识别虚�
 28. 作为贡献者,项目以 MIT 发布并带 NOTICE 注明移植来源(apex4-linux、space-station-mac、openflydigi,均 MIT;vader5 为 GPL-2.0 只参考架构不抄代码),这样法律上干净、上游可追溯。
 29. 作为中英文用户,我想要双语 README,这样不同语言的用户都能上手。
 30. 作为维护者,每条协议命令实机验证后记入 `docs/verified.md`(命令、模式、固件版本、结果),这样后续改动有据可查。
-31. 作为用户,`apex4ctl --help` 的子命令/参数自解释,危险操作(写入/flash 保存)在帮助与执行时都有明确分级提示,这样我敢放心用。
+31. 作为用户,`lfd-stationctl --help` 的子命令/参数自解释,危险操作(写入/flash 保存)在帮助与执行时都有明确分级提示,这样我敢放心用。
 32. 作为开发者,我要的是单一守护进程整合输入与配置(不是两个独立工具),这样部署、发现、生命周期管理只有一套。
 
 ## Implementation Decisions
 
 总体架构
 
-- Rust workspace,两个成员 crate:`apex4d`(守护进程)与 `apex4ctl`(CLI)。共享一个协议 crate(编码/解码/校准),守护进程与 CLI 都建立在它之上;CLI 通过守护进程或直连设备执行命令,以实现简单为准,但物理设备同一时刻只能有一个属主,命令通道需要仲裁(守护进程持有设备时 CLI 不应争抢 hidraw)。
+- Rust workspace,两个成员 crate:`lfd-stationd`(守护进程)与 `lfd-stationctl`(CLI)。共享一个协议 crate(编码/解码/校准),守护进程与 CLI 都建立在它之上;CLI 通过守护进程或直连设备执行命令,以实现简单为准,但物理设备同一时刻只能有一个属主,命令通道需要仲裁(守护进程持有设备时 CLI 不应争抢 hidraw)。
 - CLI 先行;本地 Web 面板(axum,只绑 127.0.0.1)为后续迭代,不在本 spec。
 - 阶段划分 M0 骨架 → M1 中继 → M2 基础配置 → M3 配置档备份;每个命令实机验证后记入 `docs/verified.md`。
 
@@ -74,7 +74,7 @@ MVP 验收(实机):USB 有线插入 → 用户服务自启 → Steam 识别虚�
 
 - 物理手柄常驻 **DInput 模式**(`04b4:2412`,四接口同 ID):vendor 接口同时承载配置命令与 IMU 输入流,用户态 hidraw 可读写;游戏输入全部走虚拟 DualSense。XInput 模式(`045e:028e`)实测单接口被内核 xpad 独占,仅未来 LCD 上传需要,不用于 MVP。
 - 设备发现:**遍历 hidraw,以报表描述符前缀 `06 a0 ff` 定位 vendor 接口**。不能靠 VID:PID(四接口同 ID),不能靠产品字符串(有线 "Flydigi APEX 4" 与底座 "Flydigi VADER3" 字符串不同)。
-- udev 规则文件名编号 **< 73**(如 `72-apex4d.rules`):`uaccess` tag 由 systemd `73-seat-late.rules` 消费,`99-` 会晚于它失效;规则需覆盖 hidraw 读写与 `/dev/uhid`。
+- udev 规则文件名编号 **< 73**(如 `72-lfd-stationd.rules`):`uaccess` tag 由 systemd `73-seat-late.rules` 消费,`99-` 会晚于它失效;规则需覆盖 hidraw 读写与 `/dev/uhid`。
 - 有线 vendor 流约 500 Hz、底座 1000 Hz;发现与中继逻辑不假设固定速率。
 
 输入中继(M1,参考实现逐行对照移植)
@@ -90,7 +90,7 @@ MVP 验收(实机):USB 有线插入 → 用户服务自启 → Steam 识别虚�
 配置通道与命令(M2/M3,DInput 通道)
 
 - 命令帧格式:`05 <cmd>` + 零填充至 12 字节;应答在输入流 byte 15 命令回显处对齐。
-- `apex4ctl info`:DeviceType(84=Apex 4)/MAC/固件/电量 0–5 级(6=充电,不是百分比)/CPU/连接类型(0=底座,1=有线)/传感器类型。
+- `lfd-stationctl info`:DeviceType(84=Apex 4)/MAC/固件/电量 0–5 级(6=充电,不是百分比)/CPU/连接类型(0=底座,1=有线)/传感器类型。
 - 震动测试、灯效、睡眠时间命令。
 - 灯效:500B LED blob,分块写 `05 E7` + `05 33`;ack 索引 1-based,头包 ack=0xFF。
 - 配置档:790B config blob,读 = `05 EB`(79 包 × 10B),写 = `05 EA` + `05 22`;写后须 `05 50 03` 保存到 flash,否则断电丢失。备份/恢复/恢复出厂;写入前 diff + `--yes` 确认。
@@ -108,7 +108,7 @@ MVP 验收(实机):USB 有线插入 → 用户服务自启 → Steam 识别虚�
 
 1. **协议编解码接缝(最高优先,纯函数)**:原始字节 ↔ 领域类型。用调研材料中记录的真实报文样本(输入 report 0x04 各字段、命令回显、LED/config 分块帧、DualSense 输入/输出报文)做金样本测试,不需要硬件。校准常数加一个"照抄守卫"测试:断言常数与 PROTOCOL.md 数值逐字一致,防止后人"顺手修正"。
 2. **中继管线接缝**:vendor 输入流 → 虚拟 DS 输入报文 / DS 输出报文 → 物理震动命令。以 trait 抽象 hidraw 与 uhid(读、写、创建虚拟设备),测试注入合成的物理报文序列、收集发出的虚拟报文与转发命令;断言 1000 Hz 流的解析、背键位序、rumble 转发一次、Steam 停止报文识别、上电延迟窗口容忍。
-3. **CLI 接缝**:`apex4ctl` 对着假传输层(trait 注入)跑,断言写出的命令字节与解析后的输出;diff/确认交互(`--yes`、二次确认)在此层测。
+3. **CLI 接缝**:`lfd-stationctl` 对着假传输层(trait 注入)跑,断言写出的命令字节与解析后的输出;diff/确认交互(`--yes`、二次确认)在此层测。
 4. **实机验证(人工,不进 CI)**:每条命令在真机上验证后记 `docs/verified.md`;睡眠唤醒/拔插循环、Steam 内陀螺仪与背键绑定等端到端验收项属于此类。
 
 uhid feature report 的"带 report id 前缀、精确长度"这类内核接口契约,以中继管线接缝的 golden 测试固定下来。
@@ -138,7 +138,7 @@ uhid feature report 的"带 report id 前缀、精确长度"这类内核接口�
 - 本机环境:Arch + zen kernel + fish shell;已装 hidapi 0.15.0、python3、cargo/rustup;缺 tshark/evtest/hidrd-tools(用到再装)。GitHub 慢用 `https_proxy=http://127.0.0.1:7890`。
 - 开发期手柄可能插着也可能拔掉;发现逻辑幂等是硬要求。
 - 限定版(EVA-01 等)同协议不同 DeviceId,info 展示与兼容性可顺带考虑但不承诺。
-- 命名 `apex4d`/`apex4ctl` 为建议名,可改;仓库为独立新仓(即本仓库)。
+- 命名 `lfd-stationd`/`lfd-stationctl` 为建议名,可改;仓库为独立新仓(即本仓库)。
 
 ## Comments
 

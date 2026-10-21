@@ -1,0 +1,10 @@
+[package]
+name = "lfd-stationctl"
+description = "Flydigi Apex 4 配置管理 CLI(设备信息/震动/灯效/配置档备份)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lfd-station-protocol = { path = "../lfd-station-protocol" }
+lfd-stationd = { path = "../lfd-stationd" }

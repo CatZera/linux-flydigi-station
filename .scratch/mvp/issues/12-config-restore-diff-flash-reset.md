@@ -1,4 +1,4 @@
-# 12: `apex4ctl config restore`(diff + 确认 + flash 保存 + 恢复出厂)
+# 12: `lfd-stationctl config restore`(diff + 确认 + flash 保存 + 恢复出厂)
 
 **What to build:** 配置档写路径闭环,对应 MVP 验收第 4 条:restore 从备份文件写入(790B 走 `05 EA` + `05 22`,LED blob 走工单 10 的分块写);写入前先 dump 当前配置并与目标 **diff 展示**,`--yes` 确认后才真正写入;写完显式提供"保存到 flash"(`05 50 03`,**二次确认**——不保存则断电丢失,提示必须说清);恢复出厂命令同路径。危险分级:config 写=需确认,flash 保存=二次确认。
 

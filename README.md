@@ -1,11 +1,11 @@
-# apex4d
+# lfd-stationd
 
 **Flydigi Apex 4(飞智八爪鱼4)Linux 统一支持套件** —— 输入增强 + 配置管理,一个 Rust workspace 搞定:
 
-- **`apex4d` 守护进程**:把 Apex 4 的陀螺仪/背键/双马达震动中继成虚拟
+- **`lfd-stationd` 守护进程**:把 Apex 4 的陀螺仪/背键/双马达震动中继成虚拟
   DualSense Edge(内核 `hid-playstation` 接管,Steam 按原生 PS5 手柄识别),
   默认对 SDL 游戏隐藏物理手柄(无双重输入),插上 USB 即自动工作。
-- **`apex4ctl` CLI**:设备信息/电量、震动测试、灯效、睡眠时间;配置档
+- **`lfd-stationctl` CLI**:设备信息/电量、震动测试、灯效、睡眠时间;配置档
   (790B config blob + 500B LED blob)的备份/恢复/恢复出厂,以及与
   Windows/mac 社区的 `.fdgprofile` 互导。
 
@@ -13,12 +13,12 @@
 
 **Flydigi Apex 4 unified support suite for Linux** — one Rust workspace:
 
-- **`apex4d` daemon**: relays the pad's gyro / back buttons / dual-motor
+- **`lfd-stationd` daemon**: relays the pad's gyro / back buttons / dual-motor
   rumble into a virtual DualSense Edge (taken over by the kernel's
   `hid-playstation`, so Steam treats it as a native PS5 pad), hides the
   physical pad from SDL games by default (no double input), and works
   automatically once plugged in over USB.
-- **`apex4ctl` CLI**: device info / battery, rumble test, LED effects,
+- **`lfd-stationctl` CLI**: device info / battery, rumble test, LED effects,
   sleep timer; profile backup / restore / factory reset (790-byte config
   blob + 500-byte LED blob), plus `.fdgprofile` interop with the
   Windows/mac community.
@@ -39,7 +39,7 @@ not been run yet** (the pad was unplugged during development — no
 checklist and offline test coverage live in [docs/verified.md](docs/verified.md).
 
 - 需求 spec:`.scratch/mvp/spec.md`
-- 配置档备份格式:`docs/dump-format.md`;`apex4ctl config import-fdg` /
+- 配置档备份格式:`docs/dump-format.md`;`lfd-stationctl config import-fdg` /
   `export-fdg` 与 `.fdgprofile`(原始 config blob)互导,纯文件转换;
   限制:`.fdgprofile` 不含灯效数据,导入生成的备份档 LED 段为出厂默认
   渐变,且仅支持 Apex 4 的配置档(其他飞智型号未验证)
@@ -54,74 +54,74 @@ checklist and offline test coverage live in [docs/verified.md](docs/verified.md)
 前置:Linux + uhid + systemd 用户会话(Arch 主力验证;fish 示例)。
 
 ```fish
-cargo install --path apex4d --path apex4ctl   # 或自行放置两个二进制
-apex4ctl install                               # 用户侧 + 打印 root 步骤
+cargo install --path lfd-stationd --path lfd-stationctl   # 或自行放置两个二进制
+lfd-stationctl install                               # 用户侧 + 打印 root 步骤
 
-# root 步骤(fish;apex4ctl install 的输出里带具体路径)
-sudo cp ~/.local/share/apex4d/72-apex4d.rules /etc/udev/rules.d/; and sudo udevadm control --reload; and sudo udevadm trigger --subsystem-match=input --subsystem-match=hidraw --subsystem-match=misc
+# root 步骤(fish;lfd-stationctl install 的输出里带具体路径)
+sudo cp ~/.local/share/lfd-stationd/72-lfd-stationd.rules /etc/udev/rules.d/; and sudo udevadm control --reload; and sudo udevadm trigger --subsystem-match=input --subsystem-match=hidraw --subsystem-match=misc
 sudo modprobe uhid; and echo uhid | sudo tee /etc/modules-load.d/uhid.conf
 ```
 
-`apex4ctl install` 自动落位用户侧文件(systemd 用户服务 `apex4d.service`、
+`lfd-stationctl install` 自动落位用户侧文件(systemd 用户服务 `lfd-stationd.service`、
 environment.d 的 SDL 隐身配置、udev 规则副本),需要 root 的只有上面
 两步(udev 规则 + uhid 模块加载)。装好后插上 USB 线即自动工作(服务
 不等手柄)。
 
-- **服务名 `apex4d`、规则名 `72-apex4d.rules` 是固定互指的**,不要改名:
-  `systemctl --user enable apex4d` 依赖单元名,规则编号 72 < 73 是有意
+- **服务名 `lfd-stationd`、规则名 `72-lfd-stationd.rules` 是固定互指的**,不要改名:
+  `systemctl --user enable lfd-stationd` 依赖单元名,规则编号 72 < 73 是有意
   的(`uaccess` tag 由 systemd 自己的 `73-seat-late.rules` 消费,编号
   `99-` 的规则等于静默无效)。
 - **升级幂等**:升级 = `cargo install --path …` 后**再跑一次**
-  `apex4ctl install`——用户侧文件同名覆盖、不产生副本,udev 规则与
-  授权不受影响;然后 `systemctl --user restart apex4d` 换上新二进制。
+  `lfd-stationctl install`——用户侧文件同名覆盖、不产生副本,udev 规则与
+  授权不受影响;然后 `systemctl --user restart lfd-stationd` 换上新二进制。
 - 默认对 SDL 游戏隐藏物理手柄(只看到虚拟 DualSense Edge,无双重输入;
   environment.d 只对之后启动的进程生效,**Steam 需重启**)。调试物理
-  手柄本体时用 `apex4d --no-hide` 启动一次撤销隐身,重启服务即恢复。
+  手柄本体时用 `lfd-stationd --no-hide` 启动一次撤销隐身,重启服务即恢复。
 
 ## 使用
 
 服务管理:
 
 ```fish
-systemctl --user status apex4d        # 状态(active (running) = 正常)
-systemctl --user restart apex4d       # 重启(升级/改隐身后)
-journalctl --user -u apex4d -f        # 跟日志:插入/会话/错误一句一条
+systemctl --user status lfd-stationd        # 状态(active (running) = 正常)
+systemctl --user restart lfd-stationd       # 重启(升级/改隐身后)
+journalctl --user -u lfd-stationd -f        # 跟日志:插入/会话/错误一句一条
 ```
 
-**注意:CLI 与守护进程互斥。** `apex4ctl` 的配置命令直连设备,而常驻
-的 `apex4d` 持有设备属主(flock 仲裁,见 `docs/arbitration.md`)。跑
-`apex4ctl` 前先 `systemctl --user stop apex4d`,做完再 start。
+**注意:CLI 与守护进程互斥。** `lfd-stationctl` 的配置命令直连设备,而常驻
+的 `lfd-stationd` 持有设备属主(flock 仲裁,见 `docs/arbitration.md`)。跑
+`lfd-stationctl` 前先 `systemctl --user stop lfd-stationd`,做完再 start。
 
-子命令(危险操作在帮助与执行时都有分级提示;`apex4ctl --help` /
+子命令(危险操作在帮助与执行时都有分级提示;`lfd-stationctl --help` /
 各子命令 `--help` 有完整用法):
 
 | 命令 | 作用 | 安全级 |
 |---|---|---|
-| `apex4ctl info` | 设备信息:型号(84=Apex 4)/MAC/固件/电量(0–5 级,6=充电,不是百分比)/CPU/连接类型(0=底座,1=有线)/传感器 | 安全 |
-| `apex4ctl rumble <左> <右>` | 震动测试:左右马达各按 0–255 强度震一下 | 安全 |
-| `apex4ctl sleep [分钟]` | 查询/设置自动睡眠时间(0–255;省略参数 = 查询) | 安全 |
-| `apex4ctl led <预设> [颜色…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | 灯效:on/breath/gradient/rainbow/off/default,写入立即生效;断电保持需另做 flash 保存 | 安全 |
-| `apex4ctl config dump [槽位] [文件]` | 导出配置档备份:790B config blob + 500B LED blob + 元数据(`docs/dump-format.md`);槽位 0–3 = 手柄配置档、4–7 = NS 模式,默认 0。**拿到新手柄先 dump 一份留作出厂基线** | 纯读 |
-| `apex4ctl config restore [--factory] <文件> [--slot 0-7] [--yes]` | 恢复配置:先 diff 当前与备份,`--yes` 才写入;`--factory` = 出厂基线回写(k2 无设备端恢复出厂命令,基线自备) | 需确认 |
-| `apex4ctl config save [--slot 0-7] [--yes]` | 保存到 flash:断电保持;不保存则断电丢失(`--yes` 是第二道确认) | 二次确认 |
-| `apex4ctl config import-fdg <.fdgprofile> [槽位] [输出]` | 社区配置档导入(原始 config blob → 可 restore 的 `.ap4dump`);纯文件转换,不连设备 | 纯文件 |
-| `apex4ctl config export-fdg <.ap4dump> [输出]` | 社区配置档导出(`.fdgprofile` 与 mac/Windows 空间站格式互认) | 纯文件 |
-| `apex4d [--no-hide]` | 守护进程(通常由服务拉起);`--no-hide` 不隐藏物理手柄 | — |
+| `lfd-stationctl info` | 设备信息:型号(84=Apex 4)/MAC/固件/电量(0–5 级,6=充电,不是百分比)/CPU/连接类型(0=底座,1=有线)/传感器 | 安全 |
+| `lfd-stationctl rumble <左> <右>` | 震动测试:左右马达各按 0–255 强度震一下 | 安全 |
+| `lfd-stationctl sleep [分钟]` | 查询/设置自动睡眠时间(0–255;省略参数 = 查询) | 安全 |
+| `lfd-stationctl led <预设> [颜色…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | 灯效:on/breath/gradient/rainbow/off/default,写入立即生效;断电保持需另做 flash 保存 | 安全 |
+| `lfd-stationctl config dump [槽位] [文件]` | 导出配置档备份:790B config blob + 500B LED blob + 元数据(`docs/dump-format.md`);槽位 0–3 = 手柄配置档、4–7 = NS 模式,默认 0。**拿到新手柄先 dump 一份留作出厂基线** | 纯读 |
+| `lfd-stationctl config restore [--factory] <文件> [--slot 0-7] [--yes]` | 恢复配置:先 diff 当前与备份,`--yes` 才写入;`--factory` = 出厂基线回写(k2 无设备端恢复出厂命令,基线自备) | 需确认 |
+| `lfd-stationctl config save [--slot 0-7] [--yes]` | 保存到 flash:断电保持;不保存则断电丢失(`--yes` 是第二道确认) | 二次确认 |
+| `lfd-stationctl config import-fdg <.fdgprofile> [槽位] [输出]` | 社区配置档导入(原始 config blob → 可 restore 的 `.ap4dump`);纯文件转换,不连设备 | 纯文件 |
+| `lfd-stationctl config export-fdg <.ap4dump> [输出]` | 社区配置档导出(`.fdgprofile` 与 mac/Windows 空间站格式互认) | 纯文件 |
+| `lfd-stationd [--no-hide]` | 守护进程(通常由服务拉起);`--no-hide` 不隐藏物理手柄 | — |
 
 排障见下节;验收 runbook 见 `docs/acceptance.md`。
 
 ## 排障
 
 - **无权限(EACCES / Permission denied,读 hidraw 或开 /dev/uhid 失败)**:
-  udev 规则未装或未生效。跑 `apex4ctl install` 并执行打印的 root 两步;
+  udev 规则未装或未生效。跑 `lfd-stationctl install` 并执行打印的 root 两步;
   验证:`getfacl /dev/uhid` 应看到当前用户的 ACL。规则文件必须是
-  `/etc/udev/rules.d/72-apex4d.rules`(编号 ≥ 73 会晚于
+  `/etc/udev/rules.d/72-lfd-stationd.rules`(编号 ≥ 73 会晚于
   `73-seat-late.rules`,等于静默无效,症状像权限 bug)。
-- **服务未起**:先看 `journalctl --user -u apex4d -b`。服务
+- **服务未起**:先看 `journalctl --user -u lfd-stationd -b`。服务
   `Restart=always`,反复重启通常是二进制路径变了(升级后重跑
-  `apex4ctl install` 修正 `ExecStart`)或设备属主被占(见下条)。
-- **`apex4ctl` 提示"设备由 apex4d 持有"**:这是设计行为(CLI 与守护
-  进程 flock 仲裁,不并发抢命令通道)。`systemctl --user stop apex4d`
+  `lfd-stationctl install` 修正 `ExecStart`)或设备属主被占(见下条)。
+- **`lfd-stationctl` 提示"设备由 lfd-stationd 持有"**:这是设计行为(CLI 与守护
+  进程 flock 仲裁,不并发抢命令通道)。`systemctl --user stop lfd-stationd`
   后再跑 CLI,做完 start 回来;机制细节见 `docs/arbitration.md`。
 - **Steam 双输入(游戏里看到两个手柄)**:SDL 隐身只对**之后启动**的
   进程生效——重启 Steam。若用 `--no-hide` 调试过,重启服务即可恢复
@@ -130,7 +130,7 @@ journalctl --user -u apex4d -f        # 跟日志:插入/会话/错误一句一�
   (`lsusb` 应见 `04b4:2412`;XInput 模式 `045e:028e` 不被本项目使用,
   切回 DInput)。发现不靠名字(四接口同 VID:PID、产品字符串随有线/
   底座不同),靠报表描述符前缀 `06 a0 ff`——journal 一句一条,照着
-  `journalctl --user -u apex4d -f` 看即可。虚拟手柄的陀螺仪/触摸板
+  `journalctl --user -u lfd-stationd -f` 看即可。虚拟手柄的陀螺仪/触摸板
   子设备无权限也属规则覆盖范围(规则第三行授权虚拟 DS 子设备)。
 
 ## License
@@ -147,33 +147,33 @@ Prerequisites: Linux with uhid and a systemd user session (developed and
 verified on Arch; shell examples are fish).
 
 ```fish
-cargo install --path apex4d --path apex4ctl   # or place the two binaries yourself
-apex4ctl install                               # user-side files + prints the root steps
+cargo install --path lfd-stationd --path lfd-stationctl   # or place the two binaries yourself
+lfd-stationctl install                               # user-side files + prints the root steps
 
-# root steps (fish; apex4ctl install prints them with concrete paths)
-sudo cp ~/.local/share/apex4d/72-apex4d.rules /etc/udev/rules.d/; and sudo udevadm control --reload; and sudo udevadm trigger --subsystem-match=input --subsystem-match=hidraw --subsystem-match=misc
+# root steps (fish; lfd-stationctl install prints them with concrete paths)
+sudo cp ~/.local/share/lfd-stationd/72-lfd-stationd.rules /etc/udev/rules.d/; and sudo udevadm control --reload; and sudo udevadm trigger --subsystem-match=input --subsystem-match=hidraw --subsystem-match=misc
 sudo modprobe uhid; and echo uhid | sudo tee /etc/modules-load.d/uhid.conf
 ```
 
-`apex4ctl install` lays out the user-side files (the systemd user service
-`apex4d.service`, the environment.d SDL hide config, and a copy of the udev
+`lfd-stationctl install` lays out the user-side files (the systemd user service
+`lfd-stationd.service`, the environment.d SDL hide config, and a copy of the udev
 rule); only the two steps above need root (udev rule + uhid module
 loading). After that, plugging in USB just works (the service does not
 wait for the pad).
 
-- **The service name `apex4d` and rule name `72-apex4d.rules` are fixed
+- **The service name `lfd-stationd` and rule name `72-lfd-stationd.rules` are fixed
   and referenced by the installer — do not rename them.**
-  `systemctl --user enable apex4d` depends on the unit name, and the rule
+  `systemctl --user enable lfd-stationd` depends on the unit name, and the rule
   number 72 < 73 is deliberate (the `uaccess` tag is consumed by systemd's
   own `73-seat-late.rules`; a `99-` numbered rule is silently ineffective).
 - **Idempotent upgrades**: upgrade = `cargo install --path …`, then run
-  `apex4ctl install` **again** — user-side files are overwritten in place
+  `lfd-stationctl install` **again** — user-side files are overwritten in place
   (no duplicates), udev rules and permissions are untouched; then
-  `systemctl --user restart apex4d` picks up the new binary.
+  `systemctl --user restart lfd-stationd` picks up the new binary.
 - By default the physical pad is hidden from SDL games (only the virtual
   DualSense Edge is visible — no double input; environment.d only affects
   processes started afterwards, so **restart Steam**). To debug the
-  physical pad itself, start `apex4d --no-hide` once; restarting the
+  physical pad itself, start `lfd-stationd --no-hide` once; restarting the
   service restores hiding.
 
 ## Usage
@@ -181,33 +181,33 @@ wait for the pad).
 Service management:
 
 ```fish
-systemctl --user status apex4d        # status (active (running) = good)
-systemctl --user restart apex4d       # restart (after upgrade / hide changes)
-journalctl --user -u apex4d -f        # follow logs: one line per event
+systemctl --user status lfd-stationd        # status (active (running) = good)
+systemctl --user restart lfd-stationd       # restart (after upgrade / hide changes)
+journalctl --user -u lfd-stationd -f        # follow logs: one line per event
 ```
 
-**Note: the CLI and the daemon are mutually exclusive.** `apex4ctl`
-commands talk to the device directly, while the resident `apex4d` owns it
+**Note: the CLI and the daemon are mutually exclusive.** `lfd-stationctl`
+commands talk to the device directly, while the resident `lfd-stationd` owns it
 (flock arbitration, see `docs/arbitration.md`). Stop the service
-(`systemctl --user stop apex4d`) before running `apex4ctl`, start it again
+(`systemctl --user stop lfd-stationd`) before running `lfd-stationctl`, start it again
 afterwards.
 
 Subcommands (dangerous operations carry tiered confirmations in help and
-at runtime; `apex4ctl --help` and each subcommand's `--help` have the full
+at runtime; `lfd-stationctl --help` and each subcommand's `--help` have the full
 usage):
 
 | Command | What it does | Safety |
 |---|---|---|
-| `apex4ctl info` | Device info: model (84 = Apex 4) / MAC / firmware / battery (levels 0–5, 6 = charging — not a percentage) / CPU / connection (0 = dock, 1 = wired) / sensor | safe |
-| `apex4ctl rumble <left> <right>` | Rumble test: both motors pulse once at the given 0–255 intensities | safe |
-| `apex4ctl sleep [minutes]` | Query / set the auto-sleep timer (0–255; omit to query) | safe |
-| `apex4ctl led <preset> [colors…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | LED effects: on/breath/gradient/rainbow/off/default, effective immediately; surviving power-off requires the separate flash save | safe |
-| `apex4ctl config dump [slot] [file]` | Export a profile backup: 790-byte config blob + 500-byte LED blob + metadata (`docs/dump-format.md`); slots 0–3 = pad profiles, 4–7 = NS mode, default 0. **Dump a factory baseline first on a new pad** | read-only |
-| `apex4ctl config restore [--factory] <file> [--slot 0-7] [--yes]` | Restore: diffs current vs backup first, writes only with `--yes`; `--factory` = baseline re-write (k2 has no on-device factory-reset command; bring your own baseline) | confirmation |
-| `apex4ctl config save [--slot 0-7] [--yes]` | Save to flash: survives power-off; without it changes are lost on power-off (`--yes` is the second confirmation) | double confirmation |
-| `apex4ctl config import-fdg <.fdgprofile> [slot] [out]` | Import a community profile (raw config blob → restorable `.ap4dump`); pure file conversion, no device needed | file-only |
-| `apex4ctl config export-fdg <.ap4dump> [out]` | Export to `.fdgprofile` (same format as the mac/Windows Space Station) | file-only |
-| `apex4d [--no-hide]` | The daemon (usually started by the service); `--no-hide` unhides the physical pad | — |
+| `lfd-stationctl info` | Device info: model (84 = Apex 4) / MAC / firmware / battery (levels 0–5, 6 = charging — not a percentage) / CPU / connection (0 = dock, 1 = wired) / sensor | safe |
+| `lfd-stationctl rumble <left> <right>` | Rumble test: both motors pulse once at the given 0–255 intensities | safe |
+| `lfd-stationctl sleep [minutes]` | Query / set the auto-sleep timer (0–255; omit to query) | safe |
+| `lfd-stationctl led <preset> [colors…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | LED effects: on/breath/gradient/rainbow/off/default, effective immediately; surviving power-off requires the separate flash save | safe |
+| `lfd-stationctl config dump [slot] [file]` | Export a profile backup: 790-byte config blob + 500-byte LED blob + metadata (`docs/dump-format.md`); slots 0–3 = pad profiles, 4–7 = NS mode, default 0. **Dump a factory baseline first on a new pad** | read-only |
+| `lfd-stationctl config restore [--factory] <file> [--slot 0-7] [--yes]` | Restore: diffs current vs backup first, writes only with `--yes`; `--factory` = baseline re-write (k2 has no on-device factory-reset command; bring your own baseline) | confirmation |
+| `lfd-stationctl config save [--slot 0-7] [--yes]` | Save to flash: survives power-off; without it changes are lost on power-off (`--yes` is the second confirmation) | double confirmation |
+| `lfd-stationctl config import-fdg <.fdgprofile> [slot] [out]` | Import a community profile (raw config blob → restorable `.ap4dump`); pure file conversion, no device needed | file-only |
+| `lfd-stationctl config export-fdg <.ap4dump> [out]` | Export to `.fdgprofile` (same format as the mac/Windows Space Station) | file-only |
+| `lfd-stationd [--no-hide]` | The daemon (usually started by the service); `--no-hide` unhides the physical pad | — |
 
 See the troubleshooting section below; the acceptance runbook is
 `docs/acceptance.md`.
@@ -216,18 +216,18 @@ See the troubleshooting section below; the acceptance runbook is
 
 - **No permission (EACCES / Permission denied reading hidraw or opening
   /dev/uhid)**: the udev rule is missing or not in effect. Run
-  `apex4ctl install` and execute the printed root steps; verify with
+  `lfd-stationctl install` and execute the printed root steps; verify with
   `getfacl /dev/uhid` (your user should have an ACL). The rule file must
-  be `/etc/udev/rules.d/72-apex4d.rules` (a number ≥ 73 lands after
+  be `/etc/udev/rules.d/72-lfd-stationd.rules` (a number ≥ 73 lands after
   `73-seat-late.rules` and is silently ineffective — it looks like a
   permissions bug).
-- **Service not running**: check `journalctl --user -u apex4d -b` first.
+- **Service not running**: check `journalctl --user -u lfd-stationd -b` first.
   The service is `Restart=always`; rapid restart loops usually mean the
-  binary moved (re-run `apex4ctl install` after upgrading to fix
+  binary moved (re-run `lfd-stationctl install` after upgrading to fix
   `ExecStart`) or the device ownership lock is held (next item).
-- **`apex4ctl` says the device is held by apex4d**: that is by design
+- **`lfd-stationctl` says the device is held by lfd-stationd**: that is by design
   (flock arbitration between the CLI and the daemon; no concurrent command
-  transactions). `systemctl --user stop apex4d`, run the CLI, then start
+  transactions). `systemctl --user stop lfd-stationd`, run the CLI, then start
   it again; see `docs/arbitration.md`.
 - **Double input in Steam (two gamepads visible)**: the SDL hide only
   affects processes started afterwards — restart Steam. If you debugged
@@ -239,7 +239,7 @@ See the troubleshooting section below; the acceptance runbook is
   Discovery does not use names (all four interfaces share the VID:PID and
   product strings differ between wired/dock); it matches the report
   descriptor prefix `06 a0 ff` — follow
-  `journalctl --user -u apex4d -f`, one line per event. Missing
+  `journalctl --user -u lfd-stationd -f`, one line per event. Missing
   permissions on the virtual pad's gyro/touchpad sub-devices are also
   covered by the rule (its third line authorizes the virtual DS
   sub-devices).

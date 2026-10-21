@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apex4-protocol", "apex4d", "apex4ctl"]
+members = ["lfd-station-protocol", "lfd-stationd", "lfd-stationctl"]
 
 [workspace.package]
 version = "0.1.0"

@@ -3,22 +3,22 @@
 version = 4
 
 [[package]]
-name = "apex4-protocol"
+name = "lfd-station-protocol"
 version = "0.1.0"
 
 [[package]]
-name = "apex4ctl"
+name = "lfd-stationctl"
 version = "0.1.0"
 dependencies = [
- "apex4-protocol",
- "apex4d",
+ "lfd-station-protocol",
+ "lfd-stationd",
 ]
 
 [[package]]
-name = "apex4d"
+name = "lfd-stationd"
 version = "0.1.0"
 dependencies = [
- "apex4-protocol",
+ "lfd-station-protocol",
  "libc",
 ]
 

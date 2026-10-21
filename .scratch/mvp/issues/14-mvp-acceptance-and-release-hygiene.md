@@ -1,6 +1,6 @@
 # 14: MVP 实机验收与发布卫生
 
-**What to build:** 收尾工单:在一台干净状态的机器(或重装规则后)按 PROMPT.md 的 5 条验收标准完整过一遍——①插 USB → 用户服务自启 → Steam 识别虚拟 DualSense Edge,陀螺仪/背键可用;②`apex4ctl info` 字段正确;③`apex4ctl led` 即时生效且断电保持;④config dump/restore 字节往返一致、恢复出厂可用;⑤睡眠唤醒/拔插/开关机自恢复无残留。过程中把 `docs/verified.md` 补成完整清单,完善双语 README(安装/使用/故障排查),复查 `NOTICE` attribution 覆盖全部移植来源,整理发布产物。**主分支不 force push。**
+**What to build:** 收尾工单:在一台干净状态的机器(或重装规则后)按 PROMPT.md 的 5 条验收标准完整过一遍——①插 USB → 用户服务自启 → Steam 识别虚拟 DualSense Edge,陀螺仪/背键可用;②`lfd-stationctl info` 字段正确;③`lfd-stationctl led` 即时生效且断电保持;④config dump/restore 字节往返一致、恢复出厂可用;⑤睡眠唤醒/拔插/开关机自恢复无残留。过程中把 `docs/verified.md` 补成完整清单,完善双语 README(安装/使用/故障排查),复查 `NOTICE` attribution 覆盖全部移植来源,整理发布产物。**主分支不 force push。**
 
 **Blocked by:** 07, 08, 09, 10, 12
 
