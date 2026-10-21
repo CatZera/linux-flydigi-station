@@ -7,6 +7,7 @@
 pub mod blob_write;
 pub mod config;
 pub mod fdgprofile;
+pub mod forceadapt;
 pub mod info;
 pub mod install;
 pub mod led;
