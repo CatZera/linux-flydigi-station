@@ -7,9 +7,9 @@
 //! CRC 手算写进注释,不得改写文档字节。
 
 use lfd_station_protocol::xinput_screen::{
-    DATA_CHUNK_LEN, GIF_TYPE_GIF, PERIOD_SS34, SCREEN_CMD_DATA, SCREEN_CMD_END,
-    SCREEN_CMD_END_ALL, SCREEN_CMD_START, SCREEN_DATA_FRAME_LEN, XINPUT_COMMAND_FRAME_LEN,
-    encode_screen_data, encode_screen_end, encode_screen_end_all, encode_screen_start,
+    DATA_CHUNK_LEN, GIF_TYPE_GIF, PERIOD_SS34, SCREEN_CMD_DATA, SCREEN_CMD_END, SCREEN_CMD_END_ALL,
+    SCREEN_CMD_START, SCREEN_DATA_FRAME_LEN, XINPUT_COMMAND_FRAME_LEN, encode_screen_data,
+    encode_screen_end, encode_screen_end_all, encode_screen_start,
 };
 
 /// start 帧金样本(gifType=1、N=35、num=1、period=02、size=25 604)。
@@ -37,6 +37,8 @@ fn start_frame_encodes_as_documented() {
 fn screen_constants_match_sources_verbatim() {
     assert_eq!(SCREEN_CMD_START, 0xD0);
     assert_eq!(SCREEN_CMD_DATA, 0xD1);
+    assert_eq!(SCREEN_CMD_END, 0xD2);
+    assert_eq!(SCREEN_CMD_END_ALL, 0xD3);
     assert_eq!(PERIOD_SS34, 0x02);
     assert_eq!(GIF_TYPE_GIF, 1);
     assert_eq!(XINPUT_COMMAND_FRAME_LEN, 15);
@@ -161,9 +163,7 @@ fn generic_xinput_command_pads_args_and_covers_header_in_crc() {
 // 字节字面量手写。
 // ---------------------------------------------------------------------------
 
-use lfd_station_protocol::xinput_screen::{
-    RET_OK, RET_RESEND, ScreenReply, parse_screen_reply,
-};
+use lfd_station_protocol::xinput_screen::{RET_OK, RET_RESEND, ScreenReply, parse_screen_reply};
 
 /// 构造一条 64 字节输入报文,r[16]/r[18]/r[19..20] 按文档偏移填入。
 fn screen_reply_report(cmd: u8, ret: u8, value: [u8; 2]) -> [u8; 64] {
@@ -181,12 +181,8 @@ fn screen_reply_report(cmd: u8, ret: u8, value: [u8; 2]) -> [u8; 64] {
 /// 送达后固件回 26(0x00 1A)。
 #[test]
 fn data_reply_ok_decodes_next_offset_big_endian() {
-    let reply = parse_screen_reply(&screen_reply_report(
-        SCREEN_CMD_DATA,
-        RET_OK,
-        [0x00, 0x1A],
-    ))
-    .expect("D1 ok 应答应解析");
+    let reply = parse_screen_reply(&screen_reply_report(SCREEN_CMD_DATA, RET_OK, [0x00, 0x1A]))
+        .expect("D1 ok 应答应解析");
     assert_eq!(
         reply,
         ScreenReply {
@@ -216,12 +212,8 @@ fn data_reply_resend_keeps_big_endian_offset_chain() {
 /// D0(start)应答:ret=0,r[19..20] 是 size 回显(25 604 = 0x6404 大端)。
 #[test]
 fn start_reply_echoes_size_big_endian() {
-    let reply = parse_screen_reply(&screen_reply_report(
-        SCREEN_CMD_START,
-        RET_OK,
-        [0x64, 0x04],
-    ))
-    .expect("D0 应答应解析");
+    let reply = parse_screen_reply(&screen_reply_report(SCREEN_CMD_START, RET_OK, [0x64, 0x04]))
+        .expect("D0 应答应解析");
     assert_eq!(reply.cmd, SCREEN_CMD_START);
     assert_eq!(reply.size_or_offset, 25_604);
 }

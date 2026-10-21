@@ -91,10 +91,7 @@ pub fn encode_screen_data(offset: u16, chunk: &[u8]) -> [u8; SCREEN_DATA_FRAME_L
 /// 编码一条 end 帧(§6,总长 15 字节):
 /// `A5 D2 07 01 <num> <sentHi> <sentLo> 00 <crc> 00…`,
 /// crc = sum(bytes 1..7) &0xFF;`sent` 是该帧已送达的字节数(大端)。
-pub fn encode_screen_end(
-    frame_num: u8,
-    sent: u16,
-) -> [u8; XINPUT_COMMAND_FRAME_LEN] {
+pub fn encode_screen_end(frame_num: u8, sent: u16) -> [u8; XINPUT_COMMAND_FRAME_LEN] {
     let mut frame = [0u8; XINPUT_COMMAND_FRAME_LEN];
     frame[0] = 0xA5;
     frame[1] = SCREEN_CMD_END;
