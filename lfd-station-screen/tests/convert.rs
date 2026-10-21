@@ -138,7 +138,11 @@ fn pixels_are_rgb565_big_endian_row_major() {
     assert_eq!(pixel(frame, 79, 0), [0xF8, 0x00], "首行最后一列红");
     assert_eq!(pixel(frame, 80, 0), [0x00, 0x1F], "首行第 81 列起必须是蓝");
     assert_eq!(pixel(frame, 159, 0), [0x00, 0x1F]);
-    assert_eq!(pixel(frame, 0, 79), [0xF8, 0x00], "末行首列仍是红(row-major 纵向连续)");
+    assert_eq!(
+        pixel(frame, 0, 79),
+        [0xF8, 0x00],
+        "末行首列仍是红(row-major 纵向连续)"
+    );
     assert_eq!(pixel(frame, 159, 79), [0x00, 0x1F]);
 
     // 全帧核对:每行前 80 像素红、后 80 像素蓝
@@ -158,7 +162,11 @@ fn arbitrary_input_size_stretches_to_160x80_and_header_stays_panel_size() {
     let anim = lfd_station_screen::convert(&png).expect("任意尺寸图必须能转换");
     let frame = &anim.frames[0];
 
-    assert_eq!(&frame[..4], &[0x04, 0x80, 0x02, 0x0A], "头恒为 160×80,不随输入变");
+    assert_eq!(
+        &frame[..4],
+        &[0x04, 0x80, 0x02, 0x0A],
+        "头恒为 160×80,不随输入变"
+    );
     // 拉伸策略:单列红像素放大为左 80 列,蓝为右 80 列(最近邻,确定性)
     for y in 0..80 {
         for x in 0..160 {
@@ -181,7 +189,11 @@ fn gif_converts_every_frame_with_centisecond_delays() {
     let anim = lfd_station_screen::convert(&gif).expect("GIF 必须能转换");
 
     assert_eq!(anim.frames.len(), 3, "GIF 每一帧都要输出");
-    assert_eq!(anim.delays_ms, vec![100, 250, 50], "延时取 GIF centisecond×10");
+    assert_eq!(
+        anim.delays_ms,
+        vec![100, 250, 50],
+        "延时取 GIF centisecond×10"
+    );
     for (i, frame) in anim.frames.iter().enumerate() {
         assert_eq!(frame.len(), 25_604, "第 {i} 帧缩放到 160×80 后仍为完整帧");
     }
@@ -194,21 +206,22 @@ fn gif_converts_every_frame_with_centisecond_delays() {
 #[test]
 fn gif_at_35_frame_limit_is_accepted_but_36_is_rejected_upfront() {
     // 协议原文:max 35 frames for k2。35 帧恰好放行。
-    let (colors, delays): (Vec<[u8; 3]>, Vec<u32>) =
-        (0..35).map(|i| ([i as u8, 0, 0], 20)).unzip();
+    let (colors, delays): (Vec<[u8; 3]>, Vec<u32>) = (0..35).map(|i| ([i as u8, 0, 0], 20)).unzip();
     let gif = solid_gif(2, 1, &colors, &delays);
     let anim = lfd_station_screen::convert(&gif).expect("35 帧在上限内必须放行");
     assert_eq!(anim.frames.len(), 35);
     assert_eq!(anim.delays_ms.len(), 35);
 
     // 36 帧:解码后、逐帧转换前拒绝(前置),携带帧数与上限。
-    let (colors, delays): (Vec<[u8; 3]>, Vec<u32>) =
-        (0..36).map(|i| ([i as u8, 0, 0], 20)).unzip();
+    let (colors, delays): (Vec<[u8; 3]>, Vec<u32>) = (0..36).map(|i| ([i as u8, 0, 0], 20)).unzip();
     let gif = solid_gif(2, 1, &colors, &delays);
     let err = lfd_station_screen::convert(&gif).expect_err("36 帧必须被拒绝");
     assert_eq!(
         err,
-        lfd_station_screen::ConvertError::TooManyFrames { frames: 36, max: 35 }
+        lfd_station_screen::ConvertError::TooManyFrames {
+            frames: 36,
+            max: 35
+        }
     );
 }
 
