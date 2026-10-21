@@ -387,3 +387,70 @@ fn enabling_turbo_on_an_identity_key_rewrites_target_to_own_id() {
     assert_eq!(&closed[row_off..row_off + 3], &[0x05, 0x00, 0x0f]);
     assert_eq!(table.row(b).target, KeyTarget::Identity);
 }
+
+// ---------------------------------------------------------------------------
+// 真实出厂基线回归:fixtures/factory-config-v30.bin = 用户设备导出的
+// lfd-factory-baseline.ap4dump(v3.0,790 B,标题"常规游戏配置",无个人
+// 信息)offset 30..820 的 config blob。期望语义来自笔记 06 §3.2("C/Z
+// 映射到摇杆点击")与对该 blob 的逐行核对(M1..M4 = 十字键 右/左/下/上)。
+// ---------------------------------------------------------------------------
+
+use std::fs;
+
+/// 出厂基线解析出的语义(独立字面量,来自对 blob 的逐行人读):
+/// - 0..15 行(C/Z 之前)全部 identity,enable 字节是出厂写的 01、freq 0;
+/// - C(16)→ L3(14)、Z(17)→ R3(15)(摇杆点击);
+/// - M1..M4(18..21)→ 右/左/下/上;M5/M6 与其余行 identity;
+/// - 全表无连发(freq 全 0)。
+#[test]
+fn factory_baseline_parses_to_the_documented_semantics() {
+    let blob = fs::read("tests/fixtures/factory-config-v30.bin").expect("fixture 必须存在");
+    assert_eq!(blob.len(), 790);
+    assert_eq!(&blob[0..2], &[0x00, 0x03], "protoVersion LE = 3.0");
+
+    let table = KeyTable::parse(&blob).expect("出厂基线必须解析成功");
+    let key = |i: u8| KeyId::from_index(i).unwrap();
+    let identity_rows = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+        31,
+    ];
+    for i in identity_rows {
+        assert_eq!(
+            table.row(key(i)).target,
+            KeyTarget::Identity,
+            "id {i} 出厂应为 identity"
+        );
+    }
+    let remaps: &[(u8, u8)] = &[(16, 14), (17, 15), (18, 1), (19, 3), (20, 2), (21, 0)];
+    for &(from, to) in remaps {
+        assert_eq!(
+            table.row(key(from)).target,
+            KeyTarget::Remap(key(to)),
+            "id {from} 出厂重映射到 id {to}"
+        );
+    }
+    for i in 0..32u8 {
+        let row = table.row(key(i));
+        assert_eq!(row.turbo_freq, 0, "出厂全表无连发(id {i})");
+        assert!(!row.is_turbo_active());
+    }
+}
+
+/// 出厂基线往返:解析 → 不编辑 → 序列化,790 字节逐字节一致
+/// (未建模区 + 出厂 identity 行的 (FF 01 00) 写法全部原样保留)。
+/// 再叠加单键编辑:只有目标行的 target 字节变化。
+#[test]
+fn factory_baseline_round_trips_byte_identically_and_single_edit_stays_local() {
+    let blob = fs::read("tests/fixtures/factory-config-v30.bin").unwrap();
+    let table = KeyTable::parse(&blob).unwrap();
+    assert_eq!(table.to_blob(), blob, "不编辑必须逐字节一致");
+
+    // M5(22)→ A:出厂 M5 是 identity(ff 01 00),编辑后只有行首字节变 0x04
+    let mut edited = table;
+    let m5 = KeyId::from_index(22).unwrap();
+    edited.set_target(m5, KeyTarget::Remap(KeyId::from_index(4).unwrap()));
+    let out = edited.to_blob();
+    let diffs: Vec<usize> = (0..blob.len()).filter(|&i| out[i] != blob[i]).collect();
+    assert_eq!(diffs, vec![KEY_TABLE_OFFSET + 22 * 3]);
+    assert_eq!(out[KEY_TABLE_OFFSET + 22 * 3], 0x04);
+}
