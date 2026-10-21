@@ -329,3 +329,113 @@ fn trailing_padding_after_the_last_macro_is_not_an_error() {
     assert_eq!(macros[0].actions.len(), 1);
     assert_eq!(macros[0].actions[0].t_ms, 50);
 }
+
+// ---------------------------------------------------------------------------
+// 写入:整表替换重写宏区(偏移表/count 重算,整区 0xFF 填充后写头部+
+// 宏体,照参考实现 encodeMacros),宏区外字节逐字节保留。
+// ---------------------------------------------------------------------------
+
+use lfd_station_protocol::macros::{Macro, MacroAction};
+
+/// 领域构造:M1 上 4 步宏(与解析金样本同一形状,t_ms 为累计毫秒)。
+fn m1_combo() -> Macro {
+    Macro {
+        key: key(18),
+        enable: MacroEnable::Press,
+        actions: vec![
+            MacroAction { t_ms: 0, key: key(4), event: MacroEvent::Press },
+            MacroAction { t_ms: 100, key: key(4), event: MacroEvent::Release },
+            MacroAction { t_ms: 200, key: key(5), event: MacroEvent::Press },
+            MacroAction { t_ms: 300, key: key(5), event: MacroEvent::Release },
+        ],
+    }
+}
+
+/// 期望的宏区字节(独立手写,照参考实现 encodeMacros 的编码):
+/// count=1、偏移表 00 00 00 00 00、宏体、其余 0xFF 填满 538 字节。
+fn expected_region(macros: &[&[u8]]) -> Vec<u8> {
+    let mut region = vec![0xffu8; MACRO_REGION_LEN];
+    let mut filled = 0usize;
+    for chunk in macros {
+        region[filled..filled + chunk.len()].copy_from_slice(chunk);
+        filled += chunk.len();
+    }
+    region
+}
+
+/// 写一个宏:宏区字节 == 手写金样本;宏区外 252 + 后 22 字节全部不变;
+/// 再解析回来领域视图一致(wire 的 t 是累计 ×10ms,毫秒往返无损)。
+#[test]
+fn writing_one_macro_encodes_the_golden_region_bytes() {
+    let blob = synthetic_blob(&[0x00, 0, 0, 0, 0, 0]); // 空宏区
+    let mut table = MacroTable::parse(&blob).unwrap();
+    table.set_macros(&[m1_combo()]).expect("合法宏必须写入成功");
+
+    let edited = table.to_blob();
+    let expect = expected_region(&[
+        &[0x01, 0x00, 0x00, 0x00, 0x00, 0x00], // count=1,宏 0 起点 0 单位
+        &[0x12, 0x04, 0x00, 0x02],             // M1,4 步 LE,press
+        &[0x00, 0x00, 0x04, 0x01],             // 0ms  A 按
+        &[0x0a, 0x00, 0x04, 0x00],             // 100ms A 松
+        &[0x14, 0x00, 0x05, 0x01],             // 200ms B 按
+        &[0x1e, 0x00, 0x05, 0x00],             // 300ms B 松
+    ]);
+    assert_eq!(
+        &edited[MACRO_REGION_OFFSET..MACRO_REGION_OFFSET + MACRO_REGION_LEN],
+        &expect[..],
+        "宏区字节必须是手写金样本"
+    );
+
+    // 宏区外逐字节保留
+    let diffs: Vec<usize> = (0..blob.len())
+        .filter(|&i| edited[i] != blob[i])
+        .collect();
+    assert!(
+        diffs.iter().all(|&i| i >= MACRO_REGION_OFFSET && i < MACRO_REGION_OFFSET + MACRO_REGION_LEN),
+        "改动只允许落在宏区内,实际 diffs {diffs:?}"
+    );
+    assert_eq!(edited.len(), 790, "blob 总长不变");
+
+    // 写后重解析:领域视图一致(往返)
+    let reparsed = MacroTable::parse(&edited).unwrap();
+    assert_eq!(reparsed.macros(), vec![m1_combo()]);
+}
+
+/// 写两个宏:偏移表链式重算(第 2 项 = 宏 0 的大小 5 单位)。
+#[test]
+fn writing_two_macros_recalculates_the_offset_chain() {
+    let m2 = Macro {
+        key: key(19),
+        enable: MacroEnable::Click,
+        actions: vec![MacroAction { t_ms: 0, key: key(12), event: MacroEvent::Press }],
+    };
+    let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
+    table.set_macros(&[m1_combo(), m2]).unwrap();
+
+    let edited = table.to_blob();
+    let expect = expected_region(&[
+        &[0x02, 0x00, 0x05, 0x00, 0x00, 0x00], // count=2,宏 1 起点 5 单位
+        &[0x12, 0x04, 0x00, 0x02],
+        &[0x00, 0x00, 0x04, 0x01],
+        &[0x0a, 0x00, 0x04, 0x00],
+        &[0x14, 0x00, 0x05, 0x01],
+        &[0x1e, 0x00, 0x05, 0x00],
+        &[0x13, 0x01, 0x00, 0x03], // M2,1 步,click
+        &[0x00, 0x00, 0x0c, 0x01], // 0ms L2 按
+    ]);
+    assert_eq!(
+        &edited[MACRO_REGION_OFFSET..MACRO_REGION_OFFSET + MACRO_REGION_LEN],
+        &expect[..]
+    );
+}
+
+/// 清空宏表:count=0、偏移表全零、整区 0xFF——与出厂基线的宏区形态
+/// 完全一致(参考实现 encodeMacros([]) 就这么写),因此在出厂 blob 上
+/// 空写入是逐字节 no-op。
+#[test]
+fn clearing_macros_on_the_factory_baseline_is_a_byte_noop() {
+    let blob = fs::read("tests/fixtures/factory-config-v30.bin").unwrap();
+    let mut table = MacroTable::parse(&blob).unwrap();
+    table.set_macros(&[]).expect("清空宏表必须成功");
+    assert_eq!(table.to_blob(), blob, "空表写入 == 出厂形态,逐字节一致");
+}

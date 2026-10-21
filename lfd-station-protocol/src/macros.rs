@@ -362,6 +362,44 @@ impl MacroTable {
             .collect()
     }
 
+    /// 整表写入:重算 count 与偏移表,整区重写(0xFF 填充后写头部+
+    /// 宏体,照参考实现 encodeMacros),宏区外字节逐字节保留。
+    pub fn set_macros(&mut self, macros: &[Macro]) -> Result<(), MacroTableError> {
+        let region = Self::encode_region(macros)?;
+        self.blob[MACRO_REGION_OFFSET..MACRO_REGION_END].copy_from_slice(&region);
+        Ok(())
+    }
+
+    /// 把宏表编码成 538 字节宏区。
+    fn encode_region(macros: &[Macro]) -> Result<Vec<u8>, MacroTableError> {
+        let mut region = vec![0xFF; MACRO_REGION_LEN];
+        let mut head = [0u8; HEADER_LEN];
+        head[0] = macros.len() as u8;
+        let mut body = Vec::new();
+        let mut offset_units = 0usize;
+        for (index, m) in macros.iter().enumerate() {
+            // 偏移表第 i+1 项 = 宏 i 的起点(4 字节单位);后面宏的起点
+            // 在写完前一个宏后链式累出(最后一个宏的终点不在表里)。
+            if index + 1 < macros.len() {
+                offset_units += 1 + m.actions.len();
+                head[index + 2] = offset_units as u8;
+            }
+            body.push(m.key.index());
+            body.extend_from_slice(&(m.actions.len() as u16).to_le_bytes());
+            body.push(m.enable.as_byte());
+            // wire 的 t 是累计 ×10ms;领域持有的就是累计毫秒时间点,
+            // 直接换算成拍数写 u16 LE。
+            for a in &m.actions {
+                body.extend_from_slice(&((a.t_ms / TICK_MS) as u16).to_le_bytes());
+                body.push(a.key.index());
+                body.push(a.event.as_byte());
+            }
+        }
+        region[..HEADER_LEN].copy_from_slice(&head);
+        region[HEADER_LEN..HEADER_LEN + body.len()].copy_from_slice(&body);
+        Ok(region)
+    }
+
     /// 序列化回 config blob:宏区外字节逐字节保留(含未建模区)。
     pub fn to_blob(&self) -> Vec<u8> {
         self.blob.clone()
