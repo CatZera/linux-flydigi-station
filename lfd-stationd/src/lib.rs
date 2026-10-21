@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod hid;
 pub mod hide;
 pub mod install;
+pub mod json;
 pub mod led;
 pub mod lifecycle;
 pub mod monitor;
