@@ -678,3 +678,219 @@ fn json_macro_written_to_a_table_encodes_the_golden_wire_bytes() {
         "JSON 时间线换算成 wire 拍数后必须等于金样本"
     );
 }
+
+// ---------------------------------------------------------------------------
+// JSON 严格拒绝:语法/结构/字段名/值域的坏文件全部人话报错(变体 +
+// 路径),不产出宏,CLI 在发帧前就能拒绝。
+// ---------------------------------------------------------------------------
+
+use lfd_station_protocol::macros::{MacroJsonError, TimePointProblem};
+
+/// 最小合法宏文件的骨架,便于逐项破坏。
+fn valid_json() -> String {
+    r#"{"version":1,"key":"M1","enable":"press",
+        "actions":[{"t_ms":0,"key":"A","event":"press"}]}"#
+        .to_string()
+}
+
+/// 把 json 里的一段文本替换掉(破坏一个字段)。
+fn replaced(json: &str, from: &str, to: &str) -> String {
+    json.replacen(from, to, 1)
+}
+
+#[test]
+fn json_syntax_error_and_non_object_root_are_rejected() {
+    let err = MacroDomain::from_json_str(r#"{"version":1, "#).unwrap_err();
+    match &err {
+        MacroJsonError::InvalidJson(_) => {}
+        other => panic!("应为 InvalidJson,得到 {other:?}"),
+    }
+    assert!(
+        format!("{err}").contains("JSON"),
+        "语法错误应说明不是合法 JSON:{err}"
+    );
+
+    let err = MacroDomain::from_json_str("[1,2,3]").unwrap_err();
+    assert_eq!(err, MacroJsonError::NotAnObject);
+}
+
+#[test]
+fn unknown_json_fields_are_rejected_with_their_path() {
+    let extra_top = replaced(&valid_json(), r#""version":1"#, r#""version":1,"macros":[]"#);
+    assert_eq!(
+        MacroDomain::from_json_str(&extra_top).unwrap_err(),
+        MacroJsonError::UnknownField { path: "macros".into() }
+    );
+
+    let extra_action = replaced(
+        &valid_json(),
+        r#""t_ms":0,"key":"A""#,
+        r#""t_ms":0,"delay":5,"key":"A""#,
+    );
+    assert_eq!(
+        MacroDomain::from_json_str(&extra_action).unwrap_err(),
+        MacroJsonError::UnknownField { path: "actions[0].delay".into() },
+        "动作里的未知字段要带 actions[i] 路径"
+    );
+}
+
+#[test]
+fn missing_json_fields_are_rejected_with_their_path() {
+    for (remove, path) in [
+        (r#""version":1,"#, "version"),
+        (r#""key":"M1","#, "key"),
+        (r#""enable":"press","#, "enable"),
+    ] {
+        let json = valid_json().replacen(remove, "", 1);
+        assert_eq!(
+            MacroDomain::from_json_str(&json).unwrap_err(),
+            MacroJsonError::MissingField { path: path.into() },
+            "去掉 {path} 后必须报缺字段"
+        );
+    }
+
+    let no_actions = r#"{"version":1,"key":"M1","enable":"press"}"#;
+    assert_eq!(
+        MacroDomain::from_json_str(no_actions).unwrap_err(),
+        MacroJsonError::MissingField { path: "actions".into() }
+    );
+
+    let no_t = replaced(&valid_json(), r#""t_ms":0,"#, "");
+    assert_eq!(
+        MacroDomain::from_json_str(&no_t).unwrap_err(),
+        MacroJsonError::MissingField { path: "actions[0].t_ms".into() }
+    );
+}
+
+#[test]
+fn wrong_json_value_types_are_rejected() {
+    // version 是小数
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), "\"version\":1", "\"version\":1.5")).unwrap_err();
+    assert_eq!(err, MacroJsonError::WrongType { path: "version".into(), expected: "整数" });
+
+    // key 是数字
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"M1""#, r#""key":5"#)).unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::WrongType { path: "key".into(), expected: "字符串(引号包起来)" }
+    );
+
+    // actions 不是数组
+    let err = MacroDomain::from_json_str(&replaced(
+        &valid_json(),
+        r#""actions":[{"t_ms":0,"key":"A","event":"press"}]"#,
+        r#""actions":7"#,
+    ))
+    .unwrap_err();
+    assert_eq!(err, MacroJsonError::WrongType { path: "actions".into(), expected: "数组" });
+
+    // t_ms 是小数(wire 只有 10ms 拍,小数毫秒必错)
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""t_ms":0"#, r#""t_ms":12.5"#)).unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::WrongType { path: "actions[0].t_ms".into(), expected: "整数(毫秒)" }
+    );
+
+    // 动作项不是对象
+    let err = MacroDomain::from_json_str(&replaced(
+        &valid_json(),
+        r#"[{"t_ms":0,"key":"A","event":"press"}]"#,
+        r#"["按下A"]"#,
+    ))
+    .unwrap_err();
+    assert_eq!(err, MacroJsonError::WrongType { path: "actions[0]".into(), expected: "对象" });
+}
+
+#[test]
+fn unknown_version_key_enable_and_event_names_are_rejected() {
+    // 版本 2:留扩展,现在拒绝
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), "\"version\":1", "\"version\":2")).unwrap_err();
+    assert_eq!(err, MacroJsonError::UnsupportedVersion { version: 2 });
+    assert!(format!("{err}").contains("1"), "错误应说明只支持版本 1:{err}");
+
+    // 绑定键名不在键表(表里是 L1,不是 LB)
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"M1""#, r#""key":"LB""#)).unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::UnknownKey { path: "key".into(), name: "LB".into() }
+    );
+
+    // 动作键名不在键表
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""key":"A""#, r#""key":"QQ""#)).unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::UnknownKey { path: "actions[0].key".into(), name: "QQ".into() }
+    );
+    assert!(
+        format!("{err}").contains("actions[0].key"),
+        "错误应带动作路径:{err}"
+    );
+
+    // enable 值不认识
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""enable":"press""#, r#""enable":"hold""#)).unwrap_err();
+    assert_eq!(err, MacroJsonError::UnknownEnable { name: "hold".into() });
+
+    // event 值不认识(是 press/release,不是 down)
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""event":"press""#, r#""event":"down""#)).unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::UnknownEvent { path: "actions[0].event".into(), name: "down".into() }
+    );
+}
+
+#[test]
+fn empty_or_overlong_action_lists_are_rejected() {
+    let err = MacroDomain::from_json_str(&replaced(
+        &valid_json(),
+        r#""actions":[{"t_ms":0,"key":"A","event":"press"}]"#,
+        r#""actions":[]"#,
+    ))
+    .unwrap_err();
+    assert_eq!(err, MacroJsonError::EmptyActions);
+
+    // 65 步:JSON 层直接拒绝(与 set_macro 的上限同源:MAX_ACTIONS)
+    let steps: Vec<String> = (0..65)
+        .map(|i| format!(r#"{{"t_ms":{},"key":"A","event":"press"}}"#, i * 10))
+        .collect();
+    let long = replaced(
+        &valid_json(),
+        r#""actions":[{"t_ms":0,"key":"A","event":"press"}]"#,
+        &format!(r#""actions":[{}]"#, steps.join(",")),
+    );
+    let err = MacroDomain::from_json_str(&long).unwrap_err();
+    assert_eq!(err, MacroJsonError::TooManyActions { count: 65 });
+}
+
+#[test]
+fn bad_json_time_points_are_rejected_with_step_and_reason() {
+    // 7ms:不是 10ms 整倍数
+    let err = MacroDomain::from_json_str(&replaced(&valid_json(), r#""t_ms":0"#, r#""t_ms":7"#)).unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::BadTimePoint { index: 0, t_ms: 7, problem: TimePointProblem::NotTickMultiple }
+    );
+    assert!(
+        format!("{err}").contains("actions[0]"),
+        "错误应指明第几步:{err}"
+    );
+
+    // 655360ms:超出 u16 × 10ms
+    let too_large = r#"{"version":1,"key":"M1","enable":"once",
+        "actions":[{"t_ms":0,"key":"A","event":"press"},
+                   {"t_ms":655360,"key":"A","event":"release"}]}"#;
+    let err = MacroDomain::from_json_str(too_large).unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::BadTimePoint { index: 1, t_ms: 655360, problem: TimePointProblem::TooLarge }
+    );
+
+    // 时间线倒退
+    let decreasing = r#"{"version":1,"key":"M1","enable":"once",
+        "actions":[{"t_ms":100,"key":"A","event":"press"},
+                   {"t_ms":50,"key":"A","event":"release"}]}"#;
+    let err = MacroDomain::from_json_str(decreasing).unwrap_err();
+    assert_eq!(
+        err,
+        MacroJsonError::BadTimePoint { index: 1, t_ms: 50, problem: TimePointProblem::Decreasing }
+    );
+}
