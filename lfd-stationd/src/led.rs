@@ -16,8 +16,8 @@
 use std::io;
 
 use lfd_station_protocol::led::{
-    DEFAULT_BRIGHTNESS, DEFAULT_SPEED, LED_PARCEL_COUNT, LED_PARCEL_LEN, LedEffect, LedMode, Rgb,
-    encode_led_parcel, encode_led_write_start,
+    LED_PARCEL_COUNT, LED_PARCEL_LEN, LedEffect, LedMode, Rgb, encode_led_parcel,
+    encode_led_write_start,
 };
 
 use crate::blob_write::write_blob_parcels;
