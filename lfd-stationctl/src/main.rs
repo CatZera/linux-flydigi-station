@@ -31,6 +31,7 @@ fn main() -> ExitCode {
         Some("rumble") => cmd_rumble(&args[1..]),
         Some("sleep") => cmd_sleep(&args[1..]),
         Some("led") => cmd_led(&args[1..]),
+        Some("forceadapt") => cmd_forceadapt(&args[1..]),
         Some("config") => cmd_config(&args[1..]),
         Some("install") => cmd_install(&args[1..]),
         Some("help") | Some("--help") | Some("-h") => {
@@ -121,6 +122,40 @@ fn cmd_sleep(args: &[String]) -> ExitCode {
         },
         _ => {
             eprintln!("lfd-stationctl: sleep 至多一个参数:<分钟>(无参 = 查询),实际 {args:?}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_forceadapt(args: &[String]) -> ExitCode {
+    use lfd_stationctl::forceadapt::{
+        forceadapt_usage, parse_forceadapt_args, parse_show_args, run_forceadapt,
+        run_forceadapt_show,
+    };
+    match args.first().map(String::as_str) {
+        Some("show") => match parse_show_args(&args[1..]) {
+            Ok(slot) => with_transport(|t| run_forceadapt_show(t, slot)),
+            Err(e) => {
+                eprintln!("lfd-stationctl forceadapt: {e}\n\n{}", forceadapt_usage());
+                ExitCode::FAILURE
+            }
+        },
+        Some("set") => match parse_forceadapt_args(args) {
+            Ok(req) => with_transport(|t| run_forceadapt(t, &req)),
+            Err(e) => {
+                eprintln!("lfd-stationctl forceadapt: {e}\n\n{}", forceadapt_usage());
+                ExitCode::FAILURE
+            }
+        },
+        Some("help") | Some("--help") | Some("-h") => {
+            println!("{}", forceadapt_usage());
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!(
+                "lfd-stationctl forceadapt: 需要 show 或 set,实际 {other:?}\n\n{}",
+                forceadapt_usage()
+            );
             ExitCode::FAILURE
         }
     }

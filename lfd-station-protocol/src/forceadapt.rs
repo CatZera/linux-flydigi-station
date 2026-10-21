@@ -255,6 +255,43 @@ impl AdapterConfig {
         Ok(block)
     }
 
+    /// 一行人话描述(进 set 命令的输出头)。
+    pub fn describe(&self) -> String {
+        match *self {
+            Self::Normal => "常规".to_string(),
+            Self::Racing {
+                start: s,
+                damping: d,
+            } => format!("赛车(start {s}, damping {d})"),
+            Self::Recoil {
+                start: s,
+                start_force: f,
+                strength: g,
+                freq: q,
+                out: o,
+            } => format!(
+                "后坐力(start {s}, force {f}, strength {g}, freq {q}, out {})",
+                u8::from(o)
+            ),
+            Self::Sniper {
+                start: s,
+                stroke: t,
+                resistance: r,
+                out: o,
+            } => format!(
+                "狙击(start {s}, stroke {t}, resistance {r}, out {})",
+                u8::from(o)
+            ),
+            Self::Lock { pos: p } => format!("扳机锁(pos {p})"),
+            Self::Vibration {
+                block: b,
+                scale: c,
+                stroke: t,
+                freq: q,
+            } => format!("震动(block {b}, scale {c}, stroke {t}, freq {q})"),
+        }
+    }
+
     fn mode(&self) -> AdapterMode {
         match *self {
             Self::Normal => AdapterMode::Normal,
@@ -276,11 +313,20 @@ pub struct TriggerAdapter {
 impl TriggerAdapter {
     /// 从 config blob 读出指定侧的块。
     #[allow(clippy::unnecessary_wraps)]
-    pub fn from_blob(blob: &[u8; 790], side: Side) -> Result<Self, String> {
+    pub fn from_blob(blob: &[u8], side: Side) -> Result<Self, String> {
         let off = side.offset();
-        let mut bytes = [0u8; ADAPTER_BLOCK_LEN];
-        bytes.copy_from_slice(&blob[off..off + ADAPTER_BLOCK_LEN]);
         // 不校验 type:未知块原样读出,由 mode() 报错(show 要能显示未知块)
+        let bytes: [u8; ADAPTER_BLOCK_LEN] = blob
+            .get(off..off + ADAPTER_BLOCK_LEN)
+            .ok_or_else(|| {
+                format!(
+                    "blob 过短(需 ≥{} 字节,实际 {})",
+                    off + ADAPTER_BLOCK_LEN,
+                    blob.len()
+                )
+            })?
+            .try_into()
+            .expect("长度已校验");
         Ok(Self { bytes })
     }
 
@@ -323,7 +369,7 @@ impl TriggerAdapter {
     }
 
     /// 写回 blob 指定侧(只动这 20 字节,其余保留)。
-    pub fn write_into(&self, blob: &mut [u8; 790], side: Side) {
+    pub fn write_into(&self, blob: &mut [u8], side: Side) {
         let off = side.offset();
         blob[off..off + ADAPTER_BLOCK_LEN].copy_from_slice(&self.bytes);
     }

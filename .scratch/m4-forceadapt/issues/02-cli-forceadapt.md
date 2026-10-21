@@ -4,9 +4,13 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] show:人话渲染(模式中文名/参数名按模式)/差异显示
 - [ ] set:参数解析+范围校验前置、--yes 门禁、FakeTransport 写帧断言
 - [ ] verified.md 新增待验条目(F 组)
 - [ ] 三关全绿
+
+## Comments
+
+- 2026-10-22:主会话 TDD 实现并合入;范围校验前置到解析层;verified.md 待实机条目后续随首测补。
