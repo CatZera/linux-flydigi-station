@@ -24,6 +24,31 @@
 //!
 //! 序列化纪律照参考实现:宏区是一个组,编辑(整表替换)时整区 538 B
 //! 重写(0xFF 填充后写头部+宏体),宏区外字节逐字节保留。
+//!
+//! # JSON 宏文件(定稿形态,CLI `macro write` 的输入)
+//!
+//! ```json
+//! {
+//!     "version": 1,
+//!     "key": "M1",
+//!     "enable": "press",
+//!     "actions": [
+//!         {"t_ms": 0,   "key": "A", "event": "press"},
+//!         {"t_ms": 100, "key": "A", "event": "release"}
+//!     ]
+//! }
+//! ```
+//!
+//! - `version`:目前只有 `1`;其他值拒绝(留扩展)。
+//! - `key`:绑定键的人话名([`KeyId::name`],如 `M1`…`M6`/`C`/`Z`/
+//!   `A`…);未知名字拒绝。
+//! - `enable`:`none`(存储不触发)/`once`/`press`(按住执行)/
+//!   `click`(点击切换),对应 enable 字节 0/1/2/3。
+//! - `actions`:`t_ms` 是**累计**毫秒时间点(自宏开始),必须是 10ms
+//!   整倍数、不降、≤ 655350ms;`event`:`press`/`release`;`key`
+//!   同上。至少 1 步、至多 [`MAX_ACTIONS`] 步。
+//! - 未知字段、缺字段、类型不对 → 人话错误([`MacroJsonError`]),
+//!   解析层拒绝,不发任何帧。
 
 use crate::keymap::KeyId;
 
@@ -178,6 +203,232 @@ pub struct Macro {
     pub key: KeyId,
     pub enable: MacroEnable,
     pub actions: Vec<MacroAction>,
+}
+
+/// JSON 宏文件里时间点的具体毛病(人话错误的细节)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimePointProblem {
+    /// 不是 10ms 整倍数。
+    NotTickMultiple,
+    /// 比上一步早。
+    Decreasing,
+    /// 超出 u16 × 10ms 的累计上限。
+    TooLarge,
+}
+
+/// JSON 宏文件解析错误:严格解析,坏文件人话报错(不带位置猜测,
+/// 路径如 `actions[1].key` 精确到字段)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MacroJsonError {
+    /// 不是合法 JSON(内容 = 语法错误详情)。
+    InvalidJson(String),
+    /// 顶层不是 JSON 对象。
+    NotAnObject,
+    /// 未知字段(路径 = 顶层字段名或 `actions[i].字段`)。
+    UnknownField { path: String },
+    /// 缺必填字段(路径同上)。
+    MissingField { path: String },
+    /// 字段类型不对(路径 + 期望类型的描述)。
+    WrongType { path: String, expected: &'static str },
+    /// version 不是 1(留扩展,目前只有 1)。
+    UnsupportedVersion { version: u64 },
+    /// 键名字不在键表里。
+    UnknownKey { path: String, name: String },
+    /// enable 值不是 none/once/press/click。
+    UnknownEnable { name: String },
+    /// event 值不是 press/release。
+    UnknownEvent { path: String, name: String },
+    /// 动作序列为空(宏至少要有一步)。
+    EmptyActions,
+    /// 动作数超过每宏上限。
+    TooManyActions { count: usize },
+    /// 时间点非法(第几步 + 毫秒值 + 毛病)。
+    BadTimePoint {
+        index: usize,
+        t_ms: u64,
+        problem: TimePointProblem,
+    },
+}
+
+impl std::fmt::Display for MacroJsonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MacroJsonError::InvalidJson(detail) => {
+                write!(f, "不是合法 JSON:{detail}")
+            }
+            MacroJsonError::NotAnObject => write!(f, "宏文件顶层必须是 JSON 对象"),
+            MacroJsonError::UnknownField { path } => {
+                write!(f, "未知字段 {path}(只认 version/key/enable/actions 与动作的 t_ms/key/event)")
+            }
+            MacroJsonError::MissingField { path } => write!(f, "缺少必填字段 {path}"),
+            MacroJsonError::WrongType { path, expected } => {
+                write!(f, "字段 {path} 必须是{expected}")
+            }
+            MacroJsonError::UnsupportedVersion { version } => {
+                write!(f, "宏文件版本 {version} 不受支持(目前只有 1)")
+            }
+            MacroJsonError::UnknownKey { path, name } => write!(
+                f,
+                "字段 {path} 的键名 {name} 不在键表里(名字以键表为准,如 M1/A/上)"
+            ),
+            MacroJsonError::UnknownEnable { name } => write!(
+                f,
+                "enable 值 {name} 不认识(只能是 none/once/press/click)"
+            ),
+            MacroJsonError::UnknownEvent { path, name } => write!(
+                f,
+                "字段 {path} 的 event 值 {name} 不认识(只能是 press/release)"
+            ),
+            MacroJsonError::EmptyActions => write!(f, "actions 为空:宏至少要有一步动作"),
+            MacroJsonError::TooManyActions { count } => write!(
+                f,
+                "动作数 {count} 超过每宏上限 {MAX_ACTIONS} 步"
+            ),
+            MacroJsonError::BadTimePoint { index, t_ms, problem } => {
+                let why = match problem {
+                    TimePointProblem::NotTickMultiple => {
+                        format!("不是 {TICK_MS}ms 的整倍数(v3.0 固件只认 10ms 拍)")
+                    }
+                    TimePointProblem::Decreasing => "比上一步早(时间线必须不降)".to_string(),
+                    TimePointProblem::TooLarge => {
+                        format!("超出累计上限 {MAX_T_MS}ms(u16 × 10ms)")
+                    }
+                };
+                write!(f, "actions[{index}] 的 t_ms {t_ms}ms 非法:{why}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for MacroJsonError {}
+
+impl Macro {
+    /// 严格解析 JSON 宏文件(形态见模块文档)。坏文件返回人话错误,
+    /// 不产出任何 [`Macro`],调用方(CLI)在发帧前就能拒绝。
+    pub fn from_json_str(text: &str) -> Result<Self, MacroJsonError> {
+        let root: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| MacroJsonError::InvalidJson(e.to_string()))?;
+        let obj = root.as_object().ok_or(MacroJsonError::NotAnObject)?;
+        for field in obj.keys() {
+            if !matches!(field.as_str(), "version" | "key" | "enable" | "actions") {
+                return Err(MacroJsonError::UnknownField { path: field.clone() });
+            }
+        }
+
+        let version = obj
+            .get("version")
+            .ok_or(MacroJsonError::MissingField { path: "version".into() })?
+            .as_u64()
+            .ok_or(wrong_type("version", "整数"))?;
+        if version != 1 {
+            return Err(MacroJsonError::UnsupportedVersion { version });
+        }
+
+        let key_name = str_field(obj, "key", "key")?;
+        let key = KeyId::from_name(key_name).ok_or(MacroJsonError::UnknownKey {
+            path: "key".into(),
+            name: key_name.into(),
+        })?;
+
+        let enable_name = str_field(obj, "enable", "enable")?;
+        let enable = MacroEnable::from_name(enable_name)
+            .ok_or(MacroJsonError::UnknownEnable { name: enable_name.into() })?;
+
+        let items = obj
+            .get("actions")
+            .ok_or(MacroJsonError::MissingField { path: "actions".into() })?
+            .as_array()
+            .ok_or(wrong_type("actions", "数组"))?;
+        if items.is_empty() {
+            return Err(MacroJsonError::EmptyActions);
+        }
+        if items.len() > MAX_ACTIONS {
+            return Err(MacroJsonError::TooManyActions { count: items.len() });
+        }
+
+        let mut actions = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let item_obj = item
+                .as_object()
+                .ok_or(wrong_type(&format!("actions[{index}]"), "对象"))?;
+            for field in item_obj.keys() {
+                if !matches!(field.as_str(), "t_ms" | "key" | "event") {
+                    return Err(MacroJsonError::UnknownField {
+                        path: format!("actions[{index}].{field}"),
+                    });
+                }
+            }
+
+            let t_path = format!("actions[{index}].t_ms");
+            let t_ms = item_obj
+                .get("t_ms")
+                .ok_or(MacroJsonError::MissingField { path: t_path.clone() })?
+                .as_u64()
+                .ok_or(wrong_type(&t_path, "整数(毫秒)"))?;
+            let problem = if t_ms % u64::from(TICK_MS) != 0 {
+                Some(TimePointProblem::NotTickMultiple)
+            } else if t_ms > u64::from(MAX_T_MS) {
+                Some(TimePointProblem::TooLarge)
+            } else if actions
+                .last()
+                .is_some_and(|prev: &MacroAction| t_ms < u64::from(prev.t_ms))
+            {
+                Some(TimePointProblem::Decreasing)
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                return Err(MacroJsonError::BadTimePoint { index, t_ms, problem });
+            }
+
+            let key_path = format!("actions[{index}].key");
+            let action_key_name = str_field(item_obj, "key", &key_path)?;
+            let action_key = KeyId::from_name(action_key_name).ok_or(MacroJsonError::UnknownKey {
+                path: key_path,
+                name: action_key_name.into(),
+            })?;
+
+            let event_path = format!("actions[{index}].event");
+            let event_name = str_field(item_obj, "event", &event_path)?;
+            let event = MacroEvent::from_name(event_name).ok_or(MacroJsonError::UnknownEvent {
+                path: event_path,
+                name: event_name.into(),
+            })?;
+
+            actions.push(MacroAction {
+                t_ms: t_ms as u32,
+                key: action_key,
+                event,
+            });
+        }
+
+        Ok(Self {
+            key,
+            enable,
+            actions,
+        })
+    }
+}
+
+/// 取必填的字符串字段;缺字段/类型不对都给人话错误(path 用于报错,
+/// 如 `"actions[0].key"`)。
+fn str_field<'v>(
+    obj: &'v serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    path: &str,
+) -> Result<&'v str, MacroJsonError> {
+    obj.get(field)
+        .ok_or_else(|| MacroJsonError::MissingField { path: path.into() })?
+        .as_str()
+        .ok_or_else(|| wrong_type(path, "字符串(引号包起来)"))
+}
+
+/// WrongType 的速记。
+fn wrong_type(path: &str, expected: &'static str) -> MacroJsonError {
+    MacroJsonError::WrongType {
+        path: path.into(),
+        expected,
+    }
 }
 
 /// 宏区编解码错误:布局越界或畸形字节,结构化携带位置与原始值,

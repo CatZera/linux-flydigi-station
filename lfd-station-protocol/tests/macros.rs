@@ -594,3 +594,87 @@ fn set_macro_upserts_by_binding_key() {
     table.set_macro(m2.clone()).unwrap();
     assert_eq!(table.macros(), vec![replacement, m2]);
 }
+
+// ---------------------------------------------------------------------------
+// JSON 宏文件(工单定的形态;模块文档是它的正式定义):
+//
+//   {"version":1,"key":"M1","enable":"press",
+//    "actions":[{"t_ms":0,"key":"A","event":"press"}, …]}
+//
+// 键名/使能/事件用键表与枚举的人话名;t_ms 是累计毫秒时间点(内部
+// 换算成 wire 的 ×10ms 拍)。解析严格:坏文件人话报错,不发帧。
+// ---------------------------------------------------------------------------
+
+use lfd_station_protocol::macros::Macro as MacroDomain;
+
+/// 工单建议形态的合法宏文件 → 领域宏(与 m1_combo 同一形状)。
+#[test]
+fn parses_a_valid_macro_json_file() {
+    let json = r#"{
+        "version": 1,
+        "key": "M1",
+        "enable": "press",
+        "actions": [
+            {"t_ms": 0,   "key": "A", "event": "press"},
+            {"t_ms": 100, "key": "A", "event": "release"},
+            {"t_ms": 200, "key": "B", "event": "press"},
+            {"t_ms": 300, "key": "B", "event": "release"}
+        ]
+    }"#;
+    let parsed = MacroDomain::from_json_str(json).expect("合法宏文件必须解析成功");
+    assert_eq!(parsed, m1_combo(), "JSON 时间线 == wire 金样本的领域视图");
+}
+
+/// 四种使能名都能解析并映射到 wire 的 enable 字节语义。
+#[test]
+fn parses_all_four_enable_names() {
+    for (name, enable) in [
+        ("none", MacroEnable::None),
+        ("once", MacroEnable::Once),
+        ("press", MacroEnable::Press),
+        ("click", MacroEnable::Click),
+    ] {
+        let json = format!(
+            r#"{{"version":1,"key":"M2","enable":"{name}",
+                "actions":[{{"t_ms":0,"key":"A","event":"press"}}]}}"#
+        );
+        let parsed = MacroDomain::from_json_str(&json)
+            .unwrap_or_else(|e| panic!("enable {name} 必须合法:{e}"));
+        assert_eq!(parsed.enable, enable);
+    }
+}
+
+/// JSON → set_macro → wire:端到端产出的宏区字节与手工金样本一致
+/// (毫秒时间点 → ×10ms 拍,0/100/200/300ms → 0/10/20/30 拍)。
+#[test]
+fn json_macro_written_to_a_table_encodes_the_golden_wire_bytes() {
+    let json = r#"{
+        "version": 1,
+        "key": "M1",
+        "enable": "press",
+        "actions": [
+            {"t_ms": 0,   "key": "A", "event": "press"},
+            {"t_ms": 100, "key": "A", "event": "release"},
+            {"t_ms": 200, "key": "B", "event": "press"},
+            {"t_ms": 300, "key": "B", "event": "release"}
+        ]
+    }"#;
+    let macro_ = MacroDomain::from_json_str(json).unwrap();
+    let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
+    table.set_macro(macro_).expect("合法宏必须写入");
+
+    let edited = table.to_blob();
+    let expect = expected_region(&[
+        &[0x01, 0x00, 0x00, 0x00, 0x00, 0x00],
+        &[0x12, 0x04, 0x00, 0x02],
+        &[0x00, 0x00, 0x04, 0x01],
+        &[0x0a, 0x00, 0x04, 0x00],
+        &[0x14, 0x00, 0x05, 0x01],
+        &[0x1e, 0x00, 0x05, 0x00],
+    ]);
+    assert_eq!(
+        &edited[MACRO_REGION_OFFSET..MACRO_REGION_OFFSET + MACRO_REGION_LEN],
+        &expect[..],
+        "JSON 时间线换算成 wire 拍数后必须等于金样本"
+    );
+}
