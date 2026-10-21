@@ -169,10 +169,11 @@ fn relays_vendor_frame_into_the_exact_ds_input_report() {
 
     let mut expected = [0u8; 64];
     expected[0] = 0x01;
-    expected[1] = 0x80; // 左 X:vendor 0x7F 中心 → 精确 0x80
-    expected[2] = 0x61; // 左 Y:vendor 0x60=96 → 下半缩放 97
-    expected[3] = 0x41; // 右 X:vendor 0x40=64 → 65
-    expected[4] = 0xC0; // 右 Y:vendor 0xC0=192 → 192
+    // 摇杆(2026-10-22 有线实机裁决:vendor 17/19=左、21/22=右)
+    expected[1] = 0x41; // 左 X:vendor 0x40=64 → 65
+    expected[2] = 0xC0; // 左 Y:vendor 0xC0=192 → 192
+    expected[3] = 0x80; // 右 X:vendor 0x7F 中心 → 精确 0x80
+    expected[4] = 0x61; // 右 Y:vendor 0x60=96 → 下半缩放 97
     expected[5] = 0x7F; // L2 模拟直传
     expected[6] = 0x00; // R2 模拟 0
     expected[7] = 0x00; // 首帧序号 0
@@ -365,10 +366,10 @@ fn stick_extremes_hold_and_sequence_wraps_at_256() {
 
     let mut f = [0u8; 32];
     f[0] = 0x04;
-    f[21] = 0x00; // 左 X 打到底
-    f[22] = 0xFF; // 左 Y 打到顶
-    f[17] = 0x7E; // 右 X = 126(中心下一格)
-    f[19] = 0xFE; // 右 Y = 254
+    f[17] = 0x00; // 左 X 打到底(17/19=左,2026-10-22 实机裁决)
+    f[19] = 0xFF; // 左 Y 打到顶
+    f[21] = 0x7E; // 右 X = 126(中心下一格)
+    f[22] = 0xFE; // 右 Y = 254
     relay.handle_vendor(&f).unwrap();
 
     let first = backend.records.lock().unwrap().inputs[0].clone();

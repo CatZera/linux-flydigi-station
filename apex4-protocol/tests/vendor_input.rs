@@ -28,12 +28,12 @@ fn sample_frame() -> [u8; 32] {
     f[14] = 0xFE; // accel Y = 0xFE9C = -356
     f[15] = 0x20;
     f[16] = 0x03; // accel Z = 0x0320 = 800(byte15=0x20 不是回显值)
-    f[17] = 0x40; // 右摇杆 X = 64
+    f[17] = 0x40; // 左摇杆 X = 64(2026-10-22 有线实机裁决:17/19=左)
     f[18] = 0x34; // gyro yaw 低半
-    f[19] = 0xC0; // 右摇杆 Y = 192
+    f[19] = 0xC0; // 左摇杆 Y = 192
     f[20] = 0xF1; // gyro yaw 高半 → 0xF134 = -3788
-    f[21] = 0x7F; // 左摇杆 X = 127(中心)
-    f[22] = 0x60; // 左摇杆 Y = 96
+    f[21] = 0x7F; // 右摇杆 X = 127(中心)
+    f[22] = 0x60; // 右摇杆 Y = 96
     f[23] = 0x7F; // L2 模拟 = 127
     f[24] = 0x00; // R2 模拟 = 0
     f[26] = 0x12;
@@ -59,9 +59,9 @@ fn decodes_every_field_of_a_input_frame() {
     // 背键 M1..M4 物理左→右 = bits 3,5,4,2(不是 2,3,4,5)
     assert_eq!(v.paddles, [true, false, false, true]);
 
-    // 摇杆:17/19 = 右、21/22 = 左(PROTOCOL.md 实测布局;0x7f 中心)
-    assert_eq!(v.left_stick, (0x7F, 0x60));
-    assert_eq!(v.right_stick, (0x40, 0xC0));
+    // 摇杆:17/19 = 左、21/22 = 右(2026-10-22 有线实机裁决;0x7f 中心)
+    assert_eq!(v.left_stick, (0x40, 0xC0));
+    assert_eq!(v.right_stick, (0x7F, 0x60));
 
     // 线性扳机 0..255
     assert_eq!(v.l2, 0x7F);

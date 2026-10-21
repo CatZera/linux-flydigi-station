@@ -10,8 +10,9 @@
 //!   evdev 上是 `KEY_RED`、`BTN_MODE` 恒空——只能从这里读;
 //! - **gyro yaw 的 int16 不连续**:低半在 byte 18、高半在 byte 20
 //!   (中间隔着右摇杆 Y);12-bit yaw 拷贝(bytes 4–6)是冗余字段,不读;
-//! - 摇杆 17/19 = 右、21/22 = 左(PROTOCOL.md 实测;macOS 端分析相反,
-//!   属未裁决冲突,首跑实机时可在此一处翻转)。
+//! - 摇杆 17/19 = 左、21/22 = 右(2026-10-22 有线实机裁决:首跑发现
+//!   左右反,macOS §9 布局为真;PROTOCOL.md 的底座口径相反——疑底座/
+//!   有线差异或 LP 误记,见 docs/verified.md R8)。
 //!
 //! 命令应答帧混在同一条 0x04 输入流里,以 byte 15 的命令回显判别;
 //! 判别与已知命令号表归 [`crate::command`](工单 02)所有,
@@ -54,9 +55,9 @@ pub struct VendorInput {
     /// 背键 M1..M4,**物理左→右**;对应 bits 3,5,4,2(位序≠物理序)。
     pub paddles: [bool; 4],
     // 摇杆 0..255,0x7f 中心
-    /// 左摇杆 (X, Y) = bytes 21, 22。
+    /// 左摇杆 (X, Y) = bytes 17, 19(2026-10-22 有线实机裁决)。
     pub left_stick: (u8, u8),
-    /// 右摇杆 (X, Y) = bytes 17, 19。
+    /// 右摇杆 (X, Y) = bytes 21, 22。
     pub right_stick: (u8, u8),
     // 线性扳机 0..255
     pub l2: u8,
@@ -110,8 +111,8 @@ pub fn decode_input(data: &[u8]) -> Option<VendorInput> {
         r3: bit(10, 7),
         home: bit(8, 3),
         paddles: [paddle(3), paddle(5), paddle(4), paddle(2)],
-        left_stick: (data[21], data[22]),
-        right_stick: (data[17], data[19]),
+        left_stick: (data[17], data[19]),
+        right_stick: (data[21], data[22]),
         l2: data[23],
         r2: data[24],
         gyro_pitch: s16(26, 27),
