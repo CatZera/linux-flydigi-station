@@ -257,6 +257,10 @@ impl MacroTable {
         if blob.len() < MACRO_REGION_END {
             return Err(MacroTableError::BlobTooShort { len: blob.len() });
         }
+        let count = blob[MACRO_REGION_OFFSET];
+        if usize::from(count) > MAX_MACROS {
+            return Err(MacroTableError::InvalidMacroCount { count });
+        }
         let table = Self {
             blob: blob.to_vec(),
         };

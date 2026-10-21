@@ -150,3 +150,182 @@ fn factory_baseline_macro_region_is_empty_and_round_trips() {
     );
     assert_eq!(table.to_blob(), blob, "不编辑必须逐字节一致");
 }
+
+// ---------------------------------------------------------------------------
+// 畸形宏区:布局越界/自相矛盾 → 结构化错误(位置 + 原始值),不 panic、
+// 不猜语义、不静默丢弃(参考实现对畸形是宽容跳过,我们是编解码器,
+// 宁可报错)。
+// ---------------------------------------------------------------------------
+
+use lfd_station_protocol::macros::MacroTableError;
+
+/// blob 短于宏区末尾(230 + 538 = 768)→ BlobTooShort,错误信息说明
+/// 需要的长度。
+#[test]
+fn blob_shorter_than_the_macro_region_is_an_error() {
+    let short = vec![0u8; 767];
+    let err = MacroTable::parse(&short).unwrap_err();
+    match &err {
+        MacroTableError::BlobTooShort { len } => assert_eq!(*len, 767),
+        other => panic!("应为 BlobTooShort,得到 {other:?}"),
+    }
+    assert!(
+        format!("{err}").contains("768"),
+        "错误应说明需要的长度:{err}"
+    );
+}
+
+/// count 字节 6(> SS4 MAX_HONG_NUMS 5)→ InvalidMacroCount,错误信息
+/// 带原始字节与上限。
+#[test]
+fn count_above_the_ss4_limit_is_an_error() {
+    let blob = synthetic_blob(&[0x06, 0, 0, 0, 0, 0]);
+    let err = MacroTable::parse(&blob).unwrap_err();
+    match &err {
+        MacroTableError::InvalidMacroCount { count } => assert_eq!(*count, 6),
+        other => panic!("应为 InvalidMacroCount,得到 {other:?}"),
+    }
+    assert!(
+        format!("{err}").contains("5"),
+        "错误应说明上限 5:{err}"
+    );
+}
+
+/// 逐宏字节的畸形:key 字节 0x20(32,不是键 id)、enable 字节 4、
+/// 动作 key 字节 0xFF、event 字节 2 —— 各自结构化报错并指明第几个宏。
+#[test]
+fn malformed_macro_bytes_are_structured_errors() {
+    // 绑定键字节 0x20 = 32,超出 0..=31
+    let bad_key = synthetic_blob(&[
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x20, 0x01, 0x00, 0x02,
+        0x00, 0x00, 0x04, 0x01,
+    ]);
+    match MacroTable::parse(&bad_key).unwrap_err() {
+        MacroTableError::InvalidMacroKey { index, key } => {
+            assert_eq!(index, 0);
+            assert_eq!(key, 0x20);
+        }
+        other => panic!("应为 InvalidMacroKey,得到 {other:?}"),
+    }
+
+    // enable 字节 4(只有 0 none/1 once/2 press/3 click)
+    let bad_enable = synthetic_blob(&[
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x12, 0x01, 0x00, 0x04,
+        0x00, 0x00, 0x04, 0x01,
+    ]);
+    match MacroTable::parse(&bad_enable).unwrap_err() {
+        MacroTableError::InvalidMacroEnable { index, value } => {
+            assert_eq!(index, 0);
+            assert_eq!(value, 4);
+        }
+        other => panic!("应为 InvalidMacroEnable,得到 {other:?}"),
+    }
+
+    // 动作里的 key 字节 0xFF
+    let bad_action_key = synthetic_blob(&[
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x12, 0x01, 0x00, 0x02,
+        0x00, 0x00, 0xff, 0x01,
+    ]);
+    match MacroTable::parse(&bad_action_key).unwrap_err() {
+        MacroTableError::InvalidMacroKey { index, key } => {
+            assert_eq!(index, 0);
+            assert_eq!(key, 0xFF, "错误同样带上动作 key 的原始字节");
+        }
+        other => panic!("应为 InvalidMacroKey,得到 {other:?}"),
+    }
+
+    // 动作里的 event 字节 2(只有 0 松/1 按)
+    let bad_event = synthetic_blob(&[
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x12, 0x01, 0x00, 0x02,
+        0x00, 0x00, 0x04, 0x02,
+    ]);
+    match MacroTable::parse(&bad_event).unwrap_err() {
+        MacroTableError::InvalidMacroEvent { index, action, value } => {
+            assert_eq!(index, 0);
+            assert_eq!(action, 0, "错误指明第几步动作");
+            assert_eq!(value, 2);
+        }
+        other => panic!("应为 InvalidMacroEvent,得到 {other:?}"),
+    }
+}
+
+/// 偏移表畸形:指向宏体之外(> 133 单位)、相邻倒挂 → 结构化错误。
+#[test]
+fn malformed_offset_table_is_a_structured_error() {
+    // 宏 0 起点 0x86 = 134 单位 > 133(宏体容量)
+    let beyond = synthetic_blob(&[0x01, 0x86, 0x00, 0x00, 0x00, 0x00]);
+    match MacroTable::parse(&beyond).unwrap_err() {
+        MacroTableError::BadOffset { index, offset } => {
+            assert_eq!(index, 0);
+            assert_eq!(offset, 134);
+        }
+        other => panic!("应为 BadOffset,得到 {other:?}"),
+    }
+
+    // count=2、偏移表 [05, 00, …]:宏 0 的槽 5..0 倒挂
+    let inverted = synthetic_blob(&[0x02, 0x05, 0x00, 0x00, 0x00, 0x00]);
+    match MacroTable::parse(&inverted).unwrap_err() {
+        MacroTableError::SlotsOutOfOrder { index, start, end } => {
+            assert_eq!(index, 0);
+            assert_eq!((start, end), (5, 0));
+        }
+        other => panic!("应为 SlotsOutOfOrder,得到 {other:?}"),
+    }
+
+    // count=2、偏移表 [00, 00, …]:宏 0 的槽 0..0 为空(放不下 4 字节头)
+    let empty_slot = synthetic_blob(&[0x02, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    assert!(matches!(
+        MacroTable::parse(&empty_slot).unwrap_err(),
+        MacroTableError::SlotsOutOfOrder { .. }
+    ));
+}
+
+/// actionCount 与偏移表划出的槽自相矛盾(声明的动作放不下)→ 结构化
+/// 错误。非最后宏:槽 20 字节却声明 8 步(4+32=36 > 20);最后宏:
+/// 声明 200 步(4+800=804 > 整个宏体 532)。
+#[test]
+fn action_count_larger_than_the_slot_is_an_error() {
+    let chained = synthetic_blob(&[
+        0x02, 0x00, 0x05, 0x00, 0x00, 0x00, // 宏 0 槽 0..5(20 字节)
+        0x12, 0x08, 0x00, 0x02, // 声明 8 步
+    ]);
+    match MacroTable::parse(&chained).unwrap_err() {
+        MacroTableError::ActionCountMismatch { index, declared, available } => {
+            assert_eq!(index, 0);
+            assert_eq!(declared, 8);
+            assert_eq!(available, 20);
+        }
+        other => panic!("应为 ActionCountMismatch,得到 {other:?}"),
+    }
+
+    let lone = synthetic_blob(&[
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x12, 0xc8, 0x00, 0x02, // 声明 200 步
+    ]);
+    match MacroTable::parse(&lone).unwrap_err() {
+        MacroTableError::ActionCountMismatch { index, declared, .. } => {
+            assert_eq!(index, 0);
+            assert_eq!(declared, 200);
+        }
+        other => panic!("应为 ActionCountMismatch,得到 {other:?}"),
+    }
+}
+
+/// 最后一个宏的槽到宏区末尾,槽尾的 0xFF 填充是正常形态(参考实现
+/// 编码就这么写):只按 actionCount 读,不能把填充当畸形。
+#[test]
+fn trailing_padding_after_the_last_macro_is_not_an_error() {
+    let mut region = vec![0xffu8; MACRO_REGION_LEN];
+    region[0..6].copy_from_slice(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    region[6..10].copy_from_slice(&[0x12, 0x01, 0x00, 0x02]);
+    region[10..14].copy_from_slice(&[0x05, 0x00, 0x04, 0x01]); // t=50ms A 按
+    let table = MacroTable::parse(&synthetic_blob(&region)).expect("尾部填充是正常形态");
+    let macros = table.macros();
+    assert_eq!(macros.len(), 1);
+    assert_eq!(macros[0].actions.len(), 1);
+    assert_eq!(macros[0].actions[0].t_ms, 50);
+}
