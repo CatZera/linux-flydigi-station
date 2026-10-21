@@ -316,15 +316,20 @@ impl DeviceSlot {
 /// daemon 侧真实执行面:status 走缓存,命令走共享句柄(分时复用)。
 pub struct DaemonIpc {
     core: Arc<StatusCore>,
-    devices: DeviceSlot,
+    devices: Arc<DeviceSlot>,
 }
 
 impl DaemonIpc {
     pub fn new(core: Arc<StatusCore>) -> Self {
         Self {
             core,
-            devices: DeviceSlot::new(),
+            devices: Arc::new(DeviceSlot::new()),
         }
+    }
+
+    /// 按共享登记处构造(main 接线:监督者与命令路径取同一个登记处)。
+    pub fn with_devices(core: Arc<StatusCore>, devices: Arc<DeviceSlot>) -> Self {
+        Self { core, devices }
     }
 
     /// 设备登记处(监督者接线用)。

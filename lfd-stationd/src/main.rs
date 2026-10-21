@@ -10,6 +10,7 @@
 //! (自愈:被删掉后服务一重启就回来),`--no-hide` 改为移除它。
 
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -18,7 +19,9 @@ use lfd_stationd::arbitration::DeviceClaim;
 use lfd_stationd::cli::{self, Options};
 use lfd_stationd::hide;
 use lfd_stationd::install;
+use lfd_stationd::ipc::{self, DaemonIpc};
 use lfd_stationd::lifecycle::{LifecycleEvent, Supervisor};
+use lfd_stationd::status::{DaemonStatus, RealClock, StatusCore};
 use lfd_stationd::sysfs::SysfsHidrawSource;
 use lfd_stationd::uhid_dev::DevUhidBackend;
 
@@ -80,7 +83,21 @@ fn main() -> ExitCode {
 
     let source = SysfsHidrawSource::new();
     let backend = DevUhidBackend::new();
-    let mut supervisor = Supervisor::new(&source, &backend);
+
+    // 状态/命令 socket(M4-3 工单 01):随守护进程生命周期起停;
+    // 起不来只降级面板可用性,中继照跑。
+    let core = StatusCore::new(Box::new(RealClock::default()));
+    let devices = Arc::new(ipc::DeviceSlot::new());
+    let daemon_ipc = DaemonIpc::with_devices(Arc::clone(&core), Arc::clone(&devices));
+    let ipc_shutdown = Arc::new(AtomicBool::new(false));
+    let ipc_thread = start_ipc_socket(daemon_ipc, Arc::clone(&ipc_shutdown));
+
+    let mut supervisor = Supervisor::new(
+        &source,
+        &backend,
+        Arc::clone(&core) as Arc<dyn DaemonStatus>,
+        devices,
+    );
 
     println!(
         "lfd-stationd {}:等待 Flydigi Apex 4(DInput vendor 接口,描述符前缀 06 a0 ff)",
@@ -101,8 +118,41 @@ fn main() -> ExitCode {
             RELAY_TICK
         });
     }
+    // 主循环已尽:先停 socket(清理 socket 文件),再退出
+    ipc_shutdown.store(true, Ordering::Relaxed);
+    if let Some(handle) = ipc_thread {
+        let _ = handle.join();
+    }
     println!("lfd-stationd: 已退出(震动已清零、虚拟设备已销毁)");
     ExitCode::SUCCESS
+}
+
+/// 起 socket 服务线程;失败(目录缺权限等)返回 `None` 并告警——
+/// 中继本体重于状态面板,socket 起不来不该挡住守护进程。
+fn start_ipc_socket(
+    handler: DaemonIpc,
+    shutdown: Arc<AtomicBool>,
+) -> Option<thread::JoinHandle<()>> {
+    let path = ipc::socket_path();
+    match thread::Builder::new()
+        .name("lfd-stationd-ipc".into())
+        .spawn(move || {
+            if let Err(err) = ipc::serve(&path, Arc::new(handler), shutdown) {
+                eprintln!("lfd-stationd: 状态 socket 无法启动({err});中继继续,面板暂不可用");
+            }
+        }) {
+        Ok(handle) => {
+            println!(
+                "lfd-stationd: 状态/命令 socket:{}",
+                ipc::socket_path().display()
+            );
+            Some(handle)
+        }
+        Err(err) => {
+            eprintln!("lfd-stationd: 状态 socket 线程无法启动({err});中继继续");
+            None
+        }
+    }
 }
 
 /// 生命周期事件的日志面(安静 = 无事件)。

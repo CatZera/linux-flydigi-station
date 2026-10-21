@@ -11,7 +11,7 @@
 //! (`transport::reply_matches` / `transport::validate_command_frame`)。
 
 use std::io::{self, Read, Write};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -42,15 +42,29 @@ impl SharedVendor {
     /// 锁被主循环的某一拍持有时短等即可;毒锁(命令线程曾 panic)按
     /// 数据可用处理——守护进程不该因一次命令 panic 而失去设备。
     pub fn transport(&self, timeout: Duration) -> SharedVendorTransport<'_> {
-        let guard = self
-            .device
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         SharedVendorTransport {
-            vendor: guard,
+            vendor: self.lock_recover(),
             timeout,
             poll: READ_POLL,
         }
+    }
+
+    /// 中继拍:非阻塞试拿锁。`None` = 命令通道正持有句柄,本拍跳过。
+    /// 毒锁同样按数据可用恢复(见 [`Self::lock_recover`])。
+    pub(crate) fn try_lock_recover(&self) -> Option<MutexGuard<'_, Box<dyn HidDevice>>> {
+        match self.device.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// 阻塞拿锁;毒锁(命令线程曾 panic)按数据可用恢复——守护进程
+    /// 不该因一次命令 panic 而失去设备。
+    pub(crate) fn lock_recover(&self) -> MutexGuard<'_, Box<dyn HidDevice>> {
+        self.device
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 

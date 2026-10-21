@@ -14,10 +14,15 @@
 //! 拆台幂等:结束后的 tick/shutdown 是空操作,不会重复停震、重复销毁。
 
 use std::io;
+use std::io::{Read, Write};
+use std::sync::Arc;
 
 use crate::hid::{HidDevice, HidrawNode, HidrawSource};
+use crate::ipc::DeviceSlot;
 use crate::monitor::{Monitor, MonitorEvent};
 use crate::relay::Relay;
+use crate::shared_device::SharedVendor;
+use crate::status::DaemonStatus;
 use crate::uhid::UhidBackend;
 
 /// 一个中继会话:一台虚拟 DualSense Edge 对一条 vendor 非阻塞读。
@@ -144,22 +149,34 @@ impl PartialEq for LifecycleEvent {
 /// 同名重枚举会被"在位未变"吞掉、守护进程僵死。接入路径上的失败
 /// (打开失败、/dev/uhid 不可用)同样重置监听以便下一拍重试,期间
 /// 安静等待——手柄不在是常态,不是错误。
+///
+/// M4-3:vendor 句柄入 [`SharedVendor`] 与 socket 命令分时复用;会话
+/// 起止与每帧输入经 [`DaemonStatus`] 观测出去(状态快照的计数与缓存)。
 pub struct Supervisor<'a> {
     source: &'a dyn HidrawSource,
     backend: &'a dyn UhidBackend,
     monitor: Monitor,
     session: Option<Session>,
-    vendor: Option<Box<dyn HidDevice>>,
+    vendor: Option<Arc<SharedVendor>>,
+    status: Arc<dyn DaemonStatus>,
+    devices: Arc<DeviceSlot>,
 }
 
 impl<'a> Supervisor<'a> {
-    pub fn new(source: &'a dyn HidrawSource, backend: &'a dyn UhidBackend) -> Self {
+    pub fn new(
+        source: &'a dyn HidrawSource,
+        backend: &'a dyn UhidBackend,
+        status: Arc<dyn DaemonStatus>,
+        devices: Arc<DeviceSlot>,
+    ) -> Self {
         Self {
             source,
             backend,
             monitor: Monitor::new(),
             session: None,
             vendor: None,
+            status,
+            devices,
         }
     }
 
@@ -173,16 +190,32 @@ impl<'a> Supervisor<'a> {
     pub fn tick(&mut self, shutdown: bool) -> Option<LifecycleEvent> {
         if shutdown {
             let (session, vendor) = (self.session.take(), self.vendor.take());
-            if let (Some(mut session), Some(mut vendor)) = (session, vendor) {
-                session.shutdown(vendor.as_mut());
+            if let (Some(mut session), Some(shared)) = (session, vendor) {
+                let mut guard = shared.lock_recover();
+                session.shutdown(guard.as_mut());
+                drop(guard);
                 self.monitor = Monitor::new();
+                self.status.session_detached();
+                self.devices.take();
                 return Some(LifecycleEvent::SessionEnded { error: None });
             }
             return None;
         }
-        if let Some(session) = self.session.as_mut() {
-            let vendor = self.vendor.as_mut().expect("会话存在则 vendor 句柄必在");
-            return match session.tick(vendor.as_mut()) {
+        if self.session.is_some() {
+            let shared = Arc::clone(self.vendor.as_ref().expect("会话存在则句柄必在"));
+            // 命令通道正持有句柄:整拍跳过(命令期间中继输入丢弃的
+            // 读侧半边——帧由命令传输消费或留在内核队列,中继不碰)
+            let mut guard = shared.try_lock_recover()?;
+            let Some(session) = self.session.as_mut() else {
+                unreachable!("会话存在已核验");
+            };
+            let mut tap = TapVendor {
+                inner: guard.as_mut(),
+                sink: self.status.as_ref(),
+            };
+            let outcome = session.tick(&mut tap);
+            drop(guard);
+            return match outcome {
                 Ok(true) => None, // 本拍完成,安静
                 Ok(false) => {
                     self.detach();
@@ -214,10 +247,13 @@ impl<'a> Supervisor<'a> {
                 });
             }
         };
+        let shared = SharedVendor::new(vendor);
         match Session::start(self.backend) {
             Ok(session) => {
                 self.session = Some(session);
-                self.vendor = Some(vendor);
+                self.vendor = Some(Arc::clone(&shared));
+                self.devices.install_shared(shared);
+                self.status.session_attached();
                 Some(LifecycleEvent::Attached { node: node.name })
             }
             Err(error) => {
@@ -227,10 +263,39 @@ impl<'a> Supervisor<'a> {
         }
     }
 
-    /// 会话已由 [`Session`] 拆台完毕:丢弃句柄、重置监听。
+    /// 会话已由 [`Session`] 拆台完毕:丢弃句柄、重置监听,并通知状态核
+    /// (info 缓存清零)与设备登记处(命令路径不再接新命令)。
     fn detach(&mut self) {
         self.session = None;
         self.vendor = None;
         self.monitor = Monitor::new();
+        self.status.session_detached();
+        self.devices.take();
+    }
+}
+
+/// 中继拍的观测包装:每读回一帧 vendor 输入记进状态核(报文率计数)。
+/// 写路径(rumble 转发等)原样透传,不计数。
+struct TapVendor<'a, 's> {
+    inner: &'a mut dyn HidDevice,
+    sink: &'s dyn DaemonStatus,
+}
+
+impl Read for TapVendor<'_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.sink.input_frame();
+        }
+        Ok(n)
+    }
+}
+
+impl Write for TapVendor<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
     }
 }
