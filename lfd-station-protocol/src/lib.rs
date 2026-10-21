@@ -13,4 +13,5 @@ pub mod dualsense;
 pub mod forceadapt;
 pub mod keymap;
 pub mod led;
+pub mod macros;
 pub mod vendor_input;
