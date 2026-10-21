@@ -117,57 +117,51 @@ fn led_write_addresses_the_requested_slot() {
     assert!(output.contains("槽 2"), "输出要说明写入的槽:\n{output}");
 }
 
-/// 乱序:等待第 7 块的 ack 时来了第 6 块的旧 ack(如上一轮残留的尾随
-/// parcel,笔记 06 §5 陷阱 1 的写侧形态)——立即报错终止,不静默继续。
+/// 滞后/重复 ack:第 6 块的应答错位成了 5(实机 2026-10-21 在 config 写
+/// 第 5 块观测到 ack 4,同形态)——按参考纪律(任意写应答族 ack 即计数,
+/// 不核序号)继续;其后丢 ack(超时)也计丢继续,50 块必须全部发完。
 #[test]
-fn out_of_order_ack_fails_the_write_with_a_clear_error() {
+fn stale_ack_at_parcel_six_is_tolerated() {
     let mut fake = FakeTransport::new();
     fake.push_reply(write_ack(LED_ACK_ECHO, 0xff));
     for index in 1..=5u8 {
         fake.push_reply(write_ack(LED_ACK_ECHO, index));
     }
-    // 第 6 块的应答错位成了 5(乱序/上一轮残留)
+    // 第 6 块:上一块的重复 ack(滞后形态)
     fake.push_reply(write_ack(LED_ACK_ECHO, 5));
 
-    let err = run_led(
+    let output = run_led(
         &mut fake,
         &LedRequest {
             effect: rainbow_gradient(),
             slot: 0,
         },
     )
-    .expect_err("乱序 ack 必须报错");
+    .expect("滞后的 ack 不应终止写入");
 
-    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    let message = err.to_string();
-    assert!(message.contains("第 6 块"), "错误要指明第几块:\n{message}");
-    assert!(
-        message.contains("期望 6"),
-        "错误要给出期望序号(1-based):\n{message}"
-    );
-    assert!(message.contains("0x05"), "错误要给出实际序号 5:\n{message}");
-    // 不再多发任何一帧:第 6 块之后立即终止
-    assert_eq!(fake.sent().len(), 7, "1 start + 6 data 后停止");
+    assert!(output.contains("6/50"), "ack 计数要汇报:\n{output}");
+    assert_eq!(fake.sent().len(), 1 + 50, "1 start + 50 数据全部发出");
 }
 
-/// 丢失:应答耗尽(设备静默)时,IO 超时错误原样上抛,不吞掉。
+/// 丢失:应答耗尽(设备静默)后,剩余块按丢 ack 计数继续发完(参考
+/// 纪律:超时不终止),最终成功并汇报收到的 ack 数。
 #[test]
-fn missing_ack_times_out_and_propagates() {
+fn missing_acks_are_counted_and_the_write_completes() {
     let mut fake = FakeTransport::new();
     fake.push_reply(write_ack(LED_ACK_ECHO, 0xff));
-    // 只给第 1 块的 ack,之后设备静默
+    // 只有头包 ack,所有数据块都静默(全部丢 ack)
 
-    let err = run_led(
+    let output = run_led(
         &mut fake,
         &LedRequest {
             effect: rainbow_gradient(),
             slot: 0,
         },
     )
-    .expect_err("ack 丢失必须上抛超时");
+    .expect("丢 ack 不应终止写入");
 
-    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-    assert_eq!(fake.sent().len(), 2, "1 start + 1 data 后停止");
+    assert!(output.contains("0/50"), "ack 计数要汇报:\n{output}");
+    assert_eq!(fake.sent().len(), 1 + 50, "1 start + 50 数据全部发出");
 }
 
 /// 头包 ack 不是 0xFF(如直接回了 1-based 序号):同样立即报错。

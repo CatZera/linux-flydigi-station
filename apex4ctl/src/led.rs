@@ -46,7 +46,7 @@ pub fn run_led(transport: &mut dyn CommandTransport, request: &LedRequest) -> io
         .to_blob()
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("灯效参数不合法:{e}")))?;
 
-    // 分块写:start + 逐 parcel 核对 1-based ack(共用循环见 blob_write)
+    // 分块写:start + 逐 parcel 等写应答族 ack(共用循环见 blob_write)
     let parcels = blob
         .chunks_exact(LED_PARCEL_LEN)
         .enumerate()
@@ -55,7 +55,7 @@ pub fn run_led(transport: &mut dyn CommandTransport, request: &LedRequest) -> io
             data.copy_from_slice(chunk);
             encode_led_parcel(index as u8, &data)
         });
-    write_blob_parcels(
+    let (acks, total) = write_blob_parcels(
         transport,
         "LED 写",
         encode_led_write_start(request.slot, LED_PARCEL_COUNT as u8),
@@ -63,13 +63,11 @@ pub fn run_led(transport: &mut dyn CommandTransport, request: &LedRequest) -> io
     )?;
 
     Ok(format!(
-        "灯效已写入槽 {}:{},速度 {},亮度 {}\n分块写完成:{}/{} 块,ack 序列核对通过(1-based,头包 0xFF),立即生效。\n注意:断电重启后本次设置会丢失;断电保持需要随后\"保存到 flash\"(05 50 03,由 config save 子命令提供)。",
+        "灯效已写入槽 {}:{},速度 {},亮度 {}\n分块写完成:{acks}/{total} 块 ack(头包 0xFF 已核对,序号不作要求),立即生效。\n注意:断电重启后本次设置会丢失;断电保持需要随后\"保存到 flash\"(05 50 03,由 config save 子命令提供)。",
         request.slot,
         effect_summary(&request.effect),
         request.effect.speed,
         request.effect.brightness,
-        LED_PARCEL_COUNT,
-        LED_PARCEL_COUNT,
     ))
 }
 

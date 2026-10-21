@@ -618,21 +618,27 @@ fn config_write_accepts_the_documented_ack_family() {
     .expect("文档族内的 ack 回显都必须被接受");
 }
 
-/// config 写数据 ack 乱序(等第 6 块时来了 5):立即报错终止,
-/// 错误点名 config 与期望序号——LED 写的核对纪律在 config 写同样成立。
+/// 实机行为(2026-10-21):config 写第 5 块时设备回 ack 0x04(滞后一位)。
+/// 与参考实现(FlydigiKit DeviceSession.writeBlob)一致:每块只要求
+/// "任意一条写应答族 ack",不核序号;丢 ack(超时)计丢继续。写入必须
+/// 走完全程并汇报 acks/parcels,而不是把合法的滞后 ack 当致命错。
 #[test]
-fn out_of_order_config_ack_fails_the_restore_immediately() {
+fn lagging_config_ack_is_tolerated_and_counted() {
     let (target_config, target_led) = modified_target();
 
     let mut fake = FakeTransport::new();
     fake.react(235, parcel_frames(&golden_config_blob(), 235, 0));
     fake.react(229, parcel_frames(&factory_led_blob(), 229, 0));
-    // config 写 ack:头包 + 1..=5 后跟一个错位的 5(乱序/上一轮残留)
-    let mut acks = write_acks(234, 5);
-    acks.push(write_ack(234, 5));
+    // config 写 ack:头包 + 1..=4 + 第 5 块回滞后的 4(实机观测)+ 6..=79
+    let mut acks = write_acks(234, 4);
+    acks.push(write_ack(234, 4));
+    for i in 6..=79u8 {
+        acks.push(write_ack(234, i));
+    }
     fake.react(234, acks);
+    fake.react(231, write_acks(231, 50));
 
-    let err = run_config_restore(
+    let output = run_config_restore(
         &mut fake,
         &RestoreRequest {
             dump: dump_of(&target_config, &target_led, 0),
@@ -641,23 +647,10 @@ fn out_of_order_config_ack_fails_the_restore_immediately() {
             factory: false,
         },
     )
-    .expect_err("乱序 ack 必须报错");
+    .expect("滞后的 ack 不应终止写入");
 
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    let message = err.to_string();
-    assert!(
-        message.contains("config"),
-        "错误要点名 config 写:\n{message}"
-    );
-    assert!(message.contains("第 6 块"), "错误要指明第几块:\n{message}");
-    // 立即终止:LED 写一帧都不发
-    let sent = fake.sent();
-    assert_eq!(
-        sent.len(),
-        2 + 1 + 6,
-        "diff 读 2 + config start + 6 块后停止"
-    );
-    assert_ne!(sent.last().unwrap()[1], 0xe7, "LED start 不得发出");
+    assert!(output.contains("79/79"), "config 写计数要汇报:\n{output}");
+    assert!(output.contains("50/50"), "LED 写计数要汇报:\n{output}");
 }
 
 /// 槽位:请求槽 2 时,读命令与两个写 start 帧的 cfgId 全部跟随。

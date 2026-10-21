@@ -485,16 +485,15 @@ pub fn run_config_restore(
 
     // 写 config,再写 LED(DInput 通道;config→LED 的顺序与 Space Station
     // 一致,XInput 的"写 config 等 500 ms 再写 LED"quirk 不在本通道)。
-    write_config_blob(transport, request.slot, &request.dump.config_blob)?;
-    write_led_blob(transport, request.slot, &request.dump.led_blob)?;
+    let (cfg_acks, cfg_total) =
+        write_config_blob(transport, request.slot, &request.dump.config_blob)?;
+    let (led_acks, led_total) = write_led_blob(transport, request.slot, &request.dump.led_blob)?;
 
     out.push_str(&format!(
-        "已写入槽 {}:config blob({} 块)+ LED blob({} 块),ack 序列核对通过。\n\
+        "已写入槽 {}:config blob {cfg_acks}/{cfg_total} 块 ack + LED blob {led_acks}/{led_total} 块 ack(头包 0xFF 已核对,序号不作要求)。\n\
          注意:写入尚未保存到 flash——**断电/重启后本次恢复会丢失**;确认生效后\
          执行 apex4ctl config save --yes 保存到 flash(第二道确认)。\n",
         request.slot,
-        request.dump.config_blob.len().div_ceil(PARCEL_PAYLOAD_LEN),
-        request.dump.led_blob.len() / LED_PARCEL_LEN,
     ));
     Ok(out)
 }
@@ -505,7 +504,7 @@ pub fn write_config_blob(
     transport: &mut dyn CommandTransport,
     cfg_id: u8,
     blob: &[u8],
-) -> io::Result<()> {
+) -> io::Result<(usize, usize)> {
     let total = blob.len().div_ceil(PARCEL_PAYLOAD_LEN);
     let parcels = blob
         .chunks_exact(PARCEL_PAYLOAD_LEN)
@@ -529,7 +528,7 @@ pub fn write_led_blob(
     transport: &mut dyn CommandTransport,
     cfg_id: u8,
     blob: &[u8],
-) -> io::Result<()> {
+) -> io::Result<(usize, usize)> {
     let total = blob.len() / LED_PARCEL_LEN;
     let parcels = blob
         .chunks_exact(LED_PARCEL_LEN)
