@@ -34,11 +34,11 @@ fn parses_an_object_with_every_value_kind_and_keeps_accessors_typed() {
 #[test]
 fn dump_is_compact_and_preserves_construction_order() {
     let value = Json::obj(vec![
-        ("schema".into(), Json::Num(1.0)),
-        ("name".into(), Json::str("lfd-stationd")),
-        ("on".into(), Json::Bool(true)),
+        ("schema", Json::Num(1.0)),
+        ("name", Json::str("lfd-stationd")),
+        ("on", Json::Bool(true)),
         (
-            "tags".into(),
+            "tags",
             Json::Arr(vec![Json::str("a"), Json::Num(2.0)]),
         ),
     ]);
@@ -61,7 +61,7 @@ fn string_escapes_survive_a_dump_parse_round_trip() {
     let reparsed = Json::parse(&value.dump()).expect("dump 产物必须可再解析");
     assert_eq!(reparsed, value);
     // dump 对控制字符输出 \uXXXX 转义
-    let control = Json::obj(vec![("c".into(), Json::str("\u{1}"))]);
+    let control = Json::obj(vec![("c", Json::str("\u{1}"))]);
     assert_eq!(control.dump(), "{\"c\":\"\\u0001\"}");
 }
 
