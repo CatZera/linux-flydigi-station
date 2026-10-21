@@ -439,3 +439,158 @@ fn clearing_macros_on_the_factory_baseline_is_a_byte_noop() {
     table.set_macros(&[]).expect("清空宏表必须成功");
     assert_eq!(table.to_blob(), blob, "空表写入 == 出厂形态,逐字节一致");
 }
+
+// ---------------------------------------------------------------------------
+// 写入上限与前置拒绝(SS4 常量):宏数 ≤ 5、每宏 ≤ 64 步、宏体 ≤ 532 B、
+// 时间点 10ms 整倍数且 ≤ 655350ms 且不降。拒绝发生在改字节之前。
+// ---------------------------------------------------------------------------
+
+/// 构造绑定在指定键上的 n 步宏(时间点 0,10,20,…,全部 10ms 倍数)。
+fn step_macro(key_id: u8, steps: usize) -> Macro {
+    Macro {
+        key: key(key_id),
+        enable: MacroEnable::Once,
+        actions: (0..steps)
+            .map(|i| MacroAction {
+                t_ms: (i as u32) * 10,
+                key: key(4),
+                event: MacroEvent::Press,
+            })
+            .collect(),
+    }
+}
+
+/// 第 6 个宏被拒绝:TooManyMacros;且拒绝是原子的——blob 一个字节
+/// 都没动(前置拒绝:发帧前报错)。
+#[test]
+fn a_sixth_macro_is_rejected_before_any_byte_changes() {
+    let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
+    for id in 0..5u8 {
+        table
+            .set_macro(step_macro(18 + id, 1))
+            .unwrap_or_else(|e| panic!("前 5 个宏(id {})必须能写入:{e}", 18 + id));
+    }
+    assert_eq!(table.macros().len(), 5);
+    let before = table.to_blob();
+
+    let err = table.set_macro(step_macro(23, 1)).unwrap_err();
+    match &err {
+        MacroTableError::TooManyMacros { count } => assert_eq!(*count, 6),
+        other => panic!("应为 TooManyMacros,得到 {other:?}"),
+    }
+    assert!(
+        format!("{err}").contains("5"),
+        "错误应说明上限 5:{err}"
+    );
+    assert_eq!(table.to_blob(), before, "拒绝后 blob 必须一字节未动");
+}
+
+/// 每宏 > 64 步被拒绝:TooManyActions 指明绑定键与步数。
+#[test]
+fn more_than_sixty_four_actions_in_one_macro_is_rejected() {
+    let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
+    let err = table.set_macro(step_macro(18, 65)).unwrap_err();
+    match &err {
+        MacroTableError::TooManyActions { key: binding, count } => {
+            assert_eq!(*binding, key(18), "错误指明绑定键 M1");
+            assert_eq!(*count, 65);
+        }
+        other => panic!("应为 TooManyActions,得到 {other:?}"),
+    }
+    // 64 步本身合法(单宏 260 字节 < 532)
+    table.set_macro(step_macro(18, 64)).expect("64 步在上限内");
+    assert_eq!(table.macros()[0].actions.len(), 64);
+}
+
+/// 宏区装不下被拒绝:5 个 64 步宏 = 5 × 260 = 1300 字节 > 532。这是
+/// "每宏 ≤64 步"之外独立的容量事实(偏移表按 4 字节单位,整个宏体
+/// 只有 133 单位)。
+#[test]
+fn a_macro_set_that_overflows_the_region_is_rejected() {
+    let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
+    let full: Vec<Macro> = (0..5u8).map(|id| step_macro(18 + id, 64)).collect();
+    let err = table.set_macros(&full).unwrap_err();
+    match &err {
+        MacroTableError::RegionOverflow { needed, available } => {
+            assert_eq!(*needed, 6 + 5 * (4 + 64 * 4), "头 6 字节 + 5 × 260");
+            assert_eq!(*available, MACRO_REGION_LEN);
+        }
+        other => panic!("应为 RegionOverflow,得到 {other:?}"),
+    }
+    // 反向边界:4 个 64 步 + 1 个 63 步 = 1048+… 不行?算一下:
+    // 4 × 260 + 256 = 1296 仍 > 532 —— 宏区实际只能装下约 2 个 64 步宏。
+    // 2 × 260 = 520 ≤ 532,这是能装下的最大组合之一。
+    let fits: Vec<Macro> = (0..2u8).map(|id| step_macro(18 + id, 64)).collect();
+    table.set_macros(&fits).expect("2 个 64 步宏 = 520 字节,装得下");
+}
+
+/// 时间点三宗罪:不是 10ms 整倍数(7ms)、超过 u16 × 10ms 上限
+/// (655360ms > 655350ms)、比上一步晚倒退 —— 各自结构化报错并指明
+/// 第几步;相同时间点(同拍两事件)合法。
+#[test]
+fn bad_time_points_are_rejected_with_the_step_index() {
+    let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
+    let mk = |times: &[u32]| Macro {
+        key: key(18),
+        enable: MacroEnable::Press,
+        actions: times
+            .iter()
+            .map(|&t| MacroAction { t_ms: t, key: key(4), event: MacroEvent::Press })
+            .collect(),
+    };
+
+    let err = table.set_macro(mk(&[0, 7])).unwrap_err();
+    match &err {
+        MacroTableError::TimeNotAligned { key: binding, index, t_ms } => {
+            assert_eq!(*binding, key(18));
+            assert_eq!(*index, 1, "错误指明第几步");
+            assert_eq!(*t_ms, 7);
+        }
+        other => panic!("应为 TimeNotAligned,得到 {other:?}"),
+    }
+    assert!(
+        format!("{err}").contains("10"),
+        "错误应说明 10ms 单位:{err}"
+    );
+
+    match table.set_macro(mk(&[0, 655_360])).unwrap_err() {
+        MacroTableError::TimeTooLarge { index, t_ms, .. } => {
+            assert_eq!(index, 1);
+            assert_eq!(t_ms, 655_360);
+        }
+        other => panic!("应为 TimeTooLarge,得到 {other:?}"),
+    }
+    // 恰好 655350ms(u16 × 10ms 的最大累计时间点)合法
+    table.set_macro(mk(&[0, 655_350])).expect("u16 上限内的时间点合法");
+
+    let mut two = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
+    match two.set_macro(mk(&[100, 50])).unwrap_err() {
+        MacroTableError::TimeDecreasing { index, t_ms, .. } => {
+            assert_eq!(index, 1);
+            assert_eq!(t_ms, 50);
+        }
+        other => panic!("应为 TimeDecreasing,得到 {other:?}"),
+    }
+
+    // 相同时间点:同拍"按下又松开"是合法 wire 形态,不拒
+    two.set_macro(mk(&[100, 100])).expect("时间点不降即可,相同合法");
+}
+
+/// set_macro 是按绑定键的 upsert:新键追加、同键替换(其余宏保持)。
+#[test]
+fn set_macro_upserts_by_binding_key() {
+    let mut table = MacroTable::parse(&synthetic_blob(&[0x00, 0, 0, 0, 0, 0])).unwrap();
+
+    table.set_macro(m1_combo()).expect("空表写入 M1 宏");
+    assert_eq!(table.macros(), vec![m1_combo()]);
+
+    // 同键替换:M1 换成 1 步宏,数量不变
+    let replacement = step_macro(18, 1);
+    table.set_macro(replacement.clone()).unwrap();
+    assert_eq!(table.macros(), vec![replacement.clone()]);
+
+    // 新键追加:M2 追加在后面
+    let m2 = step_macro(19, 2);
+    table.set_macro(m2.clone()).unwrap();
+    assert_eq!(table.macros(), vec![replacement, m2]);
+}

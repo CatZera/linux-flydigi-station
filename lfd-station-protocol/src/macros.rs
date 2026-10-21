@@ -200,6 +200,18 @@ pub enum MacroTableError {
     SlotsOutOfOrder { index: usize, start: usize, end: usize },
     /// actionCount 声明的动作数放不进偏移表划出的槽。
     ActionCountMismatch { index: usize, declared: usize, available: usize },
+    /// 写入的宏数超过 [`MAX_MACROS`]。
+    TooManyMacros { count: usize },
+    /// 写入的单个宏动作数超过 [`MAX_ACTIONS`]。
+    TooManyActions { key: KeyId, count: usize },
+    /// 写入的宏体装不进宏区(needed/available 单位 = 字节,含 6 字节头部)。
+    RegionOverflow { needed: usize, available: usize },
+    /// 写入的动作时间点不是 [`TICK_MS`] 整倍数(wire 无法精确表达)。
+    TimeNotAligned { key: KeyId, index: usize, t_ms: u32 },
+    /// 写入的动作时间点比上一步早(wire 的 t 是累计值,必须不降)。
+    TimeDecreasing { key: KeyId, index: usize, t_ms: u32 },
+    /// 写入的动作时间点超出 u16 × 10ms 能表达的累计上限。
+    TimeTooLarge { key: KeyId, index: usize, t_ms: u32 },
 }
 
 impl std::fmt::Display for MacroTableError {
@@ -236,6 +248,34 @@ impl std::fmt::Display for MacroTableError {
             MacroTableError::ActionCountMismatch { index, declared, available } => write!(
                 f,
                 "第 {index} 个宏声明 {declared} 步动作,但偏移表只给它留了 {available} 字节"
+            ),
+            MacroTableError::TooManyMacros { count } => write!(
+                f,
+                "宏数 {count} 超过上限 {MAX_MACROS}(SS4 MAX_HONG_NUMS)"
+            ),
+            MacroTableError::TooManyActions { key, count } => write!(
+                f,
+                "键 {} 上的宏有 {count} 步动作,超过上限 {MAX_ACTIONS} 步",
+                key.name()
+            ),
+            MacroTableError::RegionOverflow { needed, available } => write!(
+                f,
+                "宏区装不下:需要 {needed} 字节,只有 {available} 字节(减少宏或缩短动作序列)"
+            ),
+            MacroTableError::TimeNotAligned { key, index, t_ms } => write!(
+                f,
+                "键 {} 上宏的第 {index} 步动作时间点 {t_ms}ms 不是 {TICK_MS}ms 的整倍数,v3.0 固件只认 10ms 拍",
+                key.name()
+            ),
+            MacroTableError::TimeDecreasing { key, index, t_ms } => write!(
+                f,
+                "键 {} 上宏的第 {index} 步动作时间点 {t_ms}ms 比上一步早(时间线必须不降)",
+                key.name()
+            ),
+            MacroTableError::TimeTooLarge { key, index, t_ms } => write!(
+                f,
+                "键 {} 上宏的第 {index} 步动作时间点 {t_ms}ms 超出累计上限 {MAX_T_MS}ms(u16 × 10ms)",
+                key.name()
             ),
         }
     }
@@ -364,20 +404,69 @@ impl MacroTable {
 
     /// 整表写入:重算 count 与偏移表,整区重写(0xFF 填充后写头部+
     /// 宏体,照参考实现 encodeMacros),宏区外字节逐字节保留。
+    ///
+    /// 上限与时间点校验在改动任何字节**之前**完成(前置拒绝,发帧前
+    /// 报错):宏数 ≤ [`MAX_MACROS`]、每宏 ≤ [`MAX_ACTIONS`] 步、宏体
+    /// ≤ 532 B、每步 t_ms 是 [`TICK_MS`] 整倍数且 ≤ 655350、时间线
+    /// 不降。
     pub fn set_macros(&mut self, macros: &[Macro]) -> Result<(), MacroTableError> {
         let region = Self::encode_region(macros)?;
         self.blob[MACRO_REGION_OFFSET..MACRO_REGION_END].copy_from_slice(&region);
         Ok(())
     }
 
-    /// 把宏表编码成 538 字节宏区。
+    /// 单宏 upsert:按绑定键替换已有宏或追加新宏(其余宏保持),
+    /// 校验与拒绝语义同 [`Self::set_macros`]。
+    pub fn set_macro(&mut self, macro_: Macro) -> Result<(), MacroTableError> {
+        let mut macros = self.macros();
+        match macros.iter().position(|m| m.key == macro_.key) {
+            Some(at) => macros[at] = macro_,
+            None => macros.push(macro_),
+        }
+        self.set_macros(&macros)
+    }
+
+    /// 把宏表编码成 538 字节宏区。所有校验通过才产出字节(拒绝 =
+    /// 错误,调用方 blob 不动)。
     fn encode_region(macros: &[Macro]) -> Result<Vec<u8>, MacroTableError> {
+        if macros.len() > MAX_MACROS {
+            return Err(MacroTableError::TooManyMacros { count: macros.len() });
+        }
         let mut region = vec![0xFF; MACRO_REGION_LEN];
         let mut head = [0u8; HEADER_LEN];
         head[0] = macros.len() as u8;
         let mut body = Vec::new();
         let mut offset_units = 0usize;
         for (index, m) in macros.iter().enumerate() {
+            if m.actions.len() > MAX_ACTIONS {
+                return Err(MacroTableError::TooManyActions {
+                    key: m.key,
+                    count: m.actions.len(),
+                });
+            }
+            for (action_index, a) in m.actions.iter().enumerate() {
+                if a.t_ms % TICK_MS != 0 {
+                    return Err(MacroTableError::TimeNotAligned {
+                        key: m.key,
+                        index: action_index,
+                        t_ms: a.t_ms,
+                    });
+                }
+                if a.t_ms > MAX_T_MS {
+                    return Err(MacroTableError::TimeTooLarge {
+                        key: m.key,
+                        index: action_index,
+                        t_ms: a.t_ms,
+                    });
+                }
+                if action_index > 0 && a.t_ms < m.actions[action_index - 1].t_ms {
+                    return Err(MacroTableError::TimeDecreasing {
+                        key: m.key,
+                        index: action_index,
+                        t_ms: a.t_ms,
+                    });
+                }
+            }
             // 偏移表第 i+1 项 = 宏 i 的起点(4 字节单位);后面宏的起点
             // 在写完前一个宏后链式累出(最后一个宏的终点不在表里)。
             if index + 1 < macros.len() {
@@ -394,6 +483,12 @@ impl MacroTable {
                 body.push(a.key.index());
                 body.push(a.event.as_byte());
             }
+        }
+        if HEADER_LEN + body.len() > MACRO_REGION_LEN {
+            return Err(MacroTableError::RegionOverflow {
+                needed: HEADER_LEN + body.len(),
+                available: MACRO_REGION_LEN,
+            });
         }
         region[..HEADER_LEN].copy_from_slice(&head);
         region[HEADER_LEN..HEADER_LEN + body.len()].copy_from_slice(&body);
