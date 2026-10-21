@@ -5,8 +5,10 @@
 mod common;
 
 use common::write_acks;
-use lfd_station_protocol::macros::MACRO_REGION_OFFSET;
-use lfd_stationctl::macros::{load_macro_file, parse_macro_write_args, run_macro_show};
+use lfd_station_protocol::macros::{MACRO_REGION_OFFSET, Macro};
+use lfd_stationctl::macros::{
+    MacroWriteRequest, load_macro_file, parse_macro_write_args, run_macro_show, run_macro_write,
+};
 use lfd_stationctl::transport::FakeTransport;
 
 fn parcel_frames(blob: &[u8], echo: u8, base: u8) -> Vec<Vec<u8>> {
@@ -206,4 +208,162 @@ fn load_assembles_request_from_good_file() {
     assert_eq!(req.macro_.actions.len(), 2);
     assert_eq!(req.macro_.actions[1].t_ms, 100);
     let _ = std::fs::remove_file(&path);
+}
+
+/// 从 SAMPLE_JSON 装配的 write 请求(文件路径无关的直构形态)。
+fn sample_request(yes: bool) -> MacroWriteRequest {
+    MacroWriteRequest {
+        macro_: Macro::from_json_str(SAMPLE_JSON).expect("样例 JSON 必须合法"),
+        slot: 0,
+        yes,
+    }
+}
+
+/// 手工布 5 个宏(各 1 步、键互不相同)的满表 blob。
+fn five_macro_blob() -> Vec<u8> {
+    let mut blob = empty_macro_blob();
+    blob[MACRO_REGION_OFFSET] = 5; // count = 5(上限)
+    blob[MACRO_REGION_OFFSET + 1..MACRO_REGION_OFFSET + 6].copy_from_slice(&[0, 2, 4, 6, 8]);
+    for (i, key) in [4u8, 5, 7, 8, 10].iter().enumerate() {
+        let base = macro_base(i * 2); // 每宏 2 槽位 = 8 字节
+        blob[base] = *key;
+        blob[base + 1..base + 3].copy_from_slice(&1u16.to_le_bytes()); // 1 步
+        blob[base + 3] = 1; // once
+        blob[base + 4..base + 6].copy_from_slice(&0u16.to_le_bytes()); // t = 0
+        blob[base + 6] = *key;
+        blob[base + 7] = 1; // 按下
+    }
+    blob
+}
+
+#[test]
+fn write_without_yes_only_shows_diff_and_keymap_reminder() {
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&empty_macro_blob(), 235, 0));
+    fake.react(229, parcel_frames(&vec![0x11u8; 500], 229, 0));
+
+    let out = run_macro_write(&mut fake, &sample_request(false)).expect("无 --yes 是展示不是错误");
+
+    assert!(out.contains("差异"), "要展示 diff:\n{out}");
+    assert!(out.contains("--yes"), "要指明加 --yes 才写:\n{out}");
+    // 两层提醒:宏区与键表独立,M1 的 target 不是宏时要提示 keymap set
+    assert!(out.contains("键表提醒"), "提醒要在:\n{out}");
+    assert!(
+        out.contains("keymap set M1 macro"),
+        "要给出具体命令:\n{out}"
+    );
+    let cmds: Vec<u8> = fake.sent().iter().map(|f| f[1]).collect();
+    assert!(
+        cmds.iter().all(|&c| c == 0xeb || c == 0xe5),
+        "不得发出任何写帧,实际 {cmds:?}"
+    );
+}
+
+#[test]
+fn write_with_yes_writes_only_the_macro_region() {
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&empty_macro_blob(), 235, 0));
+    fake.react(229, parcel_frames(&vec![0x11u8; 500], 229, 0));
+    fake.react(234, write_acks(234, 79));
+    fake.react(231, write_acks(231, 50));
+
+    let out = run_macro_write(&mut fake, &sample_request(true)).expect("--yes 应完成写入");
+
+    assert!(out.contains("断电"), "断电丢失文案必须在:\n{out}");
+    assert!(out.contains("原样回写"), "LED 原样回写要说清:\n{out}");
+
+    // 从写帧重组 config blob,断言只有宏区 230..768 变化
+    let mut written = vec![0u8; 790];
+    let mut seen_start = false;
+    for f in fake.sent() {
+        match f[1] {
+            0xea => seen_start = true,
+            0x22 => {
+                let idx = f[13] as usize;
+                written[idx * 10..idx * 10 + 10].copy_from_slice(&f[2..12]);
+            }
+            _ => {}
+        }
+    }
+    assert!(seen_start, "config start 帧必须发出");
+    let orig = empty_macro_blob();
+    let changed: Vec<usize> = (0..790).filter(|&i| written[i] != orig[i]).collect();
+    assert!(
+        changed
+            .iter()
+            .all(|&i| (MACRO_REGION_OFFSET..MACRO_REGION_OFFSET + 538).contains(&i)),
+        "只允许宏区 538 字节变化,实际变化范围 {:?}",
+        (changed.first().copied(), changed.last().copied())
+    );
+    // 头部与宏体按布局文档手工核对:count=1、偏移 [0]、M1/2 步/press、
+    // 0ms 按 A、100ms(10 拍)松 A
+    assert_eq!(written[230], 1, "count");
+    assert_eq!(written[231], 0, "宏 0 偏移");
+    let base = macro_base(0);
+    assert_eq!(
+        &written[base..base + 12],
+        &[
+            18, 0x02, 0x00, 0x02, 0x00, 0x00, 0x04, 0x01, 0x0a, 0x00, 0x04, 0x00
+        ],
+        "宏体(key/actionCount LE/enable + 2 步动作)"
+    );
+}
+
+#[test]
+fn write_sixth_macro_is_rejected_before_any_write_frame() {
+    let mut fake = FakeTransport::new();
+    fake.react(235, parcel_frames(&five_macro_blob(), 235, 0));
+    fake.react(229, parcel_frames(&vec![0x11u8; 500], 229, 0));
+
+    // 绑定到第 6 个键(Z)→ upsert 追加 → 超过 5 宏上限
+    let mut req = sample_request(true);
+    req.macro_ = Macro::from_json_str(
+        r#"{"version":1,"key":"Z","enable":"once","actions":[{"t_ms":0,"key":"A","event":"press"}]}"#,
+    )
+    .unwrap();
+
+    let err = run_macro_write(&mut fake, &req).expect_err("满表追加必须拒绝");
+    assert!(err.to_string().contains("上限"), "错误要说明上限:{err}");
+    let cmds: Vec<u8> = fake.sent().iter().map(|f| f[1]).collect();
+    assert!(
+        cmds.iter().all(|&c| c == 0xeb || c == 0xe5),
+        "拒绝路径不得发写帧,实际 {cmds:?}"
+    );
+}
+
+#[test]
+fn write_identical_macro_is_a_noop() {
+    let mut fake = FakeTransport::new();
+    // 设备上已有同一个 M1 宏(one_macro_blob 的偏移表按 encode 形态置 0)
+    let mut blob = one_macro_blob();
+    blob[MACRO_REGION_OFFSET + 1..MACRO_REGION_OFFSET + 6].fill(0);
+    fake.react(235, parcel_frames(&blob, 235, 0));
+    fake.react(229, parcel_frames(&vec![0x11u8; 500], 229, 0));
+
+    let out = run_macro_write(&mut fake, &sample_request(true)).expect("no-op 不是错误");
+
+    assert!(
+        out.contains("一致") || out.contains("无需"),
+        "no-op 要说清:\n{out}"
+    );
+    let sent = fake.sent();
+    assert!(
+        sent.iter().all(|f| f[1] == 0xeb || f[1] == 0xe5),
+        "no-op 不得写"
+    );
+}
+
+#[test]
+fn write_reminder_confirms_when_keymap_target_is_already_macro() {
+    let mut fake = FakeTransport::new();
+    let mut blob = empty_macro_blob();
+    blob[13 + 18 * 3] = 0x20; // M1 键表行 target = 宏
+    fake.react(235, parcel_frames(&blob, 235, 0));
+    fake.react(229, parcel_frames(&vec![0x11u8; 500], 229, 0));
+
+    let out = run_macro_write(&mut fake, &sample_request(false)).expect("应成功展示");
+    assert!(
+        out.contains("target 已是宏") && out.contains("无需再改键表"),
+        "target 已是宏时提醒要说清:\n{out}"
+    );
 }
