@@ -211,3 +211,16 @@ fn gif_at_35_frame_limit_is_accepted_but_36_is_rejected_upfront() {
         lfd_station_screen::ConvertError::TooManyFrames { frames: 36, max: 35 }
     );
 }
+
+#[test]
+fn garbage_bytes_are_rejected_as_undecodable() {
+    let cases: [&[u8]; 3] = [
+        b"",
+        "这不是图像,只是普通文本字节".as_bytes(),
+        b"GIF89a\x01\x00\x01\x00\x00\x00\x00", // 有 GIF 魔数但流残缺
+    ];
+    for data in cases {
+        let err = lfd_station_screen::convert(data).expect_err("非图像字节必须被拒绝");
+        assert_eq!(err, lfd_station_screen::ConvertError::Undecodable);
+    }
+}
