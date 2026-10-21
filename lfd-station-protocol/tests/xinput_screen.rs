@@ -7,8 +7,9 @@
 //! CRC 手算写进注释,不得改写文档字节。
 
 use lfd_station_protocol::xinput_screen::{
-    DATA_CHUNK_LEN, GIF_TYPE_GIF, PERIOD_SS34, SCREEN_CMD_DATA, SCREEN_CMD_START,
-    SCREEN_DATA_FRAME_LEN, XINPUT_COMMAND_FRAME_LEN, encode_screen_data, encode_screen_start,
+    DATA_CHUNK_LEN, GIF_TYPE_GIF, PERIOD_SS34, SCREEN_CMD_DATA, SCREEN_CMD_END,
+    SCREEN_CMD_END_ALL, SCREEN_CMD_START, SCREEN_DATA_FRAME_LEN, XINPUT_COMMAND_FRAME_LEN,
+    encode_screen_data, encode_screen_end, encode_screen_end_all, encode_screen_start,
 };
 
 /// start 帧金样本(gifType=1、N=35、num=1、period=02、size=25 604)。
@@ -77,4 +78,41 @@ fn data_frame_pads_short_chunk_with_ff_into_crc() {
     assert_eq!(frame[5..30], [0xFF; 25][..]);
     // CRC = 0xA9(手算见上)
     assert_eq!(frame[30], 0xA9);
+}
+
+/// end 帧金样本(num=1、sent=25 604,即整帧 985 包全部送达)。
+/// 布局照 §6:`A5 D2 07 01 <num> <sentHi> <sentLo> 00 <crc> 00…`(15 B)。
+/// CRC 手算(sum(bytes 1..7)):
+/// D2+07+01+01+64+04+00 = 323 → &0xFF = 0x43
+#[test]
+fn end_frame_encodes_as_documented() {
+    let frame = encode_screen_end(1, 25_604);
+    assert_eq!(frame.len(), XINPUT_COMMAND_FRAME_LEN);
+    assert_eq!(
+        frame,
+        [
+            0xA5, 0xD2, 0x07, 0x01, 0x01, 0x64, 0x04, 0x00, 0x43, // 头 9 字节含 crc
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 零尾 6 字节
+        ]
+    );
+}
+
+/// EndAll 帧金样本(N=35,全部帧上传完毕)。
+/// 布局照 §6:`A5 D3 07 01 <N> 00 00 00 <crc> …`(15 B)——与 end 帧
+/// 同形态,num 换成总帧数、sent 清零。
+/// CRC 手算(sum(bytes 1..7)):D3+07+01+23+00+00+00 = 254 = 0xFE
+///
+/// 固件以 **D2** 应答 EndAll(不是 D3,§6 已知 quirk)——那是应答侧
+/// 的事,出帧照 D3(见下方应答解析测试)。
+#[test]
+fn end_all_frame_encodes_as_documented() {
+    let frame = encode_screen_end_all(35);
+    assert_eq!(frame.len(), XINPUT_COMMAND_FRAME_LEN);
+    assert_eq!(
+        frame,
+        [
+            0xA5, 0xD3, 0x07, 0x01, 0x23, 0x00, 0x00, 0x00, 0xFE, // 头 9 字节含 crc
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 零尾 6 字节
+        ]
+    );
 }

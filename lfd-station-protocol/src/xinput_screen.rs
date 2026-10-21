@@ -88,6 +88,42 @@ pub fn encode_screen_data(offset: u16, chunk: &[u8]) -> [u8; SCREEN_DATA_FRAME_L
     frame
 }
 
+/// 编码一条 end 帧(§6,总长 15 字节):
+/// `A5 D2 07 01 <num> <sentHi> <sentLo> 00 <crc> 00…`,
+/// crc = sum(bytes 1..7) &0xFF;`sent` 是该帧已送达的字节数(大端)。
+pub fn encode_screen_end(
+    frame_num: u8,
+    sent: u16,
+) -> [u8; XINPUT_COMMAND_FRAME_LEN] {
+    let mut frame = [0u8; XINPUT_COMMAND_FRAME_LEN];
+    frame[0] = 0xA5;
+    frame[1] = SCREEN_CMD_END;
+    frame[2] = 0x07;
+    frame[3] = 0x01;
+    frame[4] = frame_num;
+    frame[5..7].copy_from_slice(&sent.to_be_bytes());
+    // byte 7 保持 00(§6 形态),crc 盖 bytes 1..=7
+    frame[8] = byte_sum(&frame[1..8]);
+    frame
+}
+
+/// 编码一条 EndAll 帧(§6,总长 15 字节):
+/// `A5 D3 07 01 <N> 00 00 00 <crc> 00…`——与 end 帧同形态、`sent` 清零;
+/// crc = sum(bytes 1..7) &0xFF。
+///
+/// 固件以 **D2** 应答本命令(不是 D3,§6 已知 quirk);调用方等应答时
+/// 按 [`SCREEN_CMD_END`] 对齐,见 [`parse_screen_reply`]。
+pub fn encode_screen_end_all(total_frames: u8) -> [u8; XINPUT_COMMAND_FRAME_LEN] {
+    let mut frame = [0u8; XINPUT_COMMAND_FRAME_LEN];
+    frame[0] = 0xA5;
+    frame[1] = SCREEN_CMD_END_ALL;
+    frame[2] = 0x07;
+    frame[3] = 0x01;
+    frame[4] = total_frames;
+    frame[8] = byte_sum(&frame[1..8]);
+    frame
+}
+
 /// bytes 字节和 &0xFF。
 fn byte_sum(bytes: &[u8]) -> u8 {
     (bytes.iter().fold(0u16, |acc, b| acc + u16::from(*b)) & 0xFF) as u8
