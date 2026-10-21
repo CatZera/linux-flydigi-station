@@ -9,10 +9,9 @@
 
 use lfd_station_protocol::keymap::KeyId;
 
-/// 键表区在 config blob 内的偏移(13)与总长(32 × 3 = 96)。
+/// 键表区在 config blob 内的偏移。
 /// 布局事实(笔记 06 §3.1):行 i 占 blob[13 + i*3 .. 13 + i*3 + 3]。
 const KEY_TABLE_OFFSET: usize = 13;
-const KEY_TABLE_LEN: usize = 96;
 
 /// 构造一份 790B 合成 blob:未建模字节填 0xA5(后续往返测试用它证明
 /// "其余字节逐字节保留"),键表行默认 identity(FF 00 00),再按调用方
