@@ -116,3 +116,39 @@ fn end_all_frame_encodes_as_documented() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// 通用 XInput 15B 命令帧(§2):`A5 <cmd> <args…> <crc>`,crc = bytes
+// [0..13] 之和 &0xFF(**含 A5**,与屏幕帧不含 A5 的中段 crc 不同)。
+// 屏幕上传流程自身不用它,但收尾的"切回 DInput"(`A5 17`,§1 verified)
+// 走这一形态,编排工单直接复用本入口。
+// ---------------------------------------------------------------------------
+
+use lfd_station_protocol::xinput_screen::encode_xinput_command;
+
+/// 金样本:`A5 17`(cmd 23,XInput → DInput,§1 verified 2026-09-04)。
+/// crc 手算(sum(bytes[0..13]) = A5 + 17 + 12×00):165+23 = 188 = 0xBC
+#[test]
+fn generic_xinput_command_encodes_a5_17_switch_frame() {
+    let frame = encode_xinput_command(0x17, &[]);
+    assert_eq!(frame.len(), XINPUT_COMMAND_FRAME_LEN);
+    assert_eq!(
+        frame,
+        [
+            0xA5, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 零填充 args
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, //
+            0xBC, // crc = sum(bytes[0..13])
+        ]
+    );
+}
+
+/// 带参形态:args 零填充到 14 字节,crc 盖住前 13 字节(含 A5 与 cmd)。
+/// 样例 `A5 12 80 FF`(震动,§3):crc = A5+12+80+FF+10×00 = 165+18+128+255
+/// = 566 → &0xFF = 0x36
+#[test]
+fn generic_xinput_command_pads_args_and_covers_header_in_crc() {
+    let frame = encode_xinput_command(0x12, &[0x80, 0xFF]);
+    assert_eq!(frame[..4], [0xA5, 0x12, 0x80, 0xFF][..]);
+    assert_eq!(frame[4..14], [0x00; 10][..]);
+    assert_eq!(frame[14], 0x36);
+}

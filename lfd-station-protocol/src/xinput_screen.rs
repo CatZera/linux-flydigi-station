@@ -124,6 +124,24 @@ pub fn encode_screen_end_all(total_frames: u8) -> [u8; XINPUT_COMMAND_FRAME_LEN]
     frame
 }
 
+/// 编码一条通用 XInput 命令帧(§2,总长 15 字节):
+/// `A5 <cmd> <args…> <crc>` 零填充,crc = bytes `[0..13]` 之和 &0xFF
+/// (**含 A5 头**,与屏幕四命令中段 crc 的"不含 A5"不同)。
+///
+/// 屏幕上传流程自身不用它;收尾"切回 DInput"的 `A5 17`(§1 verified)
+/// 等常规 XInput 命令走这一入口。`args` 超过 13 字节时截断(同
+/// [`crate::command::encode_command_frame`] 的纪律)。
+pub fn encode_xinput_command(cmd: u8, args: &[u8]) -> [u8; XINPUT_COMMAND_FRAME_LEN] {
+    let mut frame = [0u8; XINPUT_COMMAND_FRAME_LEN];
+    frame[0] = 0xA5;
+    frame[1] = cmd;
+    for (slot, byte) in frame[2..14].iter_mut().zip(args) {
+        *slot = *byte;
+    }
+    frame[14] = byte_sum(&frame[..14]);
+    frame
+}
+
 /// bytes 字节和 &0xFF。
 fn byte_sum(bytes: &[u8]) -> u8 {
     (bytes.iter().fold(0u16, |acc, b| acc + u16::from(*b)) & 0xFF) as u8
