@@ -7,7 +7,8 @@
 //! CRC 手算写进注释,不得改写文档字节。
 
 use lfd_station_protocol::xinput_screen::{
-    GIF_TYPE_GIF, PERIOD_SS34, SCREEN_CMD_START, XINPUT_COMMAND_FRAME_LEN, encode_screen_start,
+    DATA_CHUNK_LEN, GIF_TYPE_GIF, PERIOD_SS34, SCREEN_CMD_DATA, SCREEN_CMD_START,
+    SCREEN_DATA_FRAME_LEN, XINPUT_COMMAND_FRAME_LEN, encode_screen_data, encode_screen_start,
 };
 
 /// start 帧金样本(gifType=1、N=35、num=1、period=02、size=25 604)。
@@ -34,7 +35,46 @@ fn start_frame_encodes_as_documented() {
 #[test]
 fn screen_constants_match_sources_verbatim() {
     assert_eq!(SCREEN_CMD_START, 0xD0);
+    assert_eq!(SCREEN_CMD_DATA, 0xD1);
     assert_eq!(PERIOD_SS34, 0x02);
     assert_eq!(GIF_TYPE_GIF, 1);
     assert_eq!(XINPUT_COMMAND_FRAME_LEN, 15);
+    assert_eq!(SCREEN_DATA_FRAME_LEN, 31);
+    assert_eq!(DATA_CHUNK_LEN, 26);
+}
+
+/// data 帧金样本(满 26 字节块,offset 0):块内容 = LVGL 帧头
+/// `04 80 02 0A`(§6 金样本)+ 22 字节零像素——正是上传第一包的样子。
+/// 布局照 §6:`A5 D1 <offHi> <offLo> <26 data bytes, FF-padded> <crc>`。
+/// CRC 手算(sum(bytes 1..29)):
+/// D1 + 00 + 00 + (04+80+02+0A) + 22×00 = 209+144 = 353 → &0xFF = 0x61
+#[test]
+fn data_frame_encodes_full_chunk_as_documented() {
+    let mut chunk = [0u8; DATA_CHUNK_LEN];
+    chunk[..4].copy_from_slice(&[0x04, 0x80, 0x02, 0x0A]);
+    let frame = encode_screen_data(0, &chunk);
+    assert_eq!(frame.len(), SCREEN_DATA_FRAME_LEN);
+    // 头 4 字节:A5 + cmd + offset(0,大端两字节)
+    assert_eq!(frame[..4], [0xA5, 0xD1, 0x00, 0x00][..]);
+    // 26 字节数据:LVGL 帧头 + 22 字节零像素
+    assert_eq!(frame[4..8], [0x04, 0x80, 0x02, 0x0A][..]);
+    assert_eq!(frame[8..30], [0x00; 22][..]);
+    // CRC = 0x61(手算见上)
+    assert_eq!(frame[30], 0x61);
+}
+
+/// data 帧金样本(短块 FF 填充,offset 0x1234):一帧的最后一包只有
+/// 20 字节真数据(25 604 = 984×26 + 20),余下以 FF 填充——非零填充
+/// 字节必须参与 CRC。样例取 1 字节真数据 + 25 字节 FF:
+/// CRC 手算(sum(bytes 1..29)):
+/// D1 + 12 + 34 + AB + 25×FF = 209+18+52+171+6375 = 6825 → &0xFF = 0xA9
+#[test]
+fn data_frame_pads_short_chunk_with_ff_into_crc() {
+    let frame = encode_screen_data(0x1234, &[0xAB]);
+    // 头 5 字节:A5 + cmd + offset 0x1234(大端:12 在前)+ 1 字节数据
+    assert_eq!(frame[..5], [0xA5, 0xD1, 0x12, 0x34, 0xAB][..]);
+    // 余下 25 字节全部 FF 填充(不是零),且参与 CRC
+    assert_eq!(frame[5..30], [0xFF; 25][..]);
+    // CRC = 0xA9(手算见上)
+    assert_eq!(frame[30], 0xA9);
 }

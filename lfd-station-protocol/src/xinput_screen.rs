@@ -35,6 +35,12 @@ pub const SCREEN_CMD_END_ALL: u8 = 0xD3;
 /// §6 记录的 gifType(GIF 上传;单帧壁纸走同一形态)。
 pub const GIF_TYPE_GIF: u8 = 1;
 
+/// data 帧总长(§6:31 字节)。
+pub const SCREEN_DATA_FRAME_LEN: usize = 31;
+
+/// data 帧每包真数据字节数(§6:26;25 604 字节帧 = 985 包,末包 20 字节)。
+pub const DATA_CHUNK_LEN: usize = 26;
+
 /// 帧间隔字节:照 Space Station 3.4 硬编码 02(§6;SS4 语义为 100ms
 /// 单位,实测按 3.4 发送)。
 pub const PERIOD_SS34: u8 = 0x02;
@@ -60,6 +66,25 @@ pub fn encode_screen_start(
     frame[7] = PERIOD_SS34;
     frame[8..10].copy_from_slice(&size.to_be_bytes());
     frame[10] = byte_sum(&frame[1..10]);
+    frame
+}
+
+/// 编码一条 data 帧(§6,总长 31 字节):
+/// `A5 D1 <offHi> <offLo> <26 data bytes, FF-padded> <crc = sum(bytes 1..29)>`。
+///
+/// `chunk` 不足 [`DATA_CHUNK_LEN`] 字节时以 **FF** 填充(不是零),填充
+/// 字节参与 CRC;超出时截断(协议帧没有更长形态,调用方协议错误在
+/// 传输层校验长度时兜底,同 [`crate::command::encode_command_frame`]
+/// 的纪律)。offset 大端两字节。
+pub fn encode_screen_data(offset: u16, chunk: &[u8]) -> [u8; SCREEN_DATA_FRAME_LEN] {
+    let mut frame = [0xFFu8; SCREEN_DATA_FRAME_LEN];
+    frame[0] = 0xA5;
+    frame[1] = SCREEN_CMD_DATA;
+    frame[2..4].copy_from_slice(&offset.to_be_bytes());
+    for (slot, byte) in frame[4..4 + DATA_CHUNK_LEN].iter_mut().zip(chunk) {
+        *slot = *byte;
+    }
+    frame[SCREEN_DATA_FRAME_LEN - 1] = byte_sum(&frame[1..SCREEN_DATA_FRAME_LEN - 1]);
     frame
 }
 
