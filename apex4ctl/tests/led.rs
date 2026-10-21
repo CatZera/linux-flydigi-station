@@ -165,23 +165,25 @@ fn missing_acks_are_counted_and_the_write_completes() {
 }
 
 /// 头包 ack 不是 0xFF(如直接回了 1-based 序号):同样立即报错。
+/// 头包 ack 不是 0xFF 而是带序号(实机 2026-10-21:LED start 吃到了
+/// config 写最后一块的尾随 ack 0x4f=79)——按参考纪律:只要是写应答族
+/// 就接受,写入继续走完。
 #[test]
-fn header_ack_without_ff_is_rejected() {
+fn header_ack_of_any_index_is_tolerated() {
     let mut fake = FakeTransport::new();
     fake.push_reply(write_ack(LED_ACK_ECHO, 1)); // 头包却带了序号 1
 
-    let err = run_led(
+    let output = run_led(
         &mut fake,
         &LedRequest {
             effect: rainbow_gradient(),
             slot: 0,
         },
     )
-    .expect_err("头包 ack 必须 0xFF");
+    .expect("尾随/带序号的头包 ack 不应终止写入");
 
-    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    assert!(err.to_string().contains("0xFF"), "错误要点出 0xFF");
-    assert_eq!(fake.sent().len(), 1, "start 后即终止,一块 data 都不发");
+    assert_eq!(fake.sent().len(), 1 + 50, "1 start + 50 数据全部发出");
+    let _ = output;
 }
 
 /// 不是写应答族的帧(如 E5 读 parcel 回显 229):报错而不是当 ack 用。
