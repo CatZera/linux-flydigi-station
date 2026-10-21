@@ -1,0 +1,9 @@
+[package]
+name = "lfd-station-screen"
+description = "LCD 小面板图像转换:PNG/静态图与 GIF → LVGL bin 帧(160×80 RGB565 大端)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
