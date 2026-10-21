@@ -12,6 +12,7 @@ pub mod info;
 pub mod install;
 pub mod keymap;
 pub mod led;
+pub mod macros;
 pub mod rumble;
 pub mod sleep;
 pub mod transport;
