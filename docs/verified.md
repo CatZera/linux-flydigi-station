@@ -64,6 +64,9 @@
 | F6 | 菜单预设尾 4 字节(bytes 16..19)实机补全:用 pad 屏幕 Trig mode 设各模式后 dump 对照 | pad 菜单设置 → `config dump` → 对 adapter 块 bytes16..19 | — | — | 待验证 | [M4-2](#sec-10) |
 | F1 | 真实 `.fdgprofile` 样本:解析与布局解释与 Windows/mac 空间站导出的真实文件对拍 | `lfd-stationctl config import-fdg <真实样本>` | — | — | 待验证 | [工单 13](#sec-13) |
 | F2 | v3.1 布局(840 B):本固件未出现;真机为 v3.1 固件时实测导入与 restore 效果 | `import-fdg` + `restore`(仅 v3.1 固件适用) | — | — | 待验证 | [工单 13](#sec-13) |
+| <a id="acc7"></a>K1 | 改键游戏内生效:`keymap set <键> <目标> --yes` 后虚拟手柄/游戏里按该键出新目标、原键不受影响;`config dump` 回读键表行与写入一致 | `lfd-stationctl keymap set C 上 --yes` → evtest/游戏观测 → dump 回读对照 | — | — | 待验证 | [M4-1](#sec-m4-keymap) |
+| K2 | turbo 体感:`--turbo press --freq N` 按住连发、`--turbo click` 点击切换、`--turbo off` 关闭;频率数值与体感快慢的对应(布局文档未记载刻度,如实记录观测值) | `keymap set A identity --turbo press --freq 8 --yes` 后按住/点击观测 | — | — | 待验证 | [M4-1](#sec-m4-keymap) |
+| K3 | 宏出招:`macro write` + `keymap set M1 macro --yes` 后按 M1 按宏时间线出招(once/press/click 使能差异按 SS4 枚举推断,实机裁决);`macro show` 回读与写入一致 | 写入宏 → 按键观测 → `macro show`/`config dump` 回读对照 | — | — | 待验证 | [M4-1](#sec-m4-keymap) |
 
 以下详节保持各工单累积的原样(离线覆盖的证据与推导),只在需要处
 补对账发现的漏项。
@@ -281,3 +284,26 @@ wire 命令,字节级行为全部由接缝测试覆盖(金样本按笔记 06 §2
 
 - 2026-10-22 用户复测:摇杆方向正确(R8 修复生效)、Steam testing device input 按键识别正常、卡顿消失(证实卡顿=Steam 抓残留节点,重启即解)。by 用户
 - 文档矛盾又一例(mac protocol.md 内部):ForceAdapt 锁模式 params 第二字节,live 参数串写 255、自家菜单实测 blob 为 250(0xfa)——codec 取实测字节 250,金样本钉死。by lfd-station 主会话
+
+<a id="sec-m4-keymap"></a>
+## M4-1 键表/宏 CLI(工单 03 `keymap show/set`、`macro show/write`)
+
+两个命令**没有新的 wire 命令**:读走既有 `05 EB`/`05 E5`(config/LED
+blob 读),写走既有 `05 EA`+`05 22`/`05 E7`+`05 33`(config/LED 分块
+写)与 `05 50 03`(flash 保存,由 `config save` 承担)。字节级行为全部
+由 FakeTransport 接缝测试覆盖(`lfd-stationctl/tests/keymap_cli.rs`、
+`macro_cli.rs`:写帧重组断言"只动键表 3 字节行/宏区 538 字节"、
+identity+turbo 的自身 id 改写、off 保留频率字节、满表追加拒绝、
+两层独立的键表提醒)。待实机裁决项(K1–K3,总览表同步登记):
+
+- **K1 改键生效**:写入后**虚拟手柄/游戏内**是否按新 target 出键
+  (立即生效 vs 需切换配置档/重连);中继侧对改键、0xFE 键鼠键的
+  vendor 流表现(布局文档:键鼠键 vendor 流仍上报,中继不过滤)。
+- **K2 turbo 体感**:press/click/off 三态与频率刻度——布局文档只记
+  "freq>0 且 enable>0 激活",频率数值与连发快慢的对应未文档,按
+  实测如实记录;若固件对频率有隐藏范围(UI 侧),记录后回填 CLI
+  校验。
+- **K3 宏出招**:enable none/once/press/click 的触发语义按 SS4
+  `MacroEnableType` 枚举推断(press=按住执行、click=点击切换),实机
+  按键验证;`macro show` 回读与写入宏一致;宏执行期间改键/turbo 的
+  交互未文档,观测到异常如实记。
