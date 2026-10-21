@@ -1,23 +1,24 @@
-//! CLI 与设备命令通道之间的传输层接缝。
+//! 设备命令通道的传输层接缝(CLI 直连与守护进程共享句柄两条路共用)。
 //!
 //! DInput vendor 命令帧为 `05 <cmd>` + 零填充至 12 字节,应答在输入流
 //! byte 15 命令回显处对齐(PROTOCOL.md 命令通道章节)。本 trait 只约定
 //! "发一条命令帧、收应答字节"的系统边界;全部子命令(info/led/config
 //! 等)面向它编写,测试注入 [`FakeTransport`] 断言写出的命令字节与
-//! 解析后的输出。真实实现 [`HidrawTransport`] 直连 hidraw,并遵守与
-//! 守护进程的属主仲裁(`lfd_stationd::arbitration` 与 docs/arbitration.md)。
+//! 解析后的输出。真实实现 [`HidrawTransport`] 直连 hidraw(CLI 路径),
+//! 并遵守属主仲裁(`crate::arbitration` 与 docs/arbitration.md);
+//! 守护进程对中继句柄的分时复用传输见 ipc 模块的同名适配。
 
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+use crate::arbitration::DeviceClaim;
+use crate::discovery::discover;
+use crate::hid::HidrawSource;
 use lfd_station_protocol::command::{
     CMD_REPORT_ID, COMMAND_FRAME_LEN, PARCEL_FRAME_LEN, command_echo, expects_write_ack,
     is_payload_echo, is_write_ack_echo,
 };
-use lfd_stationd::arbitration::DeviceClaim;
-use lfd_stationd::discovery::discover;
-use lfd_stationd::hid::HidrawSource;
 
 /// 一条 vendor 命令的传输通道。
 pub trait CommandTransport {
@@ -183,7 +184,7 @@ impl CommandTransport for FakeTransport {
 /// 一个进程能对设备做命令事务(见 docs/arbitration.md)。
 pub struct HidrawTransport {
     /// 写侧句柄:只写不读。
-    writer: Box<dyn lfd_stationd::hid::HidDevice>,
+    writer: Box<dyn crate::hid::HidDevice>,
     /// 读线程交付的原始帧(阻塞读、逐帧转交)。
     frames_rx: Receiver<Vec<u8>>,
     /// 应答等待期限(默认 2s,参考实现超时)。
@@ -252,10 +253,7 @@ impl HidrawTransport {
 
 /// 读线程主体:阻塞读、逐帧转交;读出错(设备拔出)或接收端关闭
 /// 即退出。线程随传输对象的接收端一同消亡。
-fn pump_frames(
-    mut reader: Box<dyn lfd_stationd::hid::HidDevice>,
-    frames_tx: mpsc::Sender<Vec<u8>>,
-) {
+fn pump_frames(mut reader: Box<dyn crate::hid::HidDevice>, frames_tx: mpsc::Sender<Vec<u8>>) {
     let mut buf = [0u8; READ_BUF_LEN];
     loop {
         match reader.read(&mut buf) {
