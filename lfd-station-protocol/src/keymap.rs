@@ -91,3 +91,175 @@ impl KeyId {
         None
     }
 }
+
+// ---------------------------------------------------------------------------
+// 键表区解析与序列化。
+// ---------------------------------------------------------------------------
+
+/// 键表区在 config blob 内的起始偏移。
+pub const KEY_TABLE_OFFSET: usize = 13;
+
+/// 键表区总长(32 行 × 3 字节)。
+pub const KEY_TABLE_LEN: usize = 96;
+
+/// 键表区结束偏移(不含)。
+pub const KEY_TABLE_END: usize = KEY_TABLE_OFFSET + KEY_TABLE_LEN;
+
+/// 键表行数(= 键 id 0..=31)。
+pub const KEY_COUNT: usize = 32;
+
+/// 一个键的 target 语义(行首字节;笔记 06 §3.1)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyTarget {
+    /// 本体:target = `0xFF` 或自身 id。
+    Identity,
+    /// 重映射到另一键(target = 该键 id,含占位名键)。
+    Remap(KeyId),
+    /// 宏(target = `0x20`):执行绑定在该键上的宏。
+    Macro,
+    /// 键鼠(target = `0xFE`):pad 侧固件行为,vendor 流仍会上报该键。
+    KeyboardMouse,
+}
+
+/// 连发(turbo)三态(turboEnable 字节)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurboEnable {
+    /// 0:关。
+    Close,
+    /// 1:按住连发。
+    Press,
+    /// 2:点击切换。
+    Click,
+}
+
+impl TurboEnable {
+    /// turboEnable 字节值。
+    pub const fn as_byte(self) -> u8 {
+        match self {
+            TurboEnable::Close => 0,
+            TurboEnable::Press => 1,
+            TurboEnable::Click => 2,
+        }
+    }
+
+    /// 从字节构造;非 0/1/2 返回 `None`。
+    pub const fn from_byte(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(TurboEnable::Close),
+            1 => Some(TurboEnable::Press),
+            2 => Some(TurboEnable::Click),
+            _ => None,
+        }
+    }
+}
+
+/// 一个键表行的结构化视图:(target, turboEnable, turboFreq) 三字节组。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyRow {
+    pub target: KeyTarget,
+    pub turbo_enable: TurboEnable,
+    pub turbo_freq: u8,
+}
+
+impl KeyRow {
+    /// 连发是否激活:freq > 0 **且** enable > 0(spec 措辞;enable 关或
+    /// freq 0 都不算)。
+    pub fn is_turbo_active(&self) -> bool {
+        self.turbo_enable != TurboEnable::Close && self.turbo_freq > 0
+    }
+}
+
+/// 键表区编解码错误:布局越界或畸形字节,结构化携带位置与原始值,
+/// 宁可报错也不猜语义。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyTableError {
+    /// blob 短于键表区末尾(len = 实际字节数)。
+    BlobTooShort { len: usize },
+    /// target 字节不在已文档语义内(33..=253;键 id、0x20、0xFE、0xFF
+    /// 之外),key = 行(键)id,target = 原始字节。
+    UnknownTarget { key: KeyId, target: u8 },
+    /// turboEnable 字节不是 0/1/2。
+    InvalidTurboEnable { key: KeyId, value: u8 },
+}
+
+impl std::fmt::Display for KeyTableError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeyTableError::BlobTooShort { len } => write!(
+                f,
+                "blob 只有 {len} 字节,短于键表区末尾 {KEY_TABLE_END}(偏移 {KEY_TABLE_OFFSET} 起 {KEY_TABLE_LEN} 字节)"
+            ),
+            KeyTableError::UnknownTarget { key, target } => write!(
+                f,
+                "键 {}(id {})的 target 字节 0x{target:02x} 不在已文档语义内(键 id/0x20 宏/0xFE 键鼠/0xFF 本体)",
+                key.name(),
+                key.index()
+            ),
+            KeyTableError::InvalidTurboEnable { key, value } => write!(
+                f,
+                "键 {}(id {})的 turboEnable 字节 {value} 不是 0/1/2",
+                key.name(),
+                key.index()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for KeyTableError {}
+
+/// 790B config blob 键表区的结构化视图:持有整份 blob,编辑只改目标行
+/// 的 3 字节,其余字节([`Self::into_blob`] 时)逐字节保留。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyTable {
+    blob: Vec<u8>,
+}
+
+impl KeyTable {
+    /// 解析 blob 的键表区。blob 至少要覆盖键表区(≥ 109 字节;790B
+    /// v3.0 与 840B v3.1 都满足),行字节畸形返回结构化错误。
+    pub fn parse(blob: &[u8]) -> Result<Self, KeyTableError> {
+        if blob.len() < KEY_TABLE_END {
+            return Err(KeyTableError::BlobTooShort { len: blob.len() });
+        }
+        let table = Self {
+            blob: blob.to_vec(),
+        };
+        // 全 32 行解码一遍,畸形字节在构造期就报错。
+        for index in 0..KEY_COUNT {
+            let key = KeyId::from_index(index as u8).expect("0..32 全部是合法键");
+            table.decode_row(key)?;
+        }
+        Ok(table)
+    }
+
+    /// 一个键的结构化视图(从持有的 blob 现读)。
+    pub fn row(&self, key: KeyId) -> KeyRow {
+        self.decode_row(key).expect("parse 已校验全表,行必合法")
+    }
+
+    /// 行首字节的领域语义。0xFF 与自身 id 都是 identity;其余 0..=31
+    /// 是重映射 target;0x20 宏、0xFE 键鼠;再往外是未文档字节。
+    fn decode_target(key: KeyId, target: u8) -> Result<KeyTarget, KeyTableError> {
+        match target {
+            0xFF => Ok(KeyTarget::Identity),
+            0x20 => Ok(KeyTarget::Macro),
+            0xFE => Ok(KeyTarget::KeyboardMouse),
+            _ if target == key.index() => Ok(KeyTarget::Identity),
+            0..=31 => Ok(KeyTarget::Remap(
+                KeyId::from_index(target).expect("0..=31 必能构造 KeyId"),
+            )),
+            _ => Err(KeyTableError::UnknownTarget { key, target }),
+        }
+    }
+
+    fn decode_row(&self, key: KeyId) -> Result<KeyRow, KeyTableError> {
+        let o = KEY_TABLE_OFFSET + key.index() as usize * 3;
+        let (target, enable, freq) = (self.blob[o], self.blob[o + 1], self.blob[o + 2]);
+        Ok(KeyRow {
+            target: Self::decode_target(key, target)?,
+            turbo_enable: TurboEnable::from_byte(enable)
+                .ok_or(KeyTableError::InvalidTurboEnable { key, value: enable })?,
+            turbo_freq: freq,
+        })
+    }
+}

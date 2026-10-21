@@ -9,6 +9,29 @@
 
 use lfd_station_protocol::keymap::KeyId;
 
+/// 键表区在 config blob 内的偏移(13)与总长(32 × 3 = 96)。
+/// 布局事实(笔记 06 §3.1):行 i 占 blob[13 + i*3 .. 13 + i*3 + 3]。
+const KEY_TABLE_OFFSET: usize = 13;
+const KEY_TABLE_LEN: usize = 96;
+
+/// 构造一份 790B 合成 blob:未建模字节填 0xA5(后续往返测试用它证明
+/// "其余字节逐字节保留"),键表行默认 identity(FF 00 00),再按调用方
+/// 给的字节覆写。
+fn synthetic_blob(rows: &[(usize, [u8; 3])]) -> Vec<u8> {
+    let mut blob = vec![0xa5u8; 790];
+    blob[0] = 0x00; // protoVersion LE = 0x0300("3.0")
+    blob[1] = 0x03;
+    for row in 0..32 {
+        let o = KEY_TABLE_OFFSET + row * 3;
+        blob[o..o + 3].copy_from_slice(&[0xff, 0x00, 0x00]);
+    }
+    for &(row, bytes) in rows {
+        let o = KEY_TABLE_OFFSET + row * 3;
+        blob[o..o + 3].copy_from_slice(&bytes);
+    }
+    blob
+}
+
 /// 键序与名字以 SS4 ControllerKey 0..31 为准(工单 01 的名字表)。
 /// 抽查关键锚点:id ↔ 名字逐字对上;名字考证不出的 id(26/29/30/31,
 /// SS4 枚举跳过)用 key<N> 占位,不猜。
@@ -91,4 +114,125 @@ fn unknown_name_is_none() {
     assert!(KeyId::from_name("Home").is_none(), "表里是 PS,不是 Home");
     assert!(KeyId::from_name("不存在").is_none());
     assert!(KeyId::from_name("").is_none());
+}
+
+// ---------------------------------------------------------------------------
+// 键表区解析:target 五种语义(identity 两种写法/remap/宏/键鼠)+ turbo。
+// ---------------------------------------------------------------------------
+
+use lfd_station_protocol::keymap::{KeyTable, KeyTarget, TurboEnable};
+
+/// 布局文档的行语义逐条钉死:期望值是手写的独立领域字面量。
+/// 行字节参考真实出厂 blob 的形态(identity 行 enable 字节可以是 01、
+/// freq 0——decode 不丢弃,原样进领域视图)。
+#[test]
+fn parses_the_five_target_semantics_and_turbo() {
+    let blob = synthetic_blob(&[
+        (0, [0xff, 0x01, 0x00]),  // 上:0xFF = identity
+        (4, [0x04, 0x00, 0x00]),  // A:自身 id(4)= identity 的另一种写法
+        (16, [0x0e, 0x01, 0x00]), // C:重映射到 id 14(L3,摇杆左点击)
+        (18, [0x20, 0x00, 0x00]), // M1:0x20 = 宏
+        (22, [0xfe, 0x00, 0x00]), // M5:0xFE = 键鼠
+        (25, [0x0c, 0x01, 0x0f]), // Turbo 键:重映射到 L2 + press 连发 15
+        (27, [0x1a, 0x02, 0x08]), // PS:重映射到 key26 + click 连发 8
+    ]);
+    let table = KeyTable::parse(&blob).expect("合法键表必须解析成功");
+
+    let up = KeyId::from_index(0).unwrap();
+    assert_eq!(table.row(up).target, KeyTarget::Identity);
+    assert_eq!(table.row(up).turbo_enable, TurboEnable::Press);
+    assert_eq!(
+        table.row(up).turbo_freq,
+        0,
+        "freq 0 = 无连发,enable 字节保留"
+    );
+
+    let a = KeyId::from_index(4).unwrap();
+    assert_eq!(
+        table.row(a).target,
+        KeyTarget::Identity,
+        "target = 自身 id 也解为 identity"
+    );
+
+    let c = KeyId::from_index(16).unwrap();
+    assert_eq!(
+        table.row(c).target,
+        KeyTarget::Remap(KeyId::from_index(14).unwrap())
+    );
+
+    let m1 = KeyId::from_index(18).unwrap();
+    assert_eq!(table.row(m1).target, KeyTarget::Macro);
+
+    let m5 = KeyId::from_index(22).unwrap();
+    assert_eq!(table.row(m5).target, KeyTarget::KeyboardMouse);
+
+    let turbo = KeyId::from_index(25).unwrap();
+    let row = table.row(turbo);
+    assert_eq!(row.target, KeyTarget::Remap(KeyId::from_index(12).unwrap()));
+    assert_eq!(row.turbo_enable, TurboEnable::Press);
+    assert_eq!(row.turbo_freq, 15);
+    assert!(row.is_turbo_active(), "freq>0 且 enable=press → 连发激活");
+
+    let ps = KeyId::from_index(27).unwrap();
+    assert_eq!(
+        table.row(ps).target,
+        KeyTarget::Remap(KeyId::from_index(26).unwrap()),
+        "重映射到无名字键也是合法 target(占位名 key26)"
+    );
+    assert_eq!(table.row(ps).turbo_enable, TurboEnable::Click);
+}
+
+/// 连发激活判据是"freq > 0 **且** enable > 0"(spec 措辞):enable 关
+/// 或 freq 0 都不算激活。
+#[test]
+fn turbo_active_requires_both_enable_and_freq() {
+    let blob = synthetic_blob(&[
+        (0, [0xff, 0x01, 0x00]), // freq 0:不激活
+        (1, [0x01, 0x00, 0x0c]), // enable 关:不激活
+        (2, [0x02, 0x02, 0x01]), // click + freq 1:激活
+    ]);
+    let table = KeyTable::parse(&blob).unwrap();
+    let key = |i: u8| KeyId::from_index(i).unwrap();
+    assert!(!table.row(key(0)).is_turbo_active());
+    assert!(!table.row(key(1)).is_turbo_active());
+    assert!(table.row(key(2)).is_turbo_active());
+}
+
+/// 布局越界:blob 短于键表区末尾(13 + 96 = 109)返回结构化错误,
+/// 不 panic。
+#[test]
+fn blob_shorter_than_the_key_table_is_an_error() {
+    let short = vec![0u8; 108];
+    let err = KeyTable::parse(&short).unwrap_err();
+    assert!(
+        format!("{err}").contains("109"),
+        "错误应说明需要的长度:{err}"
+    );
+}
+
+/// 畸形 target(不在已文档语义内的字节,如 0x50=80)与畸形 turboEnable
+/// (非 0/1/2)返回结构化错误并指明行号与原始字节,不 panic、不猜语义。
+#[test]
+fn malformed_target_and_turbo_enable_are_structured_errors() {
+    use lfd_station_protocol::keymap::KeyTableError;
+
+    let bad_target = synthetic_blob(&[(7, [0x50, 0x00, 0x00])]);
+    let err = KeyTable::parse(&bad_target).unwrap_err();
+    match &err {
+        KeyTableError::UnknownTarget { key, target } => {
+            assert_eq!(key.index(), 7, "错误指明行(键)id");
+            assert_eq!(*target, 0x50, "错误带上原始字节");
+        }
+        other => panic!("应为 UnknownTarget,得到 {other:?}"),
+    }
+
+    let bad_enable = synthetic_blob(&[(9, [0xff, 0x07, 0x00])]);
+    let err = KeyTable::parse(&bad_enable).unwrap_err();
+    match &err {
+        KeyTableError::InvalidTurboEnable { key, value } => {
+            assert_eq!(key.index(), 9);
+            assert_eq!(*value, 7);
+        }
+        other => panic!("应为 InvalidTurboEnable,得到 {other:?}"),
+    }
 }
