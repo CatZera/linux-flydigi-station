@@ -31,14 +31,14 @@
 | A4 | SDL2/SDL3 游戏只见虚拟手柄(无双重输入) | 重启 Steam 后设备列表/游戏内 | — | — | 待验证 | [工单 08](#sec-08) |
 | A5 | `--no-hide` 调试路径与默认自愈 | `lfd-stationd --no-hide` → 重启 Steam;再 `systemctl --user restart lfd-stationd` | — | — | 待验证 | [工单 08](#sec-08) |
 | A6 | 2.4G 底座发现与中继(与有线同 VID:PID `04b4:2412`、产品字符串不同,识别不靠名字) | 底座插入;中继工作;`lfd-stationctl info` 连接=0 | — | — | 待验证 | [工单 01/02](#sec-relay) |
-| R1 | 基本输入逐项正确:按键/hat/摇杆/线性扳机/Home(vendor 流 byte 8 bit 3 → DS PS 键) | `evtest` 虚拟 Edge 节点;Steam | — | — | 待验证 | [工单 03](#sec-relay) |
+| R1 | 基本输入逐项正确:按键/hat/摇杆/线性扳机/Home(vendor 流 byte 8 bit 3 → DS PS 键) | `evtest` 虚拟 Edge 节点;Steam | 有线 | 6.8.3.6 | ◐ 大部分验证:Steam "testing device input" 按键识别✓、摇杆方向✓(R8 翻转后)、卡顿消失✓;hat/Home/扳机细项与 evtest 逐项待补 | [工单 03](#sec-relay) |
 | R2 | 陀螺仪可用:Steam gyro-to-mouse 光标跟随;DS 原生六轴游戏内可用(spec 故事 8) | Steam 控制器设置开 gyro-to-mouse 转动手柄 | 有线 | 6.8.3.6 | ◐ 部分验证:evdev 侧活六轴(2 秒 155 个 ABS);Steam gyro-to-mouse 待人工 | [工单 04](#sec-04) |
 | R3 | 静止读数参考:平放脸朝上 accel ≈(0, +0.12, +1) g、gyro ≈ 0;若有常值偏移优先怀疑 blob 服务链 | Steam 运动传感器读数/游戏内观测 | 有线 | 6.8.3.6 | ✅ 已验证:平放重力轴 ≈8130(DS 8192/g ≈ 0.99g),水平两轴 ±1 LSB 抖动,gyro ≈ 0 | [工单 04](#sec-04) |
 | R4 | roll 符号裁决(默认 −1;文档间矛盾,游戏内翻转 `ImuConfig::roll_sign` 对照) | 支持陀螺仪的游戏内翻转对照 | — | — | 待验证 | [工单 04](#sec-04) |
 | R5 | 背键 M1–M4 → Edge P1–P4:evtest 四键独立可辨、Steam 绑定生效、物理序 bits 3,5,4,2 对齐(笔记 08 #2) | `evtest` + Steam P1–P4 绑定;CLI 单键测试 | — | — | 待验证 | [工单 05](#sec-relay) |
 | R6 | 震动转发:真机双马达按强度震动、Steam 停止报文后无残留 | 游戏内震动/退出震动场景 | — | — | 待验证 | [`05 0F` 行](#cmd-table) |
 | R7 | IMU 推流门控(笔记 08 开放问题"IMU 是否无条件推流"的实机裁决):config blob byte 137(motion mapType)≠ 0 才推 IMU | 改 byte137 前后对比原始 vendor 流 | 有线 | 6.8.3.6 | ✅ 已验证:出厂档 byte137=0 → IMU 区全零;写 1 后 accel Z=799≈1g(792.2 LSB/g),流维持 ~500 Hz | [工单 04](#sec-04) |
-| R8 | 摇杆左右归属(笔记 08 #3 的实机裁决):vendor 17/19=左、21/22=右(macOS §9 布局) | Steam testing device input 左右互反 → 翻转解码 | 有线 | 6.8.3.6 | ✅ 已验证:首跑左右反,翻转后待用户复测;PROTOCOL.md 底座口径(17/19=右)疑误记或底座/有线差异 | [中继详节](#sec-relay) |
+| R8 | 摇杆左右归属(笔记 08 #3 的实机裁决):vendor 17/19=左、21/22=右(macOS §9 布局) | Steam testing device input 左右互反 → 翻转解码 | 有线 | 6.8.3.6 | ✅ 已验证:首跑左右反 → 翻转 → 用户复测确认方向正确;PROTOCOL.md 底座口径(17/19=右)疑误记或底座/有线差异 | [中继详节](#sec-relay) |
 | <a id="acc2"></a>C1 | `lfd-stationctl info` 字段全对:DeviceType 84/MAC/固件/电量 0–5 级(6=充电)/CPU/连接类型/传感器(spec 验收 2) | `lfd-stationctl info`(有线时连接=1) | 有线 | 6.8.3.6 | ✅ 已验证:Apex 4(84)/MAC 8a:83:91:54/6.8.3.6/电量 4 级/ch573(2)/有线=1/传感器 2 | [`05 EC` 行](#cmd-table) |
 | C2 | 震动测试:双马达按强度、`00 00` 确为停震、12 字节零填充形态、Steam 关闭后无残留 | `lfd-stationctl rumble <左> <右>` | 有线 | 6.8.3.6 | ✅ 已验证:200/40 与 40/200 两轮,左右强弱正确换边、0.5s 后干净停止(用户体感确认) | [`05 0F` 行](#cmd-table) |
 | C3 | 睡眠时间:读/写方向(读 03/写 02)、值在 byte 5 且单位为分钟、设置后手柄按新时间休眠 | `lfd-stationctl sleep`;`lfd-stationctl sleep <分钟>` 后等待观测 | — | — | 待验证 | [`05 F2` 行](#cmd-table) |
@@ -274,3 +274,6 @@ wire 命令,字节级行为全部由接缝测试覆盖(金样本按笔记 06 §2
 - 灯效/震动用户确认(2026-10-21):红→绿→彩虹顺序演示 + 左右强弱换边震动,全部符合;当前灯效=绿色常亮(未 save)。by lfd-stationd 验收会话
 
 - 2026-10-22 追加:C11 前半裁决(不保存断电回退,出厂=不亮);摇杆归属翻转(R8,实现已修,提交 3 文件);L3 首循环通过(EIO→6 秒重接);中继输出平滑性实测:间隔中位 0ms、最大 2.4ms、548 报/s——用户报的"卡"与中继无关,疑 Steam 抓残留节点(3 个旧 input 节点),重启 Steam 复测。by lfd-stationd 验收会话
+
+- 2026-10-22 用户复测:摇杆方向正确(R8 修复生效)、Steam testing device input 按键识别正常、卡顿消失(证实卡顿=Steam 抓残留节点,重启即解)。by 用户
+- 文档矛盾又一例(mac protocol.md 内部):ForceAdapt 锁模式 params 第二字节,live 参数串写 255、自家菜单实测 blob 为 250(0xfa)——codec 取实测字节 250,金样本钉死。by lfd-station 主会话

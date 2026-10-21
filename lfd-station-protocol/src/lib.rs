@@ -10,5 +10,6 @@ pub mod calibration;
 pub mod command;
 pub mod discovery;
 pub mod dualsense;
+pub mod forceadapt;
 pub mod led;
 pub mod vendor_input;
