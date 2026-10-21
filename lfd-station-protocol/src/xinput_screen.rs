@@ -183,6 +183,10 @@ impl ScreenReply {
 /// screen 应答,固件以 D2 应答 EndAll 的 quirk 也要求解析器对 cmd
 /// 字节宽容(调用方按语义对齐)。
 pub fn parse_screen_reply(report: &[u8]) -> Option<ScreenReply> {
+    // 读到 r[20](含)需要 21 字节;短于此的缓冲一概 None,不索引。
+    if report.len() < 21 {
+        return None;
+    }
     let tag = report.get(VENDOR_PAYLOAD_OFFSET..VENDOR_PAYLOAD_OFFSET + 2)?;
     if tag != [0x5A, 0xA5] {
         return None;

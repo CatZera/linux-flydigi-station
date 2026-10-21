@@ -243,3 +243,42 @@ fn ret_constants_match_sources_verbatim() {
     assert_eq!(RET_OK, 0);
     assert_eq!(RET_RESEND, 1);
 }
+
+// ---------------------------------------------------------------------------
+// 拒绝路径:不是 screen 应答的输入一概返回 None,不得 panic。上传期间
+// 通道上同时跑着普通命令应答(r[14]==0xA5,无 5A 前缀)与普通输入报文,
+// 解析器要把它们让开。
+// ---------------------------------------------------------------------------
+
+/// 普通命令应答(r[14]==0xA5、r[15]=cmd,§2)不是 screen 帧:5A 前缀
+/// 缺席,必须返回 None。样例是设备信息命令的回显(0x10,§3)。
+#[test]
+fn plain_command_reply_is_ignored_not_parsed() {
+    let mut report = [0u8; 64];
+    report[14] = 0xA5;
+    report[15] = 0x10; // cmd 回显占住了 A5 的位置——无 5A 前缀
+    assert_eq!(parse_screen_reply(&report), None);
+}
+
+/// 普通游戏输入报文(r[14] 起*v不是* vendor payload)与 5A 后不跟 A5
+/// 的帧都不是 screen 应答。
+#[test]
+fn plain_input_and_broken_tag_are_ignored() {
+    assert_eq!(parse_screen_reply(&[0u8; 64]), None, "全零普通输入报文");
+    let mut half_tag = [0u8; 64];
+    half_tag[14] = 0x5A;
+    half_tag[15] = 0x00; // 5A 后不跟 A5
+    assert_eq!(parse_screen_reply(&half_tag), None);
+}
+
+/// 短于 r[20] 的缓冲(截断的 URB、空片)一概 None,不 panic。
+#[test]
+fn short_buffers_are_rejected_without_panic() {
+    assert_eq!(parse_screen_reply(&[]), None);
+    // 只有标签对、缺 r[19..20]:够不到字段就拒绝
+    let mut tag_only = [0u8; 19];
+    tag_only[14] = 0x5A;
+    tag_only[15] = 0xA5;
+    assert_eq!(parse_screen_reply(&tag_only), None);
+    assert_eq!(parse_screen_reply(&tag_only[..14]), None);
+}
