@@ -64,7 +64,7 @@ pub trait CommandTransport {
 ///   (start 帧必须是写族命令 `05 EA`/`05 E7` 起头的零尾帧,data 帧
 ///   byte 12 必须是 A0 标记)——校验与应答等待共用同一条族判据,
 ///   不在这里复述一份宽松的帧形状。
-fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
+pub(crate) fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
     let valid = command[0] == CMD_REPORT_ID
         && match command.len() {
             COMMAND_FRAME_LEN => true,
@@ -82,6 +82,17 @@ fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
         ));
     }
     Ok(command[1])
+}
+
+/// 命令的应答判别(CLI 直连与守护进程共享句柄两条传输共用,只有这一份):
+/// 分块写序列帧按**写应答族** `{234,231,51}` 匹配,其余命令按字面回显
+/// 匹配;普通输入帧恒不匹配。
+pub(crate) fn reply_matches(command: &[u8], frame: &[u8]) -> bool {
+    match command_echo(frame) {
+        Some(echo) if expects_write_ack(command) => is_write_ack_echo(echo),
+        Some(echo) => echo == command[1],
+        None => false,
+    }
 }
 
 /// 内存假实现:记录写出的命令帧,按序回放注入的应答。
@@ -270,21 +281,12 @@ fn pump_frames(mut reader: Box<dyn crate::hid::HidDevice>, frames_tx: mpsc::Send
 
 impl CommandTransport for HidrawTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
-        // 分块写事务(start 05 EA/E7 与 data 05 22/05 33)的 ack 回显落
-        // 在写应答族 {234,231,51} 内而不一定是自己的命令 id(LED 实测
-        // ack 全部回 231;config 实测 acks r[15]∈{234,231,51},笔记
-        // 06 §4),按族等;其余命令按字面回显等。判据归一在协议侧
-        // expects_write_ack,与出帧校验共用,不从帧形状重新推导。
-        let write_family = expects_write_ack(command);
+        // 应答判据(写族按族、其余按字面回显)归一在 reply_matches,
+        // 与守护进程共享句柄传输共用同一份,不从帧形状重新推导。
         let cmd = self.write_command(command)?;
-        self.wait_for_reply(
-            &format!("命令 {cmd:#04x}"),
-            move |frame| match command_echo(frame) {
-                Some(echo) if write_family => is_write_ack_echo(echo),
-                Some(echo) => echo == cmd,
-                None => false,
-            },
-        )
+        self.wait_for_reply(&format!("命令 {cmd:#04x}"), |frame| {
+            reply_matches(command, frame)
+        })
     }
 
     fn send(&mut self, command: &[u8]) -> io::Result<()> {
