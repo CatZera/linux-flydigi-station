@@ -39,6 +39,7 @@
 | R6 | 震动转发:真机双马达按强度震动、Steam 停止报文后无残留 | 游戏内震动/退出震动场景 | — | — | 待验证 | [`05 0F` 行](#cmd-table) |
 | R7 | IMU 推流门控(笔记 08 开放问题"IMU 是否无条件推流"的实机裁决):config blob byte 137(motion mapType)≠ 0 才推 IMU | 改 byte137 前后对比原始 vendor 流 | 有线 | 6.8.3.6 | ✅ 已验证:出厂档 byte137=0 → IMU 区全零;写 1 后 accel Z=799≈1g(792.2 LSB/g),流维持 ~500 Hz | [工单 04](#sec-04) |
 | R8 | 摇杆左右归属(笔记 08 #3 的实机裁决):vendor 17/19=左、21/22=右(macOS §9 布局) | Steam testing device input 左右互反 → 翻转解码 | 有线 | 6.8.3.6 | ✅ 已验证:首跑左右反 → 翻转 → 用户复测确认方向正确;PROTOCOL.md 底座口径(17/19=右)疑误记或底座/有线差异 | [中继详节](#sec-relay) |
+| R9 | 面键布局裁决(笔记 08 开放问题:byte 9/10 位布局仅 macOS 单源):A→SOUTH(下)、B→EAST(右)、X→WEST(左)、Y→NORTH(上),与 Xbox 印刷位置一一对应 | evtest 逐键按下 | 有线 | 6.8.3.6 | ✅ 已验证:四键位置映射正确(实现取 macOS 布局为真);早前"B 触发 next"系 ○(右位)的正常 UI 行为,非错位 | [中继详节](#sec-relay) |
 | <a id="acc2"></a>C1 | `lfd-stationctl info` 字段全对:DeviceType 84/MAC/固件/电量 0–5 级(6=充电)/CPU/连接类型/传感器(spec 验收 2) | `lfd-stationctl info`(有线时连接=1) | 有线 | 6.8.3.6 | ✅ 已验证:Apex 4(84)/MAC 8a:83:91:54/6.8.3.6/电量 4 级/ch573(2)/有线=1/传感器 2 | [`05 EC` 行](#cmd-table) |
 | C2 | 震动测试:双马达按强度、`00 00` 确为停震、12 字节零填充形态、Steam 关闭后无残留 | `lfd-stationctl rumble <左> <右>` | 有线 | 6.8.3.6 | ✅ 已验证:200/40 与 40/200 两轮,左右强弱正确换边、0.5s 后干净停止(用户体感确认) | [`05 0F` 行](#cmd-table) |
 | C3 | 睡眠时间:读/写方向(读 03/写 02)、值在 byte 5 且单位为分钟、设置后手柄按新时间休眠 | `lfd-stationctl sleep`;`lfd-stationctl sleep <分钟>` 后等待观测 | — | — | 待验证 | [`05 F2` 行](#cmd-table) |
@@ -281,3 +282,5 @@ wire 命令,字节级行为全部由接缝测试覆盖(金样本按笔记 06 §2
 
 - 2026-10-22 用户复测:摇杆方向正确(R8 修复生效)、Steam testing device input 按键识别正常、卡顿消失(证实卡顿=Steam 抓残留节点,重启即解)。by 用户
 - 文档矛盾又一例(mac protocol.md 内部):ForceAdapt 锁模式 params 第二字节,live 参数串写 255、自家菜单实测 blob 为 250(0xfa)——codec 取实测字节 250,金样本钉死。by lfd-station 主会话
+
+- 2026-10-22 面键裁决(R9):A/B/X/Y → SOUTH/EAST/WEST/NORTH,位置正确。by 用户 evtest + lfd-station 会话
