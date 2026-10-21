@@ -63,3 +63,10 @@ offset  size  field          说明
 (restore 与 `--factory` 基线回写共用)。restore 写回按头内长度
 取数;若 config 长度与设备当前 blob 不一致(v3.0/v3.1 布局冲突),
 restore 硬拒绝写入,`--yes` 不放行。
+
+## `cmp` 忽略清单(2026-10-21 实机补充)
+
+对同一状态先后导出的两份 dump 做整文件 `cmp` 时,**offset 18..26
+(dumped_at,unix 秒 u64)必然不同**——这是元数据而非配置内容。
+字节级一致性以 offset 30 起的 config blob(790/840B)与其后 LED blob
+(500B)为准(验收 4 / verified.md C6、C7 即按此口径)。

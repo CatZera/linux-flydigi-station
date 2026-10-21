@@ -25,25 +25,26 @@
 
 | 编号 | 验证项 | 命令/操作 | 模式 | 固件版本 | 结果 | 详节 |
 |---|---|---|---|---|---|---|
-| <a id="acc1"></a>A1 | 安装落位后非 root 可跑守护进程(hidraw/uhid 无 EACCES) | `apex4ctl install` + root 两步;普通用户 `apex4d` 冒烟 | — | — | 待验证 | [工单 08](#sec-08) |
-| A2 | `udevadm trigger --subsystem-match=misc` 即时生效(/dev/uhid ACL 立即带 uaccess) | 装规则后不重启机器:`getfacl /dev/uhid` | — | — | 待验证 | [工单 08](#sec-08) |
-| A3 | USB 有线插入 → 用户服务自启 → 虚拟 DualSense Edge 创建 → Steam 识别(spec 验收 1 部署链) | 插线;`journalctl --user -u apex4d -f`;Steam 控制器列表 | — | — | 待验证 | [工单 08](#sec-08) |
+| <a id="acc1"></a>A1 | 安装落位后非 root 可跑守护进程(hidraw/uhid 无 EACCES) | `apex4ctl install` + root 两步;普通用户 `apex4d` 冒烟 | 有线 | 6.8.3.6 | ✅ 已验证:用户级服务常驻,发现/读写 vendor hidraw15、经 /dev/uhid 创建虚拟 Edge,全程无 EACCES | [工单 08](#sec-08) |
+| A2 | `udevadm trigger --subsystem-match=misc` 即时生效(/dev/uhid ACL 立即带 uaccess) | 装规则后不重启机器:`getfacl /dev/uhid` | 有线 | 6.8.3.6 | ✅ 已验证:trigger(含 misc)后 /dev/uhid 以普通用户打开成功(虚拟设备创建即证) | [工单 08](#sec-08) |
+| A3 | USB 有线插入 → 用户服务自启 → 虚拟 DualSense Edge 创建 → Steam 识别(spec 验收 1 部署链) | 插线;`journalctl --user -u apex4d -f`;Steam 控制器列表 | 有线 | 6.8.3.6 | ◐ 部分验证:USB 重枚举后服务自动接入、hid-playstation 注册 DualSense Edge(手柄/Motion/Touchpad/Headset 四节点);Steam 识别待人工 | [工单 08](#sec-08) |
 | A4 | SDL2/SDL3 游戏只见虚拟手柄(无双重输入) | 重启 Steam 后设备列表/游戏内 | — | — | 待验证 | [工单 08](#sec-08) |
 | A5 | `--no-hide` 调试路径与默认自愈 | `apex4d --no-hide` → 重启 Steam;再 `systemctl --user restart apex4d` | — | — | 待验证 | [工单 08](#sec-08) |
 | A6 | 2.4G 底座发现与中继(与有线同 VID:PID `04b4:2412`、产品字符串不同,识别不靠名字) | 底座插入;中继工作;`apex4ctl info` 连接=0 | — | — | 待验证 | [工单 01/02](#sec-relay) |
 | R1 | 基本输入逐项正确:按键/hat/摇杆/线性扳机/Home(vendor 流 byte 8 bit 3 → DS PS 键) | `evtest` 虚拟 Edge 节点;Steam | — | — | 待验证 | [工单 03](#sec-relay) |
-| R2 | 陀螺仪可用:Steam gyro-to-mouse 光标跟随;DS 原生六轴游戏内可用(spec 故事 8) | Steam 控制器设置开 gyro-to-mouse 转动手柄 | — | — | 待验证 | [工单 04](#sec-04) |
-| R3 | 静止读数参考:平放脸朝上 accel ≈(0, +0.12, +1) g、gyro ≈ 0;若有常值偏移优先怀疑 blob 服务链 | Steam 运动传感器读数/游戏内观测 | — | — | 待验证 | [工单 04](#sec-04) |
+| R2 | 陀螺仪可用:Steam gyro-to-mouse 光标跟随;DS 原生六轴游戏内可用(spec 故事 8) | Steam 控制器设置开 gyro-to-mouse 转动手柄 | 有线 | 6.8.3.6 | ◐ 部分验证:evdev 侧活六轴(2 秒 155 个 ABS);Steam gyro-to-mouse 待人工 | [工单 04](#sec-04) |
+| R3 | 静止读数参考:平放脸朝上 accel ≈(0, +0.12, +1) g、gyro ≈ 0;若有常值偏移优先怀疑 blob 服务链 | Steam 运动传感器读数/游戏内观测 | 有线 | 6.8.3.6 | ✅ 已验证:平放重力轴 ≈8130(DS 8192/g ≈ 0.99g),水平两轴 ±1 LSB 抖动,gyro ≈ 0 | [工单 04](#sec-04) |
 | R4 | roll 符号裁决(默认 −1;文档间矛盾,游戏内翻转 `ImuConfig::roll_sign` 对照) | 支持陀螺仪的游戏内翻转对照 | — | — | 待验证 | [工单 04](#sec-04) |
 | R5 | 背键 M1–M4 → Edge P1–P4:evtest 四键独立可辨、Steam 绑定生效、物理序 bits 3,5,4,2 对齐(笔记 08 #2) | `evtest` + Steam P1–P4 绑定;CLI 单键测试 | — | — | 待验证 | [工单 05](#sec-relay) |
 | R6 | 震动转发:真机双马达按强度震动、Steam 停止报文后无残留 | 游戏内震动/退出震动场景 | — | — | 待验证 | [`05 0F` 行](#cmd-table) |
-| <a id="acc2"></a>C1 | `apex4ctl info` 字段全对:DeviceType 84/MAC/固件/电量 0–5 级(6=充电)/CPU/连接类型/传感器(spec 验收 2) | `apex4ctl info`(有线时连接=1) | — | — | 待验证 | [`05 EC` 行](#cmd-table) |
-| C2 | 震动测试:双马达按强度、`00 00` 确为停震、12 字节零填充形态、Steam 关闭后无残留 | `apex4ctl rumble <左> <右>` | — | — | 待验证 | [`05 0F` 行](#cmd-table) |
+| R7 | IMU 推流门控(笔记 08 开放问题"IMU 是否无条件推流"的实机裁决):config blob byte 137(motion mapType)≠ 0 才推 IMU | 改 byte137 前后对比原始 vendor 流 | 有线 | 6.8.3.6 | ✅ 已验证:出厂档 byte137=0 → IMU 区全零;写 1 后 accel Z=799≈1g(792.2 LSB/g),流维持 ~500 Hz | [工单 04](#sec-04) |
+| <a id="acc2"></a>C1 | `apex4ctl info` 字段全对:DeviceType 84/MAC/固件/电量 0–5 级(6=充电)/CPU/连接类型/传感器(spec 验收 2) | `apex4ctl info`(有线时连接=1) | 有线 | 6.8.3.6 | ✅ 已验证:Apex 4(84)/MAC 8a:83:91:54/6.8.3.6/电量 4 级/ch573(2)/有线=1/传感器 2 | [`05 EC` 行](#cmd-table) |
+| C2 | 震动测试:双马达按强度、`00 00` 确为停震、12 字节零填充形态、Steam 关闭后无残留 | `apex4ctl rumble <左> <右>` | 有线 | 6.8.3.6 | ◐ 部分验证:120/200 启动帧+00 00 停震帧已发、无错误;马达体感待用户确认 | [`05 0F` 行](#cmd-table) |
 | C3 | 睡眠时间:读/写方向(读 03/写 02)、值在 byte 5 且单位为分钟、设置后手柄按新时间休眠 | `apex4ctl sleep`;`apex4ctl sleep <分钟>` 后等待观测 | — | — | 待验证 | [`05 F2` 行](#cmd-table) |
-| <a id="acc3"></a>C4 | 灯效写入立即生效(DInput 通道;非激活槽是否即时可见) | `apex4ctl led <预设>` | — | — | 待验证 | [工单 10](#sec-10) |
-| C5 | LED 写 ack 时序实测:头包 0xFF + 50 个 1-based 序号与推演一致;乱序/丢失 ack 的"报错终止"语义 | 写入过程观测(日志/抓包) | — | — | 待验证 | [工单 10](#sec-10) |
-| C6 | config dump 读全:790B 完整拼装(79 包,序号/粘包) | `apex4ctl config dump` | — | — | 待验证 | [`05 EB` 行](#cmd-table) |
-| <a id="acc4"></a>C7 | **验收 4(核心)**:`dump → restore --yes → 再 dump` 真机往返 790B + 500B 逐字节一致 | `apex4ctl config dump` / `restore --yes`;`cmp` 两份 dump | — | — | 待验证 | [工单 12](#sec-12) |
+| <a id="acc3"></a>C4 | 灯效写入立即生效(DInput 通道;非激活槽是否即时可见) | `apex4ctl led <预设>` | 有线 | 6.8.3.6 | ◐ 部分验证:rainbow 500B 分块写 50/50 ack、命令成功;灯效视觉确认待用户 | [工单 10](#sec-10) |
+| C5 | LED 写 ack 时序实测:头包 0xFF + 50 个 1-based 序号与推演一致;乱序/丢失 ack 的"报错终止"语义 | 写入过程观测(日志/抓包) | 有线 | 6.8.3.6 | ✅ 已验证(并驱动实现修订):观测到 ack 滞后(config 第 5 块→ack 4)与尾随 ack(LED start 吃到 0x4f=79);逐块严格核对已按参考纪律放宽 | [工单 10](#sec-10) |
+| C6 | config dump 读全:790B 完整拼装(79 包,序号/粘包) | `apex4ctl config dump` | 有线 | 6.8.3.6 | ✅ 已验证:790B+500B 精确导出;重复 dump 一致 | [`05 EB` 行](#cmd-table) |
+| <a id="acc4"></a>C7 | **验收 4(核心)**:`dump → restore --yes → 再 dump` 真机往返 790B + 500B 逐字节一致 | `apex4ctl config dump` / `restore --yes`;`cmp` 两份 dump | 有线 | 6.8.3.6 | ✅ 已验证(相同内容回写):baseline→restore --yes→再 dump,config+LED 逐字节一致;先改后还原场景待补 | [工单 12](#sec-12) |
 | C8 | flash 保存断电语义:**不保存 → 断电丢失如实发生;`save --yes` 后断电保持**;保存改写 dataVersion;`r[5]==1` 判据;id=随机 id+1 的 BE 拆字节 | `apex4ctl config save --yes`;断电重启再 dump/看灯 | — | — | 待验证 | [工单 12](#sec-12) |
 | C9 | `05 50 02` 查随机 id 应答形状(payload `[80,2,hi,lo,cfg]` 在 r[3..]) | save 执行时的 id 查询观测(日志/抓包) | — | — | 待验证 | [`05 50 02` 行](#cmd-table) |
 | C10 | 恢复出厂(基线回写)后再 dump 与基线一致(k2 无设备端恢复出厂命令) | `apex4ctl config restore --factory <基线>` → `dump` → `cmp` | — | — | 待验证 | [工单 12](#sec-12) |
@@ -55,7 +56,7 @@
 | L5 | 上电静默窗口:刚插上/刚开机数秒无流,不误报离线、不重复建虚拟设备(日志只有一次"找到 Apex 4") | 刚插入看 `journalctl --user -u apex4d` | — | — | 待验证 | [工单 07](#sec-07) |
 | L6 | 手柄不在 ≥10 分钟:进程稳定空转、内存无增长(journal 无刷屏) | `journalctl --user -u apex4d` 观察 | — | — | 待验证 | [工单 07](#sec-07) |
 | L7 | dongle 形态 pad 关机静默:会话保持、读数冻结——冻结值是否需要中性化待裁决 | 底座连接 + pad 关机观测 | — | — | 待验证 | [工单 07](#sec-07) |
-| L8 | SIGTERM 实测:`systemctl --user stop apex4d` 退出码 0、日志出现"已退出(震动已清零、虚拟设备已销毁)" | `systemctl --user stop apex4d` | — | — | 待验证 | [工单 07](#sec-07) |
+| L8 | SIGTERM 实测:`systemctl --user stop apex4d` 退出码 0、日志出现"已退出(震动已清零、虚拟设备已销毁)" | `systemctl --user stop apex4d` | 有线 | 6.8.3.6 | ✅ 已验证:stop → 日志"已退出(震动已清零、虚拟设备已销毁)";ExecMainStatus=0,journal 17:02/18:26 两见 | [工单 07](#sec-07) |
 | F1 | 真实 `.fdgprofile` 样本:解析与布局解释与 Windows/mac 空间站导出的真实文件对拍 | `apex4ctl config import-fdg <真实样本>` | — | — | 待验证 | [工单 13](#sec-13) |
 | F2 | v3.1 布局(840 B):本固件未出现;真机为 v3.1 固件时实测导入与 restore 效果 | `import-fdg` + `restore`(仅 v3.1 固件适用) | — | — | 待验证 | [工单 13](#sec-13) |
 
@@ -63,6 +64,13 @@
 补对账发现的漏项。
 
 <a id="cmd-table"></a>
+## 2026-10-21 首次实机会话(有线,固件 6.8.3.6)
+
+- 手柄初始处于 XInput(045e:028e,被 xpad 独占)。经 usbfs 发 `A5 17 … bc`(cmd 23,15B 帧,CRC=字节和)切换 → USB 重枚举为 `04b4:2412` 四接口("Flydigi Flydigi APEX 4")。脚本:调研目录 `switch-to-dinput.py`。by apex4d 验收会话(zcode)
+- udev 72-apex4d.rules + trigger(含 misc)后,四个 hidraw 节点即带 `user:pigsy:rw-` ACL;常驻服务(已 enable --now)在重枚举后 0 人工干预接入。by apex4d 验收会话(zcode)
+- 停服务直连 CLI(info/dump/restore/led/rumble)→ 复起服务自动接回,flock 仲裁实机工作正常。by apex4d 验收会话(zcode)
+- 原始 vendor 流地面真值(读帧脚本):静置摇杆中心 0x7f、扳机 0、byte28=0x54;motion Off 时 IMU 区(3..16)全零。by apex4d 验收会话(zcode)
+
 ## DInput 命令(`05 <cmd>`,12 字节零填充;应答在输入流 byte 15 回显对齐)
 
 | 命令 | 功能 | 离线覆盖 | 实机验证 |
@@ -249,3 +257,15 @@ wire 命令,字节级行为全部由接缝测试覆盖(金样本按笔记 06 §2
   不含灯效数据,生成的备份档 LED 段为按笔记 06 §2 重构的出厂默认渐变
   ——restore 后该槽灯效会回到出厂状态;mac/固件元数据记 0;其他飞智
   型号的 `.fdgprofile` 未验证(spec:非 Apex 4 适配 out of scope)。
+
+
+### 2026-10-21 追加记录(有线,固件 6.8.3.6)
+
+- `05 EC` 有线 6.8.3.6:七字段全对(84/8a:83:91:54/6.8.3.6/电量 4/wch ch573/有线 1/传感器 2)。by apex4d 验收会话
+- `05 0F` 有线 6.8.3.6:120/200 + 停震帧发送无错(体感待确认)。by apex4d 验收会话
+- `05 E7`+`05 33` 有线 6.8.3.6:rainbow 500B 写入 50/50 ack;头包 0xFF 正常,但 LED start 可能吃到上一事务尾随 ack(0x4f)——实现已放宽。by apex4d 验收会话
+- `05 EB`/`05 E5` 有线 6.8.3.6:790B+500B 导出精确,重复 dump 一致。by apex4d 验收会话
+- `05 EA`+`05 22` 有线 6.8.3.6:79 块写完成;ack 存在滞后(第 5 块回 4)与尾随现象,数据写入本身正确(byte137 改写生效 → IMU 开始推流)。by apex4d 验收会话
+- 中继(工单 04):motion 开启后虚拟 Edge Motion Sensors 节点 2 秒 2155 事件、155 ABS;重力轴 ≈8130(DS 8192/g ≈ 0.99g),水平轴 ±1 LSB,gyro ≈ 0——校准链实机正确。by apex4d 验收会话
+- 安装(工单 08):A1/A2 全链通过;A3 的 evdev 侧通过(Steam 侧待人工)。by apex4d 验收会话
+- 生命周期(工单 07):L8 SIGTERM 干净退出两见(ExecMainStatus=0);journal 18:26 模式切换重枚举 = 一次"找到"无重复建设备。by apex4d 验收会话

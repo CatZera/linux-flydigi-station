@@ -21,18 +21,18 @@
 
 ## 准备(验收 0)
 
-- [ ] 构建与安装:`cargo install --path apex4d --path apex4ctl`
+- [x] 构建与安装:`cargo install --path apex4d --path apex4ctl`
       (或 `cargo build --release` 后自行放置两个二进制),然后
       `apex4ctl install`,按输出执行 root 两步(fish 命令在输出里,
       亦见 [README](../README.md) 安装节)
-- [ ] 服务在跑:`systemctl --user status apex4d` 显示 active(running),
+- [x] 服务在跑:`systemctl --user status apex4d` 显示 active(running),
       journal 有"等待 Flydigi Apex 4"字样
-- [ ] `getfacl /dev/uhid` 显示当前用户有 ACL(uaccess 已命中;装完
+- [x] `getfacl /dev/uhid` 显示当前用户有 ACL(uaccess 已命中;装完
       规则不重启机器即生效)([A2](verified.md#master))
-- [ ] 排障工具就位:`sudo pacman -S evtest`(evtest;Arch)
-- [ ] 记录固件版本:插上手柄后 `apex4ctl info` 抄下固件版本,回填
+- [x] 排障工具就位:`sudo pacman -S evtest`(evtest;Arch)
+- [x] 记录固件版本:插上手柄后 `apex4ctl info` 抄下固件版本,回填
       verified.md 总览表的"固件版本"列(所有行共用)
-- [ ] **出厂基线**:在对设备做任何 led/config 写入**之前**,
+- [x] **出厂基线**:在对设备做任何 led/config 写入**之前**,
       `apex4ctl config dump 0 ~/apex4-factory-baseline.ap4dump`
       留作恢复出厂的基线(验收 4 的 `--factory` 依赖它)
 
@@ -65,11 +65,11 @@
 对应 spec 验收 2;待验行 [C1](verified.md#acc2)。先
 `systemctl --user stop apex4d`。
 
-- [ ] `apex4ctl info` 输出七项字段且语义正确:设备类型 = Apex 4 (84)、
+- [x] `apex4ctl info` 输出七项字段且语义正确:设备类型 = Apex 4 (84)、
       MAC、固件版本(6.8.x)、电量 n/5 **等级**(充电中时不显示
       百分比)、CPU = wch ch573 (2)、连接类型 = **有线 (1)**、
       传感器类型(C1)
-- [ ] 字段与实际核对:有线时连接=1;(若做了底座)底座时连接=0(C1、A6)
+- [x] 字段与实际核对:有线时连接=1;(若做了底座)底座时连接=0(C1、A6)
 - [ ] 异常路径:拔掉手柄跑 `apex4ctl info`,得到一句话退出
       (无堆栈、无重试);跑第二个 `apex4ctl` 与服务并存时提示
       "设备由 apex4d 持有"一句话退出(仲裁行为)
