@@ -4,10 +4,14 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] socket 起停随守护进程生命周期;路径退化 /tmp/lfd-station-<uid>.sock
 - [ ] status 两态金样本(有设备/无设备);v1 版本字段
 - [ ] led/rumble 命令帧字节经假设备会话断言;命令期间中继输入丢弃有测试
 - [ ] info 缓存 60s/插拔刷新;报文率计数
 - [ ] 三关全绿
+
+## Comments
+
+- 2026-10-22:两段实现合入 6e7d72b(375 测试);协议 v1 见 socket 报告——status/info/led/rumble,一行 JSON;字段只增不删。
