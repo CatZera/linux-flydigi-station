@@ -4,13 +4,17 @@
 //! [`transport::FakeTransport`] 的记录样本应答,真实传输由
 //! [`transport`] 的 hidraw 实现承担(spec Testing Decisions #3)。
 
-pub mod blob_write;
 pub mod config;
 pub mod fdgprofile;
 pub mod forceadapt;
 pub mod info;
 pub mod install;
 pub mod led;
-pub mod rumble;
 pub mod sleep;
-pub mod transport;
+
+// 传输层/分块写/震动执行自 M4-3 起归 lfd-stationd(CLI 与守护进程共用:
+// 守护进程 socket 命令走同一 CommandTransport 协议)。这里按原路径
+// 再导出,既有调用方与测试不迁移。
+pub use lfd_stationd::blob_write;
+pub use lfd_stationd::rumble;
+pub use lfd_stationd::transport;

@@ -10,7 +10,9 @@ use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 
 use lfd_stationd::hid::{HidDevice, HidrawNode, HidrawSource};
+use lfd_stationd::ipc::DeviceSlot;
 use lfd_stationd::lifecycle::{LifecycleEvent, Session, Supervisor};
+use lfd_stationd::status::DaemonStatus;
 use lfd_stationd::uhid::{UhidBackend, UhidDevice, UhidEvent, VirtualDeviceParams};
 
 mod common;
@@ -202,6 +204,35 @@ impl HidrawSource for ScriptedSource {
     }
 }
 
+/// 记录观测调用的假状态核(设备会话/计数走 trait 的注入侧)。
+#[derive(Default, Clone)]
+struct RecordingStatus {
+    events: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl RecordingStatus {
+    fn events(&self) -> Vec<String> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    }
+}
+
+impl DaemonStatus for RecordingStatus {
+    fn session_attached(&self) {
+        self.events.lock().unwrap().push("attached");
+    }
+    fn session_detached(&self) {
+        self.events.lock().unwrap().push("detached");
+    }
+    fn input_frame(&self) {
+        self.events.lock().unwrap().push("frame");
+    }
+}
+
 /// 一个测试世界的全部假件。
 struct World {
     timeline: Timeline,
@@ -209,6 +240,8 @@ struct World {
     kernel_events: Arc<Mutex<VecDeque<UhidEvent>>>,
     backend: TimelineBackend,
     source: ScriptedSource,
+    status: RecordingStatus,
+    devices: Arc<DeviceSlot>,
 }
 
 impl World {
@@ -231,7 +264,29 @@ impl World {
             timeline: Arc::clone(&timeline),
             reads,
             kernel_events,
+            status: RecordingStatus::default(),
+            devices: Arc::new(DeviceSlot::new()),
         }
+    }
+
+    /// 按注入接线建监督者(状态核 + 设备登记处)。
+    fn supervisor(&self) -> Supervisor<'_> {
+        Supervisor::new(
+            &self.source,
+            &self.backend,
+            Arc::new(self.status.clone()),
+            Arc::clone(&self.devices),
+        )
+    }
+
+    /// 观测记录(attached/detached/frame)。
+    fn status_events(&self) -> Vec<String> {
+        self.status.events()
+    }
+
+    /// 设备登记处(命令路径从这里取共享句柄)。
+    fn devices(&self) -> Arc<DeviceSlot> {
+        Arc::clone(&self.devices)
     }
 
     /// 当前的 vendor 句柄假件(与 supervisor 将来打开的同一脚本)。
@@ -423,7 +478,7 @@ fn daemon_waits_quietly_with_no_pad_for_a_long_idle() {
     // 手柄不在 ≥10 分钟实况的短时等价:1000 欍空轮询,无创建、无销毁、
     // 无事件、无累积(时间线为空 = 什么都没发生)
     let world = World::new();
-    let mut supervisor = Supervisor::new(&world.source, &world.backend);
+    let mut supervisor = world.supervisor();
 
     for _ in 0..1000 {
         assert_eq!(supervisor.tick(false), None, "空转期间必须安静");
@@ -437,7 +492,7 @@ fn recovers_from_unplug_with_node_renumbering() {
     // 拔插/开关机(节点号漂移)的完整序列:
     // hidraw5 会话 EOF 结束 → 拔掉(安静)→ 以 hidraw7 重枚举 → 新会话
     let world = World::new();
-    let mut supervisor = Supervisor::new(&world.source, &world.backend);
+    let mut supervisor = world.supervisor();
 
     world.source.plug("hidraw5");
     world.push_read(ReadStep::Bytes(input_frame()));
@@ -495,7 +550,7 @@ fn reattaches_when_the_pad_returns_under_the_same_node_name() {
     // 开关机后 hidraw 编号可能复用:同名节点回来也必须重新接入
     //(不重置监听状态的话,"在位未变"会把重枚举吞掉,守护进程僵死)
     let world = World::new();
-    let mut supervisor = Supervisor::new(&world.source, &world.backend);
+    let mut supervisor = world.supervisor();
 
     world.source.plug("hidraw5");
     world.push_read(ReadStep::Eof);
@@ -532,7 +587,7 @@ fn open_failure_after_appear_is_reported_and_retried() {
     // 接入路径的失败(权限/竞态):报告一次 OpenFailed,保持空闲安静,
     // 下一拍重试;恢复后正常接入
     let world = World::new();
-    let mut supervisor = Supervisor::new(&world.source, &world.backend);
+    let mut supervisor = world.supervisor();
 
     world.source.plug("hidraw5");
     world.source.fail_nonblocking.set(true);
@@ -564,7 +619,7 @@ fn virtual_device_failure_is_reported_and_retried() {
     // /dev/uhid 打不开(无权限/模块未装):报告 VirtualDeviceFailed,
     // 不持句柄、不建会话;恢复后正常接入
     let world = World::new();
-    let mut supervisor = Supervisor::new(&world.source, &world.backend);
+    let mut supervisor = world.supervisor();
 
     world.source.plug("hidraw5");
     world.backend.fail_create.set(true);
@@ -593,7 +648,7 @@ fn shutdown_tears_down_the_live_session_and_goes_idle() {
     // SIGTERM 路径:流动中的会话立即拆台(停震 + 销毁),监督者回到
     // 空闲;再次 tick(shutdown) 是空操作
     let world = World::new();
-    let mut supervisor = Supervisor::new(&world.source, &world.backend);
+    let mut supervisor = world.supervisor();
 
     world.source.plug("hidraw5");
     world.push_read(ReadStep::Bytes(input_frame()));
@@ -619,4 +674,80 @@ fn shutdown_tears_down_the_live_session_and_goes_idle() {
     );
     assert!(supervisor.idle());
     assert_eq!(supervisor.tick(true), None, "已空闲的停机是空操作");
+}
+
+// ---------------------------------------------------------------------------
+// M4-3 工单 01:命令分时复用、状态观测接线
+// ---------------------------------------------------------------------------
+
+#[test]
+fn socket_command_holding_the_handle_pauses_relay_ticks_without_ending_the_session() {
+    // 命令路径持有共享句柄(transport 持锁)期间:中继拍整拍跳过,
+    // 到达的输入不被中继(命令期间丢弃的另一半:没被读走也不积压误判),
+    // 会话照常存活;命令结束(锁释放)后中继恢复,输入照常流动。
+    let world = World::new();
+    let mut supervisor = world.supervisor();
+    world.source.plug("hidraw5");
+    world.push_read(ReadStep::Bytes(input_frame()));
+    assert!(matches!(
+        supervisor.tick(false),
+        Some(LifecycleEvent::Attached { .. })
+    ));
+    let shared = world.devices().shared().expect("接入后共享句柄已登记");
+
+    let held = shared.transport(std::time::Duration::from_secs(30));
+    world.push_read(ReadStep::Bytes(input_frame()));
+    assert_eq!(supervisor.tick(false), None, "命令期间跳拍:安静");
+    assert_eq!(world.timeline(), vec!["uhid:create"], "命令期间不中继输入");
+    assert!(!supervisor.idle(), "会话未被命令打断结束");
+    drop(held);
+
+    assert_eq!(supervisor.tick(false), None);
+    assert_eq!(
+        world.timeline(),
+        vec!["uhid:create", "uhid:input", "uhid:input"],
+        "命令结束后积压输入照常中继"
+    );
+}
+
+#[test]
+fn relayed_input_frames_are_counted_into_the_status_sink() {
+    let world = World::new();
+    let mut supervisor = world.supervisor();
+    world.source.plug("hidraw5");
+    world.push_read(ReadStep::Bytes(input_frame()));
+    world.push_read(ReadStep::Bytes(input_frame()));
+    assert!(matches!(
+        supervisor.tick(false),
+        Some(LifecycleEvent::Attached { .. })
+    ));
+    supervisor.tick(false);
+    assert_eq!(
+        world.status_events(),
+        vec!["attached", "frame", "frame"],
+        "接入报告一次,每帧输入各记一笔"
+    );
+}
+
+#[test]
+fn attach_and_detach_notify_the_status_sink_and_the_device_slot() {
+    let world = World::new();
+    let mut supervisor = world.supervisor();
+    world.source.plug("hidraw5");
+    world.push_read(ReadStep::Eof);
+    assert!(matches!(
+        supervisor.tick(false),
+        Some(LifecycleEvent::Attached { .. })
+    ));
+    assert!(world.devices().shared().is_some(), "会话期间句柄在登记处");
+    assert!(matches!(
+        supervisor.tick(false),
+        Some(LifecycleEvent::SessionEnded { error: None })
+    ));
+    assert_eq!(
+        world.status_events(),
+        vec!["attached", "detached"],
+        "会话起止各通知一次(插拔清 info 缓存靠它)"
+    );
+    assert!(world.devices().shared().is_none(), "拆台后句柄从登记处取走");
 }

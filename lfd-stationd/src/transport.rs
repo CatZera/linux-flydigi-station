@@ -1,23 +1,24 @@
-//! CLI 与设备命令通道之间的传输层接缝。
+//! 设备命令通道的传输层接缝(CLI 直连与守护进程共享句柄两条路共用)。
 //!
 //! DInput vendor 命令帧为 `05 <cmd>` + 零填充至 12 字节,应答在输入流
 //! byte 15 命令回显处对齐(PROTOCOL.md 命令通道章节)。本 trait 只约定
 //! "发一条命令帧、收应答字节"的系统边界;全部子命令(info/led/config
 //! 等)面向它编写,测试注入 [`FakeTransport`] 断言写出的命令字节与
-//! 解析后的输出。真实实现 [`HidrawTransport`] 直连 hidraw,并遵守与
-//! 守护进程的属主仲裁(`lfd_stationd::arbitration` 与 docs/arbitration.md)。
+//! 解析后的输出。真实实现 [`HidrawTransport`] 直连 hidraw(CLI 路径),
+//! 并遵守属主仲裁(`crate::arbitration` 与 docs/arbitration.md);
+//! 守护进程对中继句柄的分时复用传输见 ipc 模块的同名适配。
 
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+use crate::arbitration::DeviceClaim;
+use crate::discovery::discover;
+use crate::hid::HidrawSource;
 use lfd_station_protocol::command::{
     CMD_REPORT_ID, COMMAND_FRAME_LEN, PARCEL_FRAME_LEN, command_echo, expects_write_ack,
     is_payload_echo, is_write_ack_echo,
 };
-use lfd_stationd::arbitration::DeviceClaim;
-use lfd_stationd::discovery::discover;
-use lfd_stationd::hid::HidrawSource;
 
 /// 一条 vendor 命令的传输通道。
 pub trait CommandTransport {
@@ -63,7 +64,7 @@ pub trait CommandTransport {
 ///   (start 帧必须是写族命令 `05 EA`/`05 E7` 起头的零尾帧,data 帧
 ///   byte 12 必须是 A0 标记)——校验与应答等待共用同一条族判据,
 ///   不在这里复述一份宽松的帧形状。
-fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
+pub(crate) fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
     let valid = command[0] == CMD_REPORT_ID
         && match command.len() {
             COMMAND_FRAME_LEN => true,
@@ -81,6 +82,17 @@ fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
         ));
     }
     Ok(command[1])
+}
+
+/// 命令的应答判别(CLI 直连与守护进程共享句柄两条传输共用,只有这一份):
+/// 分块写序列帧按**写应答族** `{234,231,51}` 匹配,其余命令按字面回显
+/// 匹配;普通输入帧恒不匹配。
+pub(crate) fn reply_matches(command: &[u8], frame: &[u8]) -> bool {
+    match command_echo(frame) {
+        Some(echo) if expects_write_ack(command) => is_write_ack_echo(echo),
+        Some(echo) => echo == command[1],
+        None => false,
+    }
 }
 
 /// 内存假实现:记录写出的命令帧,按序回放注入的应答。
@@ -183,7 +195,7 @@ impl CommandTransport for FakeTransport {
 /// 一个进程能对设备做命令事务(见 docs/arbitration.md)。
 pub struct HidrawTransport {
     /// 写侧句柄:只写不读。
-    writer: Box<dyn lfd_stationd::hid::HidDevice>,
+    writer: Box<dyn crate::hid::HidDevice>,
     /// 读线程交付的原始帧(阻塞读、逐帧转交)。
     frames_rx: Receiver<Vec<u8>>,
     /// 应答等待期限(默认 2s,参考实现超时)。
@@ -252,10 +264,7 @@ impl HidrawTransport {
 
 /// 读线程主体:阻塞读、逐帧转交;读出错(设备拔出)或接收端关闭
 /// 即退出。线程随传输对象的接收端一同消亡。
-fn pump_frames(
-    mut reader: Box<dyn lfd_stationd::hid::HidDevice>,
-    frames_tx: mpsc::Sender<Vec<u8>>,
-) {
+fn pump_frames(mut reader: Box<dyn crate::hid::HidDevice>, frames_tx: mpsc::Sender<Vec<u8>>) {
     let mut buf = [0u8; READ_BUF_LEN];
     loop {
         match reader.read(&mut buf) {
@@ -272,21 +281,12 @@ fn pump_frames(
 
 impl CommandTransport for HidrawTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
-        // 分块写事务(start 05 EA/E7 与 data 05 22/05 33)的 ack 回显落
-        // 在写应答族 {234,231,51} 内而不一定是自己的命令 id(LED 实测
-        // ack 全部回 231;config 实测 acks r[15]∈{234,231,51},笔记
-        // 06 §4),按族等;其余命令按字面回显等。判据归一在协议侧
-        // expects_write_ack,与出帧校验共用,不从帧形状重新推导。
-        let write_family = expects_write_ack(command);
+        // 应答判据(写族按族、其余按字面回显)归一在 reply_matches,
+        // 与守护进程共享句柄传输共用同一份,不从帧形状重新推导。
         let cmd = self.write_command(command)?;
-        self.wait_for_reply(
-            &format!("命令 {cmd:#04x}"),
-            move |frame| match command_echo(frame) {
-                Some(echo) if write_family => is_write_ack_echo(echo),
-                Some(echo) => echo == cmd,
-                None => false,
-            },
-        )
+        self.wait_for_reply(&format!("命令 {cmd:#04x}"), |frame| {
+            reply_matches(command, frame)
+        })
     }
 
     fn send(&mut self, command: &[u8]) -> io::Result<()> {
