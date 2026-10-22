@@ -7,7 +7,8 @@
 //! 不用与实现相同的方式重算)。
 
 use lfd_station_protocol::profile::{
-    ProfileError, ProfileTitle, TITLE_END, TITLE_LEN, TITLE_MAX_CODE_UNITS, TITLE_OFFSET,
+    ProfileBlob, ProfileError, ProfileTitle, TITLE_END, TITLE_LEN, TITLE_MAX_CODE_UNITS,
+    TITLE_OFFSET,
 };
 
 /// 构造一份 790B 合成 blob:未建模字节填 0xA5(后续往返测试用它证明
@@ -150,4 +151,60 @@ fn round_trips_a_short_title_through_encode_and_decode() {
         ProfileTitle::decode(&synthetic_blob(&encoded)).as_deref(),
         Some("赛车")
     );
+}
+
+// ---------------------------------------------------------------------------
+// ProfileBlob 视角:持整份 blob,写标题只重写 770..789 这 20 字节,
+// 其余字节(含未建模区)逐字节保留——照 keymap/macros 模块的纪律。
+// ---------------------------------------------------------------------------
+
+/// 改标题只动标题区:其余 770 字节逐字节保留(0xA5 填充作证)。
+#[test]
+fn write_title_preserves_every_byte_outside_the_title_region() {
+    let mut profile = ProfileBlob::parse(&synthetic_blob(&[0x00; TITLE_LEN]))
+        .expect("790B 合成 blob 必须解析成功");
+    profile.write_title("FPS").expect("3 码元必须写进");
+
+    let after = profile.to_blob();
+    // 标题区:FPS + 零填充。
+    assert_eq!(
+        &after[TITLE_OFFSET..TITLE_OFFSET + 6],
+        &[0x46, 0x00, 0x50, 0x00, 0x53, 0x00]
+    );
+    assert_eq!(
+        &after[TITLE_OFFSET + 6..TITLE_OFFSET + TITLE_LEN],
+        &[0u8; 14]
+    );
+    // 其余字节:全部还是 0xA5(前 770 字节 + 标题区之后没有字节,790 封顶)。
+    assert_eq!(&after[..TITLE_OFFSET], &vec![0xa5u8; TITLE_OFFSET][..]);
+}
+
+/// 读改往返:write_title 写进去的名字,read_title 原样取回。
+#[test]
+fn read_title_returns_what_was_written() {
+    let mut profile = ProfileBlob::parse(&synthetic_blob(&[0x00; TITLE_LEN]))
+        .expect("790B 合成 blob 必须解析成功");
+    profile.write_title("枪战").expect("2 码元必须写进");
+    assert_eq!(profile.read_title().as_deref(), Some("枪战"));
+}
+
+/// 写入超长标题在改动任何字节**之前**拒绝:blob 原封不动。
+#[test]
+fn write_title_rejects_before_touching_any_byte() {
+    let original = synthetic_blob(&[0x00; TITLE_LEN]);
+    let mut profile = ProfileBlob::parse(&original).expect("790B 合成 blob 必须解析成功");
+    let err = profile
+        .write_title("ABCDEFGHIJK")
+        .expect_err("11 码元必须拒绝");
+    assert!(matches!(err, ProfileError::TitleTooLong { .. }));
+    assert_eq!(profile.to_blob(), original, "拒绝后 blob 逐字节原样");
+}
+
+/// 短于 790 的 blob 没有 ProfileBlob 视角:构造期人话报错。
+#[test]
+fn parse_rejects_a_blob_shorter_than_the_title_region() {
+    let short = vec![0u8; TITLE_END - 1];
+    let err = ProfileBlob::parse(&short).expect_err("789B 必须拒绝");
+    assert_eq!(err, ProfileError::BlobTooShort { len: TITLE_END - 1 });
+    assert!(err.to_string().contains("789"), "错误信息带实际长度");
 }

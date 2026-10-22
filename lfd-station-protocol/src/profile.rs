@@ -39,6 +39,8 @@ pub const TITLE_MAX_CODE_UNITS: usize = TITLE_LEN / 2;
 /// 调用方(CLI)在展示层原样透出。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProfileError {
+    /// blob 短于标题区末尾 790(len = 实际字节数),没有 profile 视角。
+    BlobTooShort { len: usize },
     /// 标题超过 10 个 UCS-2 码元(wire 上 20 字节装不下;不静默截断)。
     TitleTooLong {
         /// 实际码元数(增补平面字符按 2 计)。
@@ -51,6 +53,10 @@ pub enum ProfileError {
 impl std::fmt::Display for ProfileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ProfileError::BlobTooShort { len } => write!(
+                f,
+                "blob 只有 {len} 字节,短于标题区末尾 {TITLE_END}(偏移 {TITLE_OFFSET} 起 {TITLE_LEN} 字节)"
+            ),
             ProfileError::TitleTooLong { code_units, max } => write!(
                 f,
                 "标题占了 {code_units} 个 UCS-2 码元,超过上限 {max}(emoji 等增补平面字符每个占 2 个)"
@@ -106,5 +112,44 @@ impl ProfileTitle {
             slot.copy_from_slice(&unit.to_le_bytes());
         }
         Ok(title)
+    }
+}
+
+/// 790B config blob 的 profile 视角:持整份 blob,标题读写只动
+/// 770..789 这 20 字节,其余字节逐字节保留(照 [`crate::keymap`]/
+/// [`crate::macros`] 模块的纪律)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileBlob {
+    blob: Vec<u8>,
+}
+
+impl ProfileBlob {
+    /// 构造 profile 视角。blob 至少要覆盖标题区(≥ 790 字节),短了
+    /// 在构造期就报结构化错误。
+    pub fn parse(blob: &[u8]) -> Result<Self, ProfileError> {
+        if blob.len() < TITLE_END {
+            return Err(ProfileError::BlobTooShort { len: blob.len() });
+        }
+        Ok(Self {
+            blob: blob.to_vec(),
+        })
+    }
+
+    /// 读标题(语义同 [`ProfileTitle::decode`];畸形 UTF-16 返回 `None`)。
+    pub fn read_title(&self) -> Option<String> {
+        ProfileTitle::decode(&self.blob)
+    }
+
+    /// 写标题:先整段编码校验(超长在改动任何字节之前拒绝),再把
+    /// 20 字节拷进 770..789,其余字节不动。
+    pub fn write_title(&mut self, name: &str) -> Result<(), ProfileError> {
+        let title = ProfileTitle::encode(name)?;
+        self.blob[TITLE_OFFSET..TITLE_OFFSET + TITLE_LEN].copy_from_slice(&title);
+        Ok(())
+    }
+
+    /// 序列化回 config blob:标题区外字节逐字节保留(含未建模区)。
+    pub fn to_blob(&self) -> Vec<u8> {
+        self.blob.clone()
     }
 }
