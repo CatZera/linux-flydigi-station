@@ -9,7 +9,7 @@
 use lfd_station_protocol::command::COMMAND_FRAME_LEN;
 use lfd_station_protocol::profile::{
     ProfileBlob, ProfileError, ProfileTitle, TITLE_END, TITLE_LEN, TITLE_MAX_CODE_UNITS,
-    TITLE_OFFSET, encode_switch_slot, is_switch_ack,
+    TITLE_OFFSET, encode_query_active, encode_switch_slot, is_switch_ack, parse_active_slot,
 };
 
 /// 构造一份 790B 合成 blob:未建模字节填 0xA5(后续往返测试用它证明
@@ -282,3 +282,53 @@ const PLAIN_INPUT_FRAME: [u8; 32] = [
     0x04, 0xfe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1a,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
+
+// ---------------------------------------------------------------------------
+// 当前槽查询:`05 EB A0`(DInput;应答 `r[1]=EB r[2]=A0 r[3]=slot`,
+// protocol.md §3 "Current config slot" 行)。**游标语义:仅在一连串槽
+// 读之前可信**——EB A0 报告的是"最后读的槽",读过任何槽之后不再等于
+// 用户激活的槽(mac 实测 caveat;应答布局本身是从 SS4 SDK 推定的)。
+// ---------------------------------------------------------------------------
+
+/// 金样本:查询帧逐字节(`05 EB A0` + 9 字节零尾)。
+#[test]
+fn encodes_the_query_active_frame_byte_by_byte() {
+    let frame = encode_query_active();
+    let expected: [u8; COMMAND_FRAME_LEN] = [
+        0x05, 0xeb, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    assert_eq!(frame, expected);
+}
+
+/// 金样本:应答 `r[1]=EB r[2]=A0 r[3]=slot`,槽号取 r[3]。
+#[test]
+fn parses_the_active_slot_from_the_documented_reply_layout() {
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04; // 输入流 report id
+    reply[1] = 0xeb;
+    reply[2] = 0xa0;
+    reply[3] = 0x02;
+    assert_eq!(parse_active_slot(&reply), Some(2));
+}
+
+/// 应答判别不松:非输入流帧、r[1]/r[2] 回显不符、普通输入帧都返回
+/// `None`(调用方按超时处理,mac app 的回退是记住的槽)。
+#[test]
+fn rejects_replies_that_do_not_match_the_documented_layout() {
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[1] = 0xeb;
+    reply[2] = 0xa0;
+    reply[3] = 0x02;
+
+    let mut wrong_cmd = reply; // r[1] 不是 EB
+    wrong_cmd[1] = 0xec;
+    assert_eq!(parse_active_slot(&wrong_cmd), None);
+
+    let mut wrong_id = reply; // r[2] 不是 A0(读的是具体槽 0,不是"当前槽")
+    wrong_id[2] = 0x00;
+    assert_eq!(parse_active_slot(&wrong_id), None);
+
+    assert_eq!(parse_active_slot(&PLAIN_INPUT_FRAME), None, "普通输入帧");
+    assert_eq!(parse_active_slot(&reply[..31]), None, "短帧");
+}

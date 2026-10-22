@@ -23,6 +23,12 @@
 //! 编辑纪律照 keymap/macros 模块:持整份 blob,写标题只重写 770..789
 //! 这 20 字节,其余字节逐字节保留。
 
+use crate::blob::CMD_READ_CONFIG_BLOB;
+use crate::command::{
+    CMD_FLASH, COMMAND_FRAME_LEN, FLASH_SUB_ACTIVATE, SPECIFY_CONFIG_ID, encode_command_frame,
+    is_input_report, is_payload_echo,
+};
+
 /// 标题区在 config blob 内的起始偏移。
 pub const TITLE_OFFSET: usize = 770;
 
@@ -171,25 +177,17 @@ impl ProfileBlob {
 /// `r[3]=50 r[4]=05`;子命令回显由 `50 02` 实测形态 `[80, 2, …]` 类推,
 /// 实机待验)。传输层(CLI 的 `transact_payload_echo`)拿它当等待
 /// ack 的回显前缀。
-pub const SWITCH_ACK_ECHO: [u8; 2] = [
-    crate::command::CMD_FLASH,
-    crate::command::FLASH_SUB_ACTIVATE,
-];
+pub const SWITCH_ACK_ECHO: [u8; 2] = [CMD_FLASH, FLASH_SUB_ACTIVATE];
 
 /// 编码切换激活槽帧:`05 50 05 <slot>` 零填充至 12 字节。
 ///
 /// 槽号 > [`MAX_SLOT`] 前置拒绝(人话错误,不发任何帧)。ack 判别见
 /// [`is_switch_ack`],回显前缀 [`SWITCH_ACK_ECHO`]。
-pub fn encode_switch_slot(
-    slot: u8,
-) -> Result<[u8; crate::command::COMMAND_FRAME_LEN], ProfileError> {
+pub fn encode_switch_slot(slot: u8) -> Result<[u8; COMMAND_FRAME_LEN], ProfileError> {
     if slot > MAX_SLOT {
         return Err(ProfileError::SlotOutOfRange { slot });
     }
-    Ok(crate::command::encode_command_frame(
-        crate::command::CMD_FLASH,
-        &[crate::command::FLASH_SUB_ACTIVATE, slot],
-    ))
+    Ok(encode_command_frame(CMD_FLASH, &[FLASH_SUB_ACTIVATE, slot]))
 }
 
 /// 一帧输入流数据是否为 `05 50 05`(切换激活槽)的 ack。
@@ -199,5 +197,32 @@ pub fn encode_switch_slot(
 /// 与 byte-15 判别一样是协议固有的模糊匹配,甄别靠等待期限内的顺序
 /// 与调用方语义。
 pub fn is_switch_ack(reply: &[u8]) -> bool {
-    crate::command::is_payload_echo(reply, &SWITCH_ACK_ECHO)
+    is_payload_echo(reply, &SWITCH_ACK_ECHO)
+}
+
+/// 编码当前槽查询帧:`05 EB A0` 零填充至 12 字节。
+///
+/// 即 config 读命令(`05 EB <cfgId>`)带上 `A0` 标记当 cfgId 的特殊
+/// 形态。应答解析见 [`parse_active_slot`]——**游标语义:仅在一连串
+/// 槽读之前可信**。
+pub fn encode_query_active() -> [u8; COMMAND_FRAME_LEN] {
+    encode_command_frame(CMD_READ_CONFIG_BLOB, &[SPECIFY_CONFIG_ID])
+}
+
+/// 解码一条 `05 EB A0`(当前槽查询)应答,槽号取 `r[3]`。
+///
+/// 应答形态(protocol.md §3,布局从 SS4 SDK 推定):`r[1]=EB
+/// r[2]=A0 r[3]=slot`;回显不符、非输入流帧返回 `None`。
+///
+/// **游标语义:仅在一连串槽读之前可信**——`EB A0` 报告的是"最后读
+/// 的槽"而不是"用户激活的槽":读过任何槽(如枚举 8 槽列表)之后它
+/// 指向最后读的那个。mac 实测 caveat:枚举 profile 后必须重发
+/// `05 50 05`([`encode_switch_slot`])重新应用用户所选槽。调用方
+/// (CLI)应在任何 blob 读**之前**查询,且超时回退到记住的槽。
+pub fn parse_active_slot(reply: &[u8]) -> Option<u8> {
+    if !is_input_report(reply) || reply[1] != CMD_READ_CONFIG_BLOB || reply[2] != SPECIFY_CONFIG_ID
+    {
+        return None;
+    }
+    Some(reply[3])
 }
