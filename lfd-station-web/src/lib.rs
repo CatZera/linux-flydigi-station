@@ -6,3 +6,5 @@
 //! 走 trait 注入——测试用假件,不依赖真守护进程。
 
 pub mod bind;
+pub mod page;
+pub mod server;
