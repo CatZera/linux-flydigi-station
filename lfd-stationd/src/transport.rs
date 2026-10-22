@@ -104,8 +104,13 @@ pub(crate) fn reply_matches(command: &[u8], frame: &[u8]) -> bool {
 pub struct FakeTransport {
     sent_frames: Vec<Vec<u8>>,
     replies: std::collections::VecDeque<Vec<u8>>,
-    /// 命令 → 应答流脚本:该命令发出时才入队(设备的应答跟着命令走)。
-    reactions: std::collections::HashMap<u8, std::collections::VecDeque<Vec<u8>>>,
+    /// 命令 → 应答流脚本队列:该命令发出时**队首一条流**才入队
+    /// (设备的应答跟着命令走,每条命令一条流;同一命令连发多次时
+    /// 按脚本顺序逐条供流,如 config list 的 8 次逐槽 blob 读)。
+    reactions: std::collections::HashMap<
+        u8,
+        std::collections::VecDeque<std::collections::VecDeque<Vec<u8>>>,
+    >,
 }
 
 impl FakeTransport {
@@ -119,27 +124,39 @@ impl FakeTransport {
     }
 
     /// 预设"命令 → 应答流":当 `transact` 写出第 2 字节等于 `cmd` 的
-    /// 命令时,这批应答才进入队列。这是"一条命令换一串应答"(blob
-    /// parcel 流)的脚本形态——排空队列不会误伤尚未触发的应答,正如
-    /// 真机上排空丢不掉设备对将来命令的应答。
+    /// 命令时,脚本队列的**队首一条流**整体进入应答队列。这是"一条
+    /// 命令换一串应答"(blob parcel 流)的脚本形态——排空队列不会误伤
+    /// 尚未触发的流,正如真机上排空丢不掉设备对将来命令的应答;同一
+    /// 命令连发多次时按预设顺序逐条供流。
     pub fn react(&mut self, cmd: u8, replies: impl IntoIterator<Item = Vec<u8>>) {
-        self.reactions.entry(cmd).or_default().extend(replies);
+        self.reactions
+            .entry(cmd)
+            .or_default()
+            .push_back(replies.into_iter().collect());
     }
 
     /// 已写出的全部命令帧(断言用)。
     pub fn sent(&self) -> &[Vec<u8>] {
         &self.sent_frames
     }
+
+    /// 命令字节命中脚本队列时,把队首一条应答流搬进应答队列。
+    fn fire_reaction(&mut self, command: &[u8]) {
+        if command.len() >= 2
+            && let Some(mut stream) = self
+                .reactions
+                .get_mut(&command[1])
+                .and_then(std::collections::VecDeque::pop_front)
+        {
+            self.replies.append(&mut stream);
+        }
+    }
 }
 
 impl CommandTransport for FakeTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
         self.sent_frames.push(command.to_vec());
-        if command.len() >= 2
-            && let Some(frames) = self.reactions.remove(&command[1])
-        {
-            self.replies.extend(frames);
-        }
+        self.fire_reaction(command);
         self.replies
             .pop_front()
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "假传输层:应答已耗尽(设备静默)"))
@@ -169,6 +186,8 @@ impl CommandTransport for FakeTransport {
 
     fn transact_payload_echo(&mut self, command: &[u8], echo: &[u8]) -> io::Result<Vec<u8>> {
         self.sent_frames.push(command.to_vec());
+        // react 的"命令 → 应答流"触发不分等待路径(与 transact 同款)
+        self.fire_reaction(command);
         // 与真实传输同语义:跳过不匹配的帧,等到第一条 payload 回显匹配
         while let Some(reply) = self.replies.pop_front() {
             if is_payload_echo(&reply, echo) {

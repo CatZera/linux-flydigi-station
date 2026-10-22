@@ -376,6 +376,9 @@ fn cmd_config(args: &[String]) -> ExitCode {
         Some("dump") => cmd_config_dump(&args[1..]),
         Some("restore") => cmd_config_restore(&args[1..]),
         Some("save") => cmd_config_save(&args[1..]),
+        Some("title") => cmd_config_title(&args[1..]),
+        Some("use") => cmd_config_use(&args[1..]),
+        Some("list") => cmd_config_list(&args[1..]),
         Some("import-fdg") => cmd_config_import_fdg(&args[1..]),
         Some("export-fdg") => cmd_config_export_fdg(&args[1..]),
         Some(other) => {
@@ -422,6 +425,64 @@ fn cmd_config_save(args: &[String]) -> ExitCode {
         }
     };
     with_transport(move |t| run_config_save(t, slot, yes))
+}
+
+/// `lfd-stationctl config title get|set`(M4-5 工单 02):配置档标题的
+/// 查看/改名;get 复用 show 型槽位解析,set 的 diff/`--yes` 门禁与
+/// 断电文案同 restore 纪律(标题超长在打开设备之前拒绝)。
+fn cmd_config_title(args: &[String]) -> ExitCode {
+    use lfd_stationctl::config::parse_slot_only_args;
+    use lfd_stationctl::profile::{parse_title_set_args, run_title_get, run_title_set};
+    match args.first().map(String::as_str) {
+        Some("get") => match parse_slot_only_args(&args[1..]) {
+            Ok(slot) => with_transport(|t| run_title_get(t, slot)),
+            Err(e) => {
+                eprintln!("lfd-stationctl config title: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("set") => match parse_title_set_args(args) {
+            Ok(req) => with_transport(move |t| run_title_set(t, &req)),
+            Err(e) => {
+                eprintln!("lfd-stationctl config title: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("help") | Some("--help") | Some("-h") => {
+            print_config_usage();
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!(
+                "lfd-stationctl config title: 需要 get 或 set,实际 {other:?}\n(完整用法见 lfd-stationctl config --help)"
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `lfd-stationctl config use <槽>`:切换激活配置档(05 50 05),灯效/
+/// 映射立即跟随;槽号在打开设备之前校验(0–3 手柄档,4–7 NS 档)。
+fn cmd_config_use(args: &[String]) -> ExitCode {
+    use lfd_stationctl::profile::{parse_use_args, run_use};
+    match parse_use_args(args) {
+        Ok(slot) => with_transport(move |t| run_use(t, slot)),
+        Err(e) => {
+            eprintln!("lfd-stationctl config use: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `lfd-stationctl config list`:8 槽标题 + 激活标记(读序纪律见
+/// profile 模块文档);不收参数。
+fn cmd_config_list(args: &[String]) -> ExitCode {
+    use lfd_stationctl::profile::run_list;
+    if !args.is_empty() {
+        eprintln!("lfd-stationctl config list 不收参数(实际 {args:?};用法见 config --help)");
+        return ExitCode::FAILURE;
+    }
+    with_transport(|t| run_list(t))
 }
 
 /// 当前 unix 秒(时钟早于纪元时取 0):dump 与 import-fdg 的
@@ -629,6 +690,14 @@ fn print_usage() {
   config save [--slot 0-7] [--yes]
                    保存到 flash(05 50 03):断电保持;不保存则断电丢失
                    [二次确认:--yes 是第二道,第一道是写入时的 --yes]
+  config title get [槽]
+                   读配置档标题(UTF-16LE,≤10 码元) [安全]
+  config title set <槽> <名> [--yes]
+                   改配置档标题:先 diff 后 --yes 才写;只动标题 20 字节,
+                   断电丢失需另 save [需确认]
+  config use <槽>  切换激活配置档:灯效/映射立即跟随;即时生效、不涉及
+                   blob 写、无需 save(0–3 手柄档,4–7 NS 档) [安全]
+  config list      列出 8 槽标题 + 当前激活标记(自动维持读序纪律) [安全]
   config import-fdg <.fdgprofile> [槽位] [输出]
                    社区配置档导入:.fdgprofile(原始 config blob,v3.0=790B/v3.1=840B,
                    按头识别)包成可 restore 的 .ap4dump;纯文件转换不连设备。

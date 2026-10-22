@@ -12,6 +12,7 @@ pub mod install;
 pub mod keymap;
 pub mod led;
 pub mod macros;
+pub mod profile;
 pub mod sleep;
 pub mod status;
 
