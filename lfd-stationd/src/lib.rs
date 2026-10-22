@@ -18,6 +18,7 @@ pub mod rate;
 pub mod relay;
 pub mod rumble;
 pub mod shared_device;
+pub mod sleep;
 pub mod status;
 pub mod sysfs;
 pub mod transport;
