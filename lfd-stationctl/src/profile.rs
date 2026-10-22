@@ -13,9 +13,9 @@
 
 use std::io;
 
-use lfd_station_protocol::profile::ProfileBlob;
+use lfd_station_protocol::profile::{ProfileBlob, ProfileTitle};
 
-use crate::config::read_config_blob;
+use crate::config::{RestoreDiff, parse_slot_value, read_config_blob, read_led_blob};
 use crate::transport::CommandTransport;
 
 /// `config title get`:读指定槽的 config blob,渲染标题(770..789 的
@@ -30,4 +30,78 @@ pub fn run_title_get(transport: &mut dyn CommandTransport, slot: u8) -> io::Resu
         None => "(无法解码——标题区含畸形 UTF-16)".to_string(),
     };
     Ok(format!("槽 {slot} 的标题:{shown}"))
+}
+
+/// 一次 `config title set` 请求(CLI 层已解析,标题长度已前置校验)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleSetRequest {
+    pub slot: u8,
+    pub title: String,
+    pub yes: bool,
+}
+
+/// 解析 `config title set …` 形态(含开头的 `set` 单词)。
+///
+/// 形态:`set <槽> <名> [--yes]`。槽位区间与标题码元上限(≤10 个
+/// UCS-2 码元,emoji 占 2)都在解析层前置拒绝——打开设备、发任何帧
+/// 之前就给人话错误。
+pub fn parse_title_set_args(args: &[String]) -> Result<TitleSetRequest, String> {
+    let mut it = args.iter();
+    if it.next().map(String::as_str) != Some("set") {
+        return Err(format!(
+            "title 参数形态:lfd-stationctl config title set <槽> <名> [--yes] 或 title get [槽](实际 {:?})",
+            args.first()
+        ));
+    }
+    let slot_word = it.next().ok_or("缺少槽:0–7(0–3 手柄档,4–7 NS 档)")?;
+    let slot = parse_slot_value(slot_word)?;
+    let title = it
+        .next()
+        .ok_or("缺少标题:至多 10 个 UCS-2 码元(emoji 等增补平面字符每个占 2)")?
+        .clone();
+    let mut yes = false;
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--yes" => yes = true,
+            other => {
+                return Err(format!("无法识别的参数 {other:?}(可用:--yes)"));
+            }
+        }
+    }
+    // 前置校验标题长度:超限在打开设备之前拒绝(协议层同一份判据)
+    ProfileTitle::encode(&title).map_err(|e| e.to_string())?;
+    Ok(TitleSetRequest { slot, title, yes })
+}
+
+/// `config title set`:只改 config blob 770..789 这 20 字节,复用
+/// restore 的 diff/门禁/写路径纪律(读 config+LED → 结构化编辑 →
+/// diff → `--yes` → 写 config + LED → 断电文案)。
+pub fn run_title_set(
+    transport: &mut dyn CommandTransport,
+    req: &TitleSetRequest,
+) -> io::Result<String> {
+    let current_config = read_config_blob(transport, req.slot)?;
+    let current_led = read_led_blob(transport, req.slot)?;
+
+    let mut profile = ProfileBlob::parse(&current_config)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    profile
+        .write_title(&req.title)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let target_blob = profile.to_blob();
+
+    let diff = RestoreDiff::compare(&current_config, &target_blob, &current_led, &current_led);
+    let mut out = format!("目标:槽 {} 标题 → {:?}\n", req.slot, req.title);
+    out.push_str("当前 vs 目标差异:\n");
+    out.push_str(diff.rendered());
+
+    if !req.yes {
+        out.push_str(
+            "未写入:以上差异仅展示。确认后加 --yes 才会写入\
+             (危险分级:config 写 = 需确认)。\n",
+        );
+        return Ok(out);
+    }
+    let _ = diff; // 写路径在下一切片接线
+    Ok(out)
 }

@@ -4,7 +4,9 @@
 
 mod common;
 
-use lfd_stationctl::profile::run_title_get;
+use lfd_stationctl::profile::{
+    TitleSetRequest, parse_title_set_args, run_title_get, run_title_set,
+};
 use lfd_stationctl::transport::FakeTransport;
 
 fn parcel_frames(blob: &[u8], echo: u8, base: u8) -> Vec<Vec<u8>> {
@@ -49,5 +51,45 @@ fn title_get_renders_the_slots_title() {
     assert_eq!(
         fake.sent(),
         [vec![0x05, 0xeb, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
+    );
+}
+
+/// 槽 1 现状:标题"枪战"(枪=U+67AA、战=U+6218)。
+fn titled_blob(title_utf16le: &[u8]) -> Vec<u8> {
+    blob_with_title(title_utf16le)
+}
+
+fn current_led() -> Vec<u8> {
+    vec![0x11u8; 500]
+}
+
+fn script_slot_read(fake: &mut FakeTransport, config: &[u8]) {
+    fake.react(235, parcel_frames(config, 235, 0));
+    fake.react(229, parcel_frames(&current_led(), 229, 0));
+}
+
+#[test]
+fn title_set_without_yes_only_shows_diff() {
+    let mut fake = FakeTransport::new();
+    script_slot_read(&mut fake, &titled_blob(&[0x67, 0xaa, 0x18, 0x62])); // 枪战
+
+    let out = run_title_set(
+        &mut fake,
+        &TitleSetRequest {
+            slot: 1,
+            title: "FPS".to_string(),
+            yes: false,
+        },
+    )
+    .expect("无 --yes 是展示不是错误");
+
+    assert!(out.contains("FPS"), "要说明目标标题:\n{out}");
+    assert!(out.contains("槽 1"), "要说明槽号:\n{out}");
+    assert!(out.contains("差异"), "要展示 diff:\n{out}");
+    assert!(out.contains("--yes"), "要指明加 --yes 才写:\n{out}");
+    let cmds: Vec<u8> = fake.sent().iter().map(|f| f[1]).collect();
+    assert!(
+        cmds.iter().all(|&c| c == 0xeb || c == 0xe5),
+        "不得发出任何写帧,实际 {cmds:?}"
     );
 }
