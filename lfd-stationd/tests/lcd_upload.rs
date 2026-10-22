@@ -1,0 +1,440 @@
+//! LCD 上传编排接缝(M4-4 工单 03):状态机在假件世界里的行为测试。
+//!
+//! 边界全假:DInput 命令通道用 `FakeTransport`(记录 05 系出帧),usbfs
+//! 用内嵌的固件模型假件(按 §6 语义对 A5 D0/D1/D2/D3 逐帧应答、可注入
+//! ret=1 重发/中途失联/A5 17 切回)。断言三件事:
+//!
+//! 1. **序列**:05 ED → 等 045e:028e → detach/claim → 逐帧
+//!    start/985×data/end → EndAll(以 D2 应答)→ A5 17 → 等 04b4:2412;
+//! 2. **退回**:上传异常尽力发 A5 17 切回 DInput,超时置"需要拔插";
+//! 3. **砖路禁令**(守卫):任何路径的出帧里都不得出现 DInput 版屏幕
+//!    start(`05 A5 D0 …`,协议 §6:进了上传模式固件 NAK 一切 HID OUT,
+//!    恢复=拔电)。
+//!
+//! **绝不向真设备发任何屏幕上传命令**——测试全部走假件。
+
+use std::collections::VecDeque;
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use lfd_station_protocol::command::{CMD_SWITCH_MODE, COMMAND_FRAME_LEN};
+use lfd_station_protocol::xinput_screen::{
+    DATA_CHUNK_LEN, SCREEN_CMD_DATA, SCREEN_CMD_END, SCREEN_CMD_END_ALL, SCREEN_CMD_START,
+};
+use lfd_station_screen::{Animation, FRAME_LEN};
+use lfd_stationd::lcd_upload::{LcdUploadError, UploadCell, UploadConfig, run_upload};
+use lfd_stationd::transport::FakeTransport;
+use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
+
+// ---------------------------------------------------------------------------
+// 固件模型假件:按 §6 语义应答,按需注入故障
+// ---------------------------------------------------------------------------
+
+/// 把一条 screen 应答包进 64B Xbox 输入报文(§2:vendor payload 偏移 14,
+/// `r[14]=5A r[15]=A5`,cmd=r[16]、ret=r[18]、size/offset=r[19..20] 大端)。
+fn screen_reply_report(cmd: u8, ret: u8, size_or_offset: u16) -> Vec<u8> {
+    let mut report = vec![0u8; 64];
+    report[14] = 0x5A;
+    report[15] = 0xA5;
+    report[16] = cmd;
+    report[18] = ret;
+    report[19..21].copy_from_slice(&size_or_offset.to_be_bytes());
+    report
+}
+
+/// 全黑单帧(头 `04 80 02 0A` + 零像素;即 convert() 对全黑 160×80 图的
+/// 输出形态)。数据内容确定,金样本可手算。
+fn black_frame() -> [u8; FRAME_LEN] {
+    let mut frame = [0u8; FRAME_LEN];
+    frame[..4].copy_from_slice(&[0x04, 0x80, 0x02, 0x0A]);
+    frame
+}
+
+fn one_frame_animation() -> Animation {
+    Animation {
+        frames: vec![black_frame()],
+        delays_ms: vec![0],
+    }
+}
+
+/// 假固件:记录全部 OUT 帧、按 §6 语义生成应答;故障注入旋钮:
+/// `resend_once_offset`/`resend_forever_offset`(数据包 offset:先吃一次
+/// ret=1 / 永远 ret=1)、`dead_from_write`/`silent_from_write`(第 k 次
+/// 写起失联)。
+struct Firmware {
+    writes: Mutex<Vec<Vec<u8>>>,
+    pending: Mutex<VecDeque<Vec<u8>>>,
+    detach_count: AtomicU32,
+    claim_count: AtomicU32,
+    resend_once_offset: AtomicU16, // 0xFFFF = 不注入;命中 offset 首次 ret=1
+    resend_once_fired: AtomicBool,
+    resend_forever_offset: AtomicU16,
+    dead_from_write: AtomicU32, // 0 = 不注入;k = 第 k 次写起报设备消失
+    silent_from_write: AtomicU32,
+    switch_back_seen: AtomicBool,
+}
+
+impl Firmware {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            writes: Mutex::new(Vec::new()),
+            pending: Mutex::new(VecDeque::new()),
+            detach_count: AtomicU32::new(0),
+            claim_count: AtomicU32::new(0),
+            resend_once_offset: AtomicU16::new(u16::MAX),
+            resend_once_fired: AtomicBool::new(false),
+            resend_forever_offset: AtomicU16::new(u16::MAX),
+            dead_from_write: AtomicU32::new(0),
+            silent_from_write: AtomicU32::new(0),
+            switch_back_seen: AtomicBool::new(false),
+        })
+    }
+
+    fn sent(&self) -> Vec<Vec<u8>> {
+        self.writes.lock().unwrap().clone()
+    }
+
+    fn on_write(&self, data: &[u8]) -> io::Result<()> {
+        let ordinal = {
+            let mut writes = self.writes.lock().unwrap();
+            writes.push(data.to_vec());
+            writes.len() as u32 // 1-based 本次写序号
+        };
+        let dead_from = self.dead_from_write.load(Ordering::Relaxed);
+        if dead_from != 0 && ordinal >= dead_from {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "假固件:设备已消失(拔出/重枚举)",
+            ));
+        }
+        if data.len() >= 2 && data[0] == 0xA5 && data[1] == 0x17 {
+            self.switch_back_seen.store(true, Ordering::Relaxed);
+            return Ok(()); // A5 17 触发重枚举,无应答
+        }
+        let silent_from = self.silent_from_write.load(Ordering::Relaxed);
+        if silent_from != 0 && ordinal >= silent_from {
+            return Ok(()); // 命令收下,但从此不应答(read_urb 超时)
+        }
+        if data.len() < 2 || data[0] != 0xA5 {
+            return Ok(());
+        }
+        let mut pending = self.pending.lock().unwrap();
+        match data[1] {
+            SCREEN_CMD_START => {
+                let size = u16::from_be_bytes([data[8], data[9]]);
+                pending.push_back(screen_reply_report(SCREEN_CMD_START, 0, size));
+            }
+            SCREEN_CMD_DATA => {
+                let offset = u16::from_be_bytes([data[2], data[3]]);
+                let once = self.resend_once_offset.load(Ordering::Relaxed);
+                let fired = self.resend_once_fired.load(Ordering::Relaxed);
+                let forever = self.resend_forever_offset.load(Ordering::Relaxed);
+                if offset == forever || (offset == once && !fired) {
+                    // ret=1:要求重发同一包(once 语义:重发一次后放行)
+                    if offset == once {
+                        self.resend_once_fired.store(true, Ordering::Relaxed);
+                    }
+                    pending.push_back(screen_reply_report(SCREEN_CMD_DATA, 1, offset));
+                } else {
+                    pending.push_back(screen_reply_report(
+                        SCREEN_CMD_DATA,
+                        0,
+                        offset + DATA_CHUNK_LEN as u16,
+                    ));
+                }
+            }
+            SCREEN_CMD_END => {
+                pending.push_back(screen_reply_report(SCREEN_CMD_END, 0, 0));
+            }
+            SCREEN_CMD_END_ALL => {
+                // §6 quirk:固件以 **D2** 应答 EndAll
+                pending.push_back(screen_reply_report(SCREEN_CMD_END, 0, 0));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn read(&self) -> io::Result<Vec<u8>> {
+        let writes = self.writes.lock().unwrap().len() as u32;
+        let silent_from = self.silent_from_write.load(Ordering::Relaxed);
+        if silent_from != 0 && writes >= silent_from {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "假固件:静默(不应答)",
+            ));
+        }
+        self.pending
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "假固件:静默(无应答)"))
+    }
+}
+
+/// 假 usbfs 设备:固件模型的一个句柄。
+struct FakeUsbDevice {
+    firmware: Arc<Firmware>,
+}
+
+impl UsbDevice for FakeUsbDevice {
+    fn detach_kernel_driver(&mut self) -> io::Result<()> {
+        self.firmware.detach_count.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn claim_interface(&mut self) -> io::Result<()> {
+        self.firmware.claim_count.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn write_urb(&mut self, data: &[u8]) -> io::Result<()> {
+        self.firmware.on_write(data)
+    }
+    fn read_urb(&mut self, _timeout: Duration) -> io::Result<Vec<u8>> {
+        self.firmware.read()
+    }
+}
+
+/// 假 usbfs 总线:XInput 出现时机与 DInput 回归可脚本化。
+struct FakeBus {
+    firmware: Arc<Firmware>,
+    xinput_present_from_call: AtomicU32, // 第 k 次 present(XINPUT) 起为真
+    dinput_returns: AtomicBool,          // A5 17 后 DInput 是否回归
+    present_log: Mutex<Vec<(u16, u16)>>,
+}
+
+impl FakeBus {
+    fn with(firmware: Arc<Firmware>) -> Arc<Self> {
+        Arc::new(Self {
+            firmware,
+            xinput_present_from_call: AtomicU32::new(1),
+            dinput_returns: AtomicBool::new(true),
+            present_log: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl UsbFs for FakeBus {
+    fn present(&self, vid: u16, pid: u16) -> bool {
+        let ordinal = {
+            let mut log = self.present_log.lock().unwrap();
+            log.push((vid, pid));
+            log.iter().filter(|(v, p)| *v == vid && *p == pid).count() as u32
+        };
+        if vid == XINPUT_VID && pid == XINPUT_PID {
+            return ordinal >= self.xinput_present_from_call.load(Ordering::Relaxed);
+        }
+        if vid == DINPUT_VID && pid == DINPUT_PID {
+            return self.firmware.switch_back_seen.load(Ordering::Relaxed)
+                && self.dinput_returns.load(Ordering::Relaxed);
+        }
+        false
+    }
+
+    fn open(&self, vid: u16, pid: u16) -> io::Result<Box<dyn UsbDevice>> {
+        if vid == XINPUT_VID && pid == XINPUT_PID {
+            return Ok(Box::new(FakeUsbDevice {
+                firmware: Arc::clone(&self.firmware),
+            }));
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "假总线:只有 XInput 可开",
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 世界:一次上传运行的全部可观察产物
+// ---------------------------------------------------------------------------
+
+struct Outcome {
+    result: Result<(), LcdUploadError>,
+    dinput_frames: Vec<Vec<u8>>,
+    usb_frames: Vec<Vec<u8>>,
+    firmware: Arc<Firmware>,
+    progress: Arc<UploadCell>,
+}
+
+fn config() -> UploadConfig {
+    UploadConfig {
+        poll_interval: Duration::ZERO,
+        xinput_wait_polls: 50,
+        dinput_wait_polls: 50,
+        reply_timeout: Duration::from_millis(10),
+        resend_limit: 32,
+    }
+}
+
+fn run(anim: &Animation) -> Outcome {
+    run_with(anim, |_, _, _| {})
+}
+
+/// 带假件定制旋钮跑一次上传(firmware、bus、transport 在建好后、
+/// 运行前交给闭包注入故障)。
+fn run_with(
+    anim: &Animation,
+    tune: impl FnOnce(Arc<Firmware>, Arc<FakeBus>, &mut FakeTransport),
+) -> Outcome {
+    let firmware = Firmware::new();
+    let bus = FakeBus::with(Arc::clone(&firmware));
+    let mut dinput = FakeTransport::new();
+    tune(Arc::clone(&firmware), Arc::clone(&bus), &mut dinput);
+
+    let progress = UploadCell::new();
+    let result = run_upload(&mut dinput, &*bus, anim, &config(), &progress);
+    Outcome {
+        result,
+        dinput_frames: dinput.sent().to_vec(),
+        usb_frames: firmware.sent(),
+        firmware,
+        progress,
+    }
+}
+
+/// 砖路禁令的单一判据:DInput 版屏幕 start = `05 A5 D0 …`(§6:该命令
+/// 会被应答并使固件进入上传模式,随后 NAK 一切 HID OUT,恢复=拔电)。
+/// 两条通道的**全部**出帧都不得命中这一字节形态。
+fn assert_no_dinput_screen_start(scope: &str, frames: &[Vec<u8>]) {
+    for frame in frames {
+        let brick = frame.len() >= 3
+            && frame[0] == 0x05
+            && frame[1] == 0xA5
+            && frame[2] == SCREEN_CMD_START;
+        assert!(
+            !brick,
+            "{scope}:出现 DInput 版屏幕 start(砖路禁令违反):{:02x?}",
+            &frame[..frame.len().min(12)]
+        );
+    }
+}
+
+/// 守卫:对已知全部代码路径(成功、重发、失联退回)执行禁令扫描。
+fn assert_brick_ban_on_all_paths(outcomes: &[(&str, &Outcome)]) {
+    for (scope, outcome) in outcomes {
+        assert_no_dinput_screen_start(scope, &outcome.dinput_frames);
+        assert_no_dinput_screen_start(scope, &outcome.usb_frames);
+        // 顺带钉死通道形状:usbfs 出帧都是 A5 系(XInput 命令帧),
+        // DInput 出帧都是 05 系(12 字节命令帧)
+        for frame in &outcome.usb_frames {
+            assert_eq!(frame[0], 0xA5, "{scope}:usbfs 只发 XInput A5 系帧");
+        }
+        for frame in &outcome.dinput_frames {
+            assert_eq!(frame[0], 0x05, "{scope}:DInput 通道只发 05 系帧");
+            assert_eq!(frame.len(), COMMAND_FRAME_LEN);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 全序列:1 帧动画的快乐路径
+// ---------------------------------------------------------------------------
+
+/// 1 帧 = 985 包(25 604 = 984×26 + 20,末包 FF 填充)。usbfs 侧总写数 =
+/// 1 start + 985 data + 1 end + 1 EndAll + 1 A5 17 = 989;DInput 侧只发
+/// 一条 `05 ED`(fire-and-forget,0xED 不在回显集合)。
+#[test]
+fn one_frame_upload_runs_the_full_documented_sequence() {
+    let outcome = run(&one_frame_animation());
+
+    // DInput 侧:仅一条 05 ED
+    assert_eq!(
+        outcome.dinput_frames,
+        vec![{
+            let mut f = vec![0u8; COMMAND_FRAME_LEN];
+            f[0] = 0x05;
+            f[1] = CMD_SWITCH_MODE;
+            f
+        }],
+        "DInput 通道只发模式切换命令 05 ED"
+    );
+
+    let usb = outcome.usb_frames;
+    assert_eq!(usb.len(), 989, "1+985+1+1+1 = 989 次 URB 写");
+
+    // start(gifType=1、N=1、num=1、period=02、size=0x6404;
+    // crc 手算(sum(bytes 1..9,不含 A5):D0+09+01+01+01+01+02+64+04
+    // = 327 → 0x47)
+    assert_eq!(
+        usb[0],
+        vec![
+            0xA5, 0xD0, 0x09, 0x01, 0x01, 0x01, 0x01, 0x02, 0x64, 0x04, 0x47, 0x00, 0x00, 0x00,
+            0x00
+        ],
+        "start 帧逐字节(§6 布局,crc 不含 A5)"
+    );
+
+    // 第 1 包 data:A5 D1 0000 + 帧头 04 80 02 0A + 22 字节零像素;
+    // crc 手算 = 0x61(与协议金样本 data_frame_encodes_full_chunk 同款)
+    assert_eq!(usb[1][..5], [0xA5, 0xD1, 0x00, 0x00, 0x04][..]);
+    assert_eq!(usb[1][5..8], [0x80, 0x02, 0x0A][..]);
+    assert_eq!(usb[1][8..30], [0x00u8; 22][..]);
+    assert_eq!(usb[1][30], 0x61);
+
+    // 末包 data(offset 984×26 = 0x63F0):20 字节零 + 6×FF 填充;
+    // crc 手算:D1+63+F0+20×00+6×FF = 209+99+240+1530 = 2078 → 0x1E
+    let last_data = &usb[985];
+    assert_eq!(last_data[0..2], [0xA5, 0xD1]);
+    assert_eq!(last_data[2..4], [0x63, 0xF0][..], "末包 offset = 25584");
+    assert_eq!(last_data[4..24], [0x00u8; 20][..]);
+    assert_eq!(last_data[24..30], [0xFFu8; 6][..]);
+    assert_eq!(last_data[30], 0x1E);
+
+    // 985 个 data 包的 offset 严格 0,26,…,25584(每包恰好一次)
+    let offsets: Vec<u16> = usb[1..986]
+        .iter()
+        .map(|f| u16::from_be_bytes([f[2], f[3]]))
+        .collect();
+    let expected: Vec<u16> = (0..985u32).map(|k| (k * 26) as u16).collect();
+    assert_eq!(offsets, expected, "逐包 offset 顺序推进、无跳无重");
+
+    // end(num=1、sent=0x6404;crc 手算(sum bytes 1..7,含 byte7 的 00):
+    // D2+07+01+01+64+04+00 = 323 → 0x43)
+    assert_eq!(
+        usb[986],
+        vec![
+            0xA5, 0xD2, 0x07, 0x01, 0x01, 0x64, 0x04, 0x00, 0x43, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00
+        ]
+    );
+
+    // EndAll(N=1;固件以 D2 应答——quirk 在假件里;crc 手算:
+    // D3+07+01+01+00+00+00 = 220 → 0xDC)
+    assert_eq!(
+        usb[987],
+        vec![
+            0xA5, 0xD3, 0x07, 0x01, 0x01, 0x00, 0x00, 0x00, 0xDC, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00
+        ]
+    );
+
+    // A5 17 切回(crc = A5+17 = 0xBC,含头)
+    assert_eq!(
+        usb[988],
+        vec![
+            0xA5, 0x17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xBC //
+        ]
+    );
+
+    // 接管顺序:detach 一次、claim 一次(第一笔写发生在接管之后)
+    assert_eq!(outcome.firmware.detach_count.load(Ordering::Relaxed), 1);
+    assert_eq!(outcome.firmware.claim_count.load(Ordering::Relaxed), 1);
+
+    outcome.result.expect("快乐路径必须成功");
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.phase, lfd_stationd::lcd_upload::UploadPhase::Done);
+    assert_eq!(snapshot.frames_total, 1);
+    assert_eq!(snapshot.packets_total, 985);
+    assert_eq!(snapshot.frame, 1);
+    assert_eq!(snapshot.packet, 985);
+    assert_eq!(snapshot.error, None);
+}
+
+/// 砖路禁令(工单守卫测试):快乐路径上,两条通道的全部出帧都不得出现
+/// `05 A5 D0` 形态;后续失败分支加入本守卫的场景清单(见各切片)。
+#[test]
+fn dinput_screen_start_is_never_constructed_on_the_happy_path() {
+    let outcome = run(&one_frame_animation());
+    assert_brick_ban_on_all_paths(&[("快乐路径", &outcome)]);
+}

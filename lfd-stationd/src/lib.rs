@@ -10,6 +10,7 @@ pub mod hide;
 pub mod install;
 pub mod ipc;
 pub mod json;
+pub mod lcd_upload;
 pub mod led;
 pub mod lifecycle;
 pub mod monitor;

@@ -1,0 +1,501 @@
+//! LCD 上传编排(M4-4 工单 03):DInput → XInput → usbfs 逐帧上传 → 回切。
+//!
+//! 全序列(spec `.scratch/m4-lcd/spec.md` 与 mac protocol.md §1/§6):
+//!
+//! 1. **准备**:DInput 命令通道发 `05 ED`(fire-and-forget,设备随即
+//!    重枚举)→ 轮询等 `045e:028e` 出现(超时给人话错误,设备应仍在
+//!    DInput,可直接重试);
+//! 2. **接管**:usbfs open → detach xpad → claim interface 0
+//!    (switch-to-dinput.py 实机验证的路径);
+//! 3. **逐帧**:`A5 D0` start → `A5 D1`×985(26 B/包,每包等应答,
+//!    ret=1 重发同一包)→ `A5 D2` end;全部帧后 `A5 D3` EndAll(固件以
+//!    **D2** 应答,quirk);
+//! 4. **回切**:发 `A5 17` → 设备重枚举为 `04b4:2412` → 中继监督者
+//!    下一拍自动重新接入(自恢复,无需编排干预),这里只确认回归。
+//!
+//! **砖路禁令**:DInput 版屏幕 start(`05 A5 D0 …`)会把固件锁进上传
+//!    模式并 NAK 一切 HID OUT(恢复=拔电)——本模块只经 usbfs 发 XInput
+//!    形态(`A5 D0…`),DInput 通道只发 `05 ED`;守卫测试钉死全部出帧
+//!    无此形态(tests/lcd_upload.rs)。
+//!
+//! **退回**:上传异常时 XInput 通道还在——尽力发 `A5 17` 切回 DInput
+//!    并等回归;超时则状态置**需要拔插**(面板/CLI 文案明说),绝不停在
+//!    "半上传"状态不管。
+//!
+//! 进度:帧 x/N、包 y/985 写进 [`UploadCell`],socket 侧轮询
+//! `lcd_status` 拉取(简单可靠,无需事件订阅)。
+
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use lfd_station_protocol::command::{CMD_SWITCH_MODE, encode_command_frame};
+use lfd_station_protocol::xinput_screen::{
+    CMD_SWITCH_TO_DINPUT, DATA_CHUNK_LEN, GIF_TYPE_GIF, SCREEN_CMD_DATA, SCREEN_CMD_END,
+    SCREEN_CMD_START, encode_screen_data, encode_screen_end, encode_screen_end_all,
+    encode_screen_start, encode_xinput_command, parse_screen_reply,
+};
+use lfd_station_screen::{Animation, FRAME_LEN};
+
+use crate::transport::CommandTransport;
+use crate::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
+
+/// 一帧的数据包数:25 604 B = 984×26 + 20(末包 FF 填充)。
+pub const PACKETS_PER_FRAME: u32 = (FRAME_LEN as u32).div_ceil(DATA_CHUNK_LEN as u32);
+
+/// 上传节奏参数(等待轮数 × 间隔 = 总等待时长;测试注入零间隔 +
+/// 小轮数,全确定性,不需要时钟)。
+#[derive(Debug, Clone)]
+pub struct UploadConfig {
+    /// 两次枚举轮询之间的睡眠时长。
+    pub poll_interval: Duration,
+    /// `05 ED` 后等 `045e:028e` 出现的轮询次数。
+    pub xinput_wait_polls: u32,
+    /// `A5 17` 后等 `04b4:2412` 回归的轮询次数。
+    pub dinput_wait_polls: u32,
+    /// 单包应答等待期限(传给 `read_urb`)。
+    pub reply_timeout: Duration,
+    /// 同一包连续 ret=1 重发的上限(超过判设备异常,防固件死循环)。
+    pub resend_limit: u32,
+}
+
+impl Default for UploadConfig {
+    fn default() -> Self {
+        Self {
+            poll_interval: Duration::from_millis(200),
+            xinput_wait_polls: 50, // 10 s:重枚举足够
+            dinput_wait_polls: 50, // 10 s
+            reply_timeout: Duration::from_secs(2),
+            resend_limit: 32,
+        }
+    }
+}
+
+/// 上传生命周期相位(lcd_status 的 `state` 字段)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadPhase {
+    /// 无上传(从未开始或已终结)。
+    Idle,
+    /// 已发 05 ED,等 XInput 枚举与 usbfs 接管。
+    Switching,
+    /// 逐帧 985 包循环(含 EndAll)。
+    Uploading,
+    /// 已发 A5 17,等 DInput 重枚举回归。
+    SwitchingBack,
+    /// 全部成功。
+    Done,
+    /// 失败,但已安全切回 DInput(可直接重试)。
+    Failed,
+    /// 失败且退回超时:设备留在 XInput 模式,需要拔插。
+    NeedsReplug,
+}
+
+impl UploadPhase {
+    /// lcd_status 的字符串形态(字段只增不删,取值亦然)。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            UploadPhase::Idle => "idle",
+            UploadPhase::Switching => "switching",
+            UploadPhase::Uploading => "uploading",
+            UploadPhase::SwitchingBack => "switching_back",
+            UploadPhase::Done => "done",
+            UploadPhase::Failed => "failed",
+            UploadPhase::NeedsReplug => "needs_replug",
+        }
+    }
+
+    /// 是否有上传正在进行(占着 XInput 通道)。
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self,
+            UploadPhase::Switching | UploadPhase::Uploading | UploadPhase::SwitchingBack
+        )
+    }
+}
+
+/// 一份进度快照(lcd_status 的负载)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadSnapshot {
+    pub phase: UploadPhase,
+    /// 当前帧(1-based;0 = 尚未开始帧循环)。
+    pub frame: u32,
+    /// 帧总数(N;0 = idle)。
+    pub frames_total: u32,
+    /// 当前帧内已送达的数据包(1-based;0 = 帧还没发第一包)。
+    pub packet: u32,
+    /// 每帧数据包数(985;0 = idle)。
+    pub packets_total: u32,
+    /// 终态错误(人话;Done/Idle 为 `None`)。
+    pub error: Option<String>,
+}
+
+impl Default for UploadSnapshot {
+    /// 中性起点:从未上传(idle、零进度)。
+    fn default() -> Self {
+        Self {
+            phase: UploadPhase::Idle,
+            frame: 0,
+            frames_total: 0,
+            packet: 0,
+            packets_total: 0,
+            error: None,
+        }
+    }
+}
+
+/// 进度宿主:上传线程写,socket 读(lcd_status)。
+#[derive(Default)]
+pub struct UploadCell {
+    state: Mutex<UploadSnapshot>,
+}
+
+impl UploadCell {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// 当前快照。
+    pub fn snapshot(&self) -> UploadSnapshot {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn update(&self, mutate: impl FnOnce(&mut UploadSnapshot)) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        mutate(&mut state);
+    }
+
+    /// 上传开始(进入 Switching)。
+    fn begin(&self, frames_total: u32) {
+        self.update(|s| {
+            *s = UploadSnapshot {
+                phase: UploadPhase::Switching,
+                frame: 0,
+                frames_total,
+                packet: 0,
+                packets_total: PACKETS_PER_FRAME,
+                error: None,
+            };
+        });
+    }
+
+    /// 进入帧循环的第 `frame` 帧。
+    fn frame_started(&self, frame: u32) {
+        self.update(|s| {
+            s.phase = UploadPhase::Uploading;
+            s.frame = frame;
+            s.packet = 0;
+        });
+    }
+
+    /// 第 `packet` 包已送达。
+    fn packet_done(&self, packet: u32) {
+        self.update(|s| s.packet = packet);
+    }
+
+    /// 进入回切等待。
+    fn switching_back(&self) {
+        self.update(|s| s.phase = UploadPhase::SwitchingBack);
+    }
+
+    /// 终态落笔。
+    fn finish(&self, phase: UploadPhase, error: Option<String>) {
+        self.update(|s| {
+            s.phase = phase;
+            s.error = error;
+        });
+    }
+}
+
+/// 上传失败的完整面貌:人话错误 + 设备是否需要拔插。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LcdUploadError {
+    pub message: String,
+    /// true = 退回失败,设备留在 XInput 模式,请拔插后重试。
+    pub needs_replug: bool,
+}
+
+/// 跑一次完整上传(阻塞;daemon 侧在后台线程里调用,进度写 `progress`)。
+///
+/// `dinput` 是 DInput 命令通道(只用来发 `05 ED`);`usb` 是 usbfs 总线。
+/// 返回 `Err` 时读 `message` 给用户,`needs_replug` 决定文案是否要求拔插。
+pub fn run_upload(
+    dinput: &mut dyn CommandTransport,
+    usb: &dyn UsbFs,
+    anim: &Animation,
+    config: &UploadConfig,
+    progress: &UploadCell,
+) -> Result<(), LcdUploadError> {
+    let total = anim.frames.len();
+    progress.begin(total as u32);
+
+    // 1) 05 ED:切 XInput(fire-and-forget,0xED 不在回显集合)
+    let switch_frame = encode_command_frame(CMD_SWITCH_MODE, &[]);
+    if let Err(err) = dinput.send(&switch_frame) {
+        let message = format!("无法发送模式切换命令 05 ED(手柄可能已拔出):{err}");
+        progress.finish(UploadPhase::Failed, Some(message.clone()));
+        return Err(LcdUploadError {
+            message,
+            needs_replug: false,
+        });
+    }
+
+    // 2) 等 045e:028e 枚举
+    if let Err(err) = wait_present(
+        usb,
+        XINPUT_VID,
+        XINPUT_PID,
+        config.xinput_wait_polls,
+        config.poll_interval,
+    ) {
+        // 05 ED 未生效:设备大概率仍是 DInput,无 XInput 通道可退,
+        // 直接报错让用户重试即可
+        let message = format!("手柄未进入上传模式:{err}");
+        progress.finish(UploadPhase::Failed, Some(message.clone()));
+        return Err(LcdUploadError {
+            message,
+            needs_replug: false,
+        });
+    }
+
+    // 3) usbfs 接管
+    let mut device = match takeover(usb) {
+        Ok(device) => device,
+        Err(err) => {
+            let message = format!("无法接管 XInput 接口:{err}");
+            return Err(recover_after_failure(None, usb, config, progress, message));
+        }
+    };
+
+    // 4) 逐帧上传
+    if let Err(err) = upload_frames(&mut *device, anim, config, progress) {
+        let message = format!("屏幕上传失败:{err}");
+        return Err(recover_after_failure(
+            Some(device),
+            usb,
+            config,
+            progress,
+            message,
+        ));
+    }
+
+    // 5) 回切 + 确认回归(中继由监督者自恢复)
+    progress.switching_back();
+    match back_to_dinput(Some(device), usb, config) {
+        Ok(()) => {
+            progress.finish(UploadPhase::Done, None);
+            Ok(())
+        }
+        Err(back_err) => {
+            let message = format!(
+                "上传已完成,但手柄未切回 DInput 模式({back_err}):请拔插一次手柄,\
+                 上传内容已保存,无需重传"
+            );
+            progress.finish(UploadPhase::NeedsReplug, Some(message.clone()));
+            Err(LcdUploadError {
+                message,
+                needs_replug: true,
+            })
+        }
+    }
+}
+
+/// 轮询等 VID:PID 出现;每轮先探测后睡眠,`polls` 轮用尽报人话超时。
+fn wait_present(
+    usb: &dyn UsbFs,
+    vid: u16,
+    pid: u16,
+    polls: u32,
+    interval: Duration,
+) -> Result<(), String> {
+    for _ in 0..polls {
+        if usb.present(vid, pid) {
+            return Ok(());
+        }
+        thread::sleep(interval);
+    }
+    Err(format!(
+        "等待 USB 设备 {vid:04x}:{pid:04x} 超时({}×{interval:?})",
+        polls.max(1)
+    ))
+}
+
+/// usbfs 接管:open → detach xpad → claim interface 0。
+fn takeover(usb: &dyn UsbFs) -> io::Result<Box<dyn UsbDevice>> {
+    let mut device = usb.open(XINPUT_VID, XINPUT_PID).map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("打开 {XINPUT_VID:04x}:{XINPUT_PID:04x} 失败({err})"),
+        )
+    })?;
+    device.detach_kernel_driver().map_err(|err| {
+        io::Error::other(format!(
+            "detach 内核驱动 xpad 失败(需要 root/udev 权限):{err}"
+        ))
+    })?;
+    device.claim_interface().map_err(|err| {
+        io::Error::other(format!("声明 interface 0 失败(可能被其他程序占用):{err}"))
+    })?;
+    Ok(device)
+}
+
+/// 逐帧上传 + EndAll。进度按帧/包写 `progress`。
+fn upload_frames(
+    device: &mut dyn UsbDevice,
+    anim: &Animation,
+    config: &UploadConfig,
+    progress: &UploadCell,
+) -> Result<(), String> {
+    let total = anim.frames.len() as u8;
+    for (index, frame) in anim.frames.iter().enumerate() {
+        let num = (index + 1) as u8; // §6:num = 1..=N
+        progress.frame_started(num as u32);
+
+        let start = encode_screen_start(GIF_TYPE_GIF, total, num, FRAME_LEN as u16);
+        write_and_wait(
+            device,
+            &start,
+            SCREEN_CMD_START,
+            config,
+            &format!("第 {num}/{total} 帧 start"),
+        )?;
+
+        let mut offset = 0usize;
+        let mut packet = 0u32;
+        while offset < frame.len() {
+            let end = (offset + DATA_CHUNK_LEN).min(frame.len());
+            let data = encode_screen_data(offset as u16, &frame[offset..end]);
+            packet += 1;
+            write_and_wait(
+                device,
+                &data,
+                SCREEN_CMD_DATA,
+                config,
+                &format!("数据包 {packet}/{PACKETS_PER_FRAME}(offset {offset})"),
+            )?;
+            progress.packet_done(packet);
+            offset = end;
+        }
+
+        let end_frame = encode_screen_end(num, FRAME_LEN as u16);
+        write_and_wait(
+            device,
+            &end_frame,
+            SCREEN_CMD_END,
+            config,
+            &format!("第 {num}/{total} 帧 end"),
+        )?;
+    }
+
+    // EndAll:固件以 **D2** 应答(§6 quirk)——按 SCREEN_CMD_END 对齐等
+    let end_all = encode_screen_end_all(total);
+    write_and_wait(device, &end_all, SCREEN_CMD_END, config, "EndAll")
+}
+
+/// 发一帧、按 `expect` 等应答;ret=1 重发同一帧(≤ resend_limit 次)。
+/// 迟到的旧应答(cmd 不符)与普通输入报文跳过,静默到期限报人话。
+fn write_and_wait(
+    device: &mut dyn UsbDevice,
+    frame: &[u8],
+    expect: u8,
+    config: &UploadConfig,
+    what: &str,
+) -> Result<(), String> {
+    let mut resends = 0u32;
+    loop {
+        device
+            .write_urb(frame)
+            .map_err(|err| format!("{what} 写失败:{err}"))?;
+        loop {
+            let report = device
+                .read_urb(config.reply_timeout)
+                .map_err(|err| format!("{what} 无应答({err})"))?;
+            let Some(reply) = parse_screen_reply(&report) else {
+                continue; // 普通输入报文:跳过
+            };
+            if reply.cmd != expect {
+                continue; // 迟到的旧应答:跳过
+            }
+            if reply.wants_resend() {
+                resends += 1;
+                if resends > config.resend_limit {
+                    return Err(format!("{what}:设备连续 {resends} 次要求重发,判异常中止"));
+                }
+                break; // 重发同一帧
+            }
+            return Ok(());
+        }
+    }
+}
+
+/// 尽力退回:持句柄时直接发 A5 17;没句柄(接管失败)重新 open 一把。
+fn back_to_dinput(
+    device: Option<Box<dyn UsbDevice>>,
+    usb: &dyn UsbFs,
+    config: &UploadConfig,
+) -> Result<(), String> {
+    let mut device = match device {
+        Some(device) => device,
+        None => match takeover(usb) {
+            Ok(device) => device,
+            Err(err) => return Err(format!("重新打开 XInput 接口失败:{err}")),
+        },
+    };
+    let frame = encode_xinput_command(CMD_SWITCH_TO_DINPUT, &[]);
+    // 尽力而为:写失败(设备已消失等)也继续等回归——等不到自然超时
+    let written = device.write_urb(&frame);
+    drop(device); // release + close(设备重枚举中,失败无声)
+    if let Err(err) = written {
+        return Err(format!("发送 A5 17 失败:{err}"));
+    }
+    wait_present(
+        usb,
+        DINPUT_VID,
+        DINPUT_PID,
+        config.dinput_wait_polls,
+        config.poll_interval,
+    )
+    .map_err(|err| format!("等待 {DINPUT_VID:04x}:{DINPUT_PID:04x} 回归失败:{err}"))
+}
+
+/// 中途失败的统一退回:尽力 A5 17 → 等 DInput 回归。退回成功 =
+/// Failed(可直接重试);失败 = NeedsReplug(需要拔插,文案明说)。
+///
+/// `device` = 还持有的 XInput 句柄(上传中途失败);`None` = 接管失败
+/// 时没拿到句柄,退回前先重新 open 一把。
+fn recover_after_failure(
+    device: Option<Box<dyn UsbDevice>>,
+    usb: &dyn UsbFs,
+    config: &UploadConfig,
+    progress: &UploadCell,
+    message: String,
+) -> LcdUploadError {
+    progress.switching_back();
+    match back_to_dinput(device, usb, config) {
+        Ok(()) => {
+            let message = format!("{message};已自动切回 DInput,可直接重试上传");
+            progress.finish(UploadPhase::Failed, Some(message.clone()));
+            LcdUploadError {
+                message,
+                needs_replug: false,
+            }
+        }
+        Err(back_err) => {
+            let message = format!(
+                "{message};切回 DInput 失败({back_err}):请拔插手柄后重试\
+                 (设备留在 XInput 模式,重新插拔即可恢复,无需断电救砖)"
+            );
+            progress.finish(UploadPhase::NeedsReplug, Some(message.clone()));
+            LcdUploadError {
+                message,
+                needs_replug: true,
+            }
+        }
+    }
+}
