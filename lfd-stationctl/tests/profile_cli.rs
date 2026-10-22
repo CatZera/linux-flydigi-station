@@ -256,3 +256,24 @@ fn use_rejects_out_of_range_slots_before_any_frame() {
     assert!(parse_use_args(&owned(&["--wat"])).is_err());
     assert_eq!(parse_use_args(&owned(&["7"])).unwrap(), 7);
 }
+
+/// FakeTransport 的 react 脚本化语义对 payload-echo 事务同样成立:
+/// 命令(如 05 50 05,cmd 字节 0x50)发出时其应答才入队——"设备的
+/// 应答跟着命令走",不分等待路径(transact / transact_payload_echo)。
+/// 这是 config list 的"枚举后重发 05 50 05"ack 脚本化的前提:前面的
+/// blob 读收尾会 drain 掉预推的应答,只有 react 的按命令触发能活下来。
+#[test]
+fn fake_transport_reactions_fire_for_payload_echo_transactions() {
+    use lfd_stationctl::transport::CommandTransport;
+
+    let mut fake = FakeTransport::new();
+    fake.react(0x50, [switch_ack()]);
+
+    let reply = fake
+        .transact_payload_echo(
+            &[0x05, 0x50, 0x05, 0x02, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[0x50, 0x05],
+        )
+        .expect("react 预设的 ack 应被 payload-echo 事务取到");
+    assert_eq!(reply, switch_ack());
+}

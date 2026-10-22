@@ -169,6 +169,13 @@ impl CommandTransport for FakeTransport {
 
     fn transact_payload_echo(&mut self, command: &[u8], echo: &[u8]) -> io::Result<Vec<u8>> {
         self.sent_frames.push(command.to_vec());
+        // react 的"命令 → 应答流"触发不分等待路径(与 transact 同款):
+        // 命令字节匹配时预设应答才入队
+        if command.len() >= 2
+            && let Some(frames) = self.reactions.remove(&command[1])
+        {
+            self.replies.extend(frames);
+        }
         // 与真实传输同语义:跳过不匹配的帧,等到第一条 payload 回显匹配
         while let Some(reply) = self.replies.pop_front() {
             if is_payload_echo(&reply, echo) {
