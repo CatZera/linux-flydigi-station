@@ -32,8 +32,34 @@ pub const TITLE_LEN: usize = 20;
 /// 标题区结束偏移(不含)。
 pub const TITLE_END: usize = TITLE_OFFSET + TITLE_LEN;
 
-/// 标题至多的 UCS-2 码元数(20 字节 ÷ 2)。
+/// 槽位标题至多的 UCS-2 码元数(20 字节 ÷ 2)。
 pub const TITLE_MAX_CODE_UNITS: usize = TITLE_LEN / 2;
+
+/// profile 域的前置拒绝错误:改任何字节、发任何帧之前就报人话错误,
+/// 调用方(CLI)在展示层原样透出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProfileError {
+    /// 标题超过 10 个 UCS-2 码元(wire 上 20 字节装不下;不静默截断)。
+    TitleTooLong {
+        /// 实际码元数(增补平面字符按 2 计)。
+        code_units: usize,
+        /// 上限([`TITLE_MAX_CODE_UNITS`])。
+        max: usize,
+    },
+}
+
+impl std::fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ProfileError::TitleTooLong { code_units, max } => write!(
+                f,
+                "标题占了 {code_units} 个 UCS-2 码元,超过上限 {max}(emoji 等增补平面字符每个占 2 个)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ProfileError {}
 
 /// 槽位标题(offset 770..789,UTF-16LE,≤10 码元)的编解码。
 pub struct ProfileTitle;
@@ -58,5 +84,27 @@ impl ProfileTitle {
             .rposition(|&unit| unit != 0)
             .map_or(0, |last| last + 1);
         String::from_utf16(&units[..end]).ok()
+    }
+
+    /// 把名字编码成 20 字节 UTF-16LE(尾部零填充)。
+    ///
+    /// 拒绝(改任何字节之前):超过 [`TITLE_MAX_CODE_UNITS`] 个 UCS-2
+    /// 码元。**孤立代理对不可能出现在这里**——入参是 `&str`,UTF-8 的
+    /// 有效性由类型保证,`encode_utf16` 对增补平面字符产出成对的代理
+    /// 码元;畸形 UTF-16 只可能来自 blob 侧,由 [`Self::decode`] 返回
+    /// `None` 拒绝。
+    pub fn encode(name: &str) -> Result<[u8; TITLE_LEN], ProfileError> {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        if units.len() > TITLE_MAX_CODE_UNITS {
+            return Err(ProfileError::TitleTooLong {
+                code_units: units.len(),
+                max: TITLE_MAX_CODE_UNITS,
+            });
+        }
+        let mut title = [0u8; TITLE_LEN];
+        for (slot, unit) in title.chunks_exact_mut(2).zip(&units) {
+            slot.copy_from_slice(&unit.to_le_bytes());
+        }
+        Ok(title)
     }
 }

@@ -6,7 +6,9 @@
 //! 笔记 06 §3.2/§4。期望值全部为手写的独立字面量(码点逐个查表换算,
 //! 不用与实现相同的方式重算)。
 
-use lfd_station_protocol::profile::{ProfileTitle, TITLE_END, TITLE_LEN, TITLE_OFFSET};
+use lfd_station_protocol::profile::{
+    ProfileError, ProfileTitle, TITLE_END, TITLE_LEN, TITLE_MAX_CODE_UNITS, TITLE_OFFSET,
+};
 
 /// 构造一份 790B 合成 blob:未建模字节填 0xA5(后续往返测试用它证明
 /// "其余字节逐字节保留"),标题区由调用方给定字节覆写。
@@ -86,4 +88,66 @@ fn decodes_a_blob_shorter_than_the_title_region_as_none() {
     let mut blob = synthetic_blob(&[0x00; TITLE_LEN]);
     blob.truncate(TITLE_END - 1);
     assert_eq!(ProfileTitle::decode(&blob), None);
+}
+
+// ---------------------------------------------------------------------------
+// 编码:名字 → 20 字节 UTF-16LE(尾部零填充)。拒绝只发生在改动任何
+// 字节之前(超长 → 人话错误,不截断、不猜)。
+// ---------------------------------------------------------------------------
+
+/// 金样本:恰好 10 个 ASCII 码元占满 20 字节,无零填充余量。
+#[test]
+fn encodes_a_ten_unit_title_that_fills_the_region() {
+    let encoded = ProfileTitle::encode("ABCDEFGHIJ").expect("10 码元必须编过");
+    let expected: [u8; TITLE_LEN] = [
+        0x41, 0x00, 0x42, 0x00, 0x43, 0x00, 0x44, 0x00, 0x45, 0x00, //
+        0x46, 0x00, 0x47, 0x00, 0x48, 0x00, 0x49, 0x00, 0x4a, 0x00,
+    ];
+    assert_eq!(encoded, expected);
+}
+
+/// 11 个码元装不进 10 码元的标题区:拒绝并给出人话错误(带实际码元数),
+/// 不静默截断。
+#[test]
+fn rejects_an_eleven_unit_title_with_a_human_message() {
+    let err = ProfileTitle::encode("ABCDEFGHIJK").expect_err("11 码元必须拒绝");
+    assert_eq!(
+        err,
+        ProfileError::TitleTooLong {
+            code_units: 11,
+            max: TITLE_MAX_CODE_UNITS,
+        }
+    );
+    let msg = err.to_string();
+    assert!(msg.contains("11"), "错误信息带实际码元数:{msg}");
+    assert!(msg.contains("10"), "错误信息带上限:{msg}");
+}
+
+/// 增补平面字符(emoji,🎮 = U+1F3AE)是一对代理码元,占 2 个名额:
+/// 5 个 emoji 恰好 10 码元编过,6 个(12 码元)拒绝。
+#[test]
+fn counts_astral_characters_as_two_code_units_each() {
+    let five = ProfileTitle::encode("🎮🎮🎮🎮🎮").expect("5 × 2 = 10 码元必须编过");
+    // 手算代理对:U+1F3AE → 高代理 U+D83C、低代理 U+DFAE。
+    let expected_head: [u8; 4] = [0x3c, 0xd8, 0xae, 0xdf];
+    assert_eq!(&five[..4], &expected_head, "首字符的代理对字节");
+
+    let err = ProfileTitle::encode("🎮🎮🎮🎮🎮🎮").expect_err("6 × 2 = 12 码元必须拒绝");
+    assert_eq!(
+        err,
+        ProfileError::TitleTooLong {
+            code_units: 12,
+            max: TITLE_MAX_CODE_UNITS,
+        }
+    );
+}
+
+/// 编码→解码往返:短标题零填充补尾,decode 剥尾后原样取回。
+#[test]
+fn round_trips_a_short_title_through_encode_and_decode() {
+    let encoded = ProfileTitle::encode("赛车").expect("2 码元必须编过");
+    assert_eq!(
+        ProfileTitle::decode(&synthetic_blob(&encoded)).as_deref(),
+        Some("赛车")
+    );
 }
