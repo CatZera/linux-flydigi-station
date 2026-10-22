@@ -4,9 +4,13 @@
 
 **Blocked by:** 01, 02, M4-3 工单01(daemon socket)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 假 usbfs 传输注入:全序列/ret=1 重发/中途失败退回
 - [ ] DInput-start 禁令守卫测试
 - [ ] 切换→重枚举→上传→回切 中继暂停/恢复接线
 - [ ] 三关全绿;实机项(真壁纸、断电语义)记 verified.md
+
+## Comments
+
+- 2026-10-22:实现合入 9631df0(70 套件)。状态机/退回/砖路守卫/锁一拍纪律详见提交;socket lcd_upload/lcd_status 就绪,U1-U5 待验登记。
