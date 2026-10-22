@@ -370,3 +370,38 @@ fn list_queries_active_first_reads_all_slots_then_reapplies() {
     assert!(!other.contains("激活"), "非激活槽不得带标记:\n{out}");
     assert!(out.contains("(空)"), "空标题如实标注:\n{out}");
 }
+
+#[test]
+fn list_degrades_gracefully_when_the_active_query_reply_does_not_parse() {
+    let mut fake = FakeTransport::new();
+    let blobs = eight_slot_blobs();
+    // 查询有应答但不是推定形状(普通输入帧:byte 15 无回显)
+    let mut plain = [0u8; 32];
+    plain[0] = 0x04;
+    fake.react(235, [plain.to_vec()]);
+    for blob in &blobs {
+        fake.react(235, parcel_frames(blob, 235, 0));
+    }
+
+    let out = run_list(&mut fake).expect("形状不符是降级不是错误");
+
+    // 8 槽仍然全列,但没有任何激活标记
+    for slot in 0..=7u8 {
+        assert!(
+            out.contains(&format!("槽 {slot}")),
+            "槽 {slot} 要列出:\n{out}"
+        );
+    }
+    assert!(
+        !out.lines().any(|l| l.contains("←")),
+        "形状不符时不得标激活标记:\n{out}"
+    );
+    // 如实说明:未知 + 推定形状 + 切回指引;且不得发任何重发帧(不知道
+    // 该恢复谁)
+    assert!(out.contains("未知"), "要说清激活槽未知:\n{out}");
+    assert!(out.contains("实机待验"), "要说明形状是推定的:\n{out}");
+    assert!(
+        fake.sent().iter().all(|f| f[1] != 0x50),
+        "未知激活槽时不得盲发 05 50 05"
+    );
+}
