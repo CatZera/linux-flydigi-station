@@ -11,6 +11,7 @@ pub mod info;
 pub mod install;
 pub mod led;
 pub mod sleep;
+pub mod status;
 
 // 传输层/分块写/震动执行自 M4-3 起归 lfd-stationd(CLI 与守护进程共用:
 // 守护进程 socket 命令走同一 CommandTransport 协议)。这里按原路径
