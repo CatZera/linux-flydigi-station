@@ -66,7 +66,7 @@ pub fn parse_title_set_args(args: &[String]) -> Result<TitleSetRequest, String> 
         .ok_or("缺少标题:至多 10 个 UCS-2 码元(emoji 等增补平面字符每个占 2)")?
         .clone();
     let mut yes = false;
-    while let Some(arg) = it.next() {
+    for arg in it {
         match arg.as_str() {
             "--yes" => yes = true,
             other => {
