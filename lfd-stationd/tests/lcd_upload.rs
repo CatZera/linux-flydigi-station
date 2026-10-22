@@ -446,10 +446,24 @@ fn dinput_screen_start_is_never_constructed_on_any_tested_path() {
     let endless = run_with(&one_frame_animation(), &low_limit, |fw, _, _| {
         fw.resend_forever_offset.store(26 * 100, Ordering::Relaxed);
     });
+    let silent = run_with(&one_frame_animation(), &config(), |fw, _, _| {
+        fw.silent_from_write.store(5, Ordering::Relaxed);
+    });
+    let dead = run_with(&one_frame_animation(), &config(), |fw, _, _| {
+        fw.dead_from_write.store(900, Ordering::Relaxed);
+    });
+    let mut no_return = config();
+    no_return.resend_limit = 3;
+    let switchback_fail = run_with(&one_frame_animation(), &no_return, |_fw, bus, _| {
+        bus.dinput_returns.store(false, Ordering::Relaxed);
+    });
     assert_brick_ban_on_all_paths(&[
         ("快乐路径", &happy),
         ("ret=1 重发", &resend),
         ("无限重发中止", &endless),
+        ("中途静默退回", &silent),
+        ("中途失联需拔插", &dead),
+        ("EndAll 后切回失败", &switchback_fail),
     ]);
 }
 
@@ -515,4 +529,83 @@ fn endless_resend_requests_abort_with_a_friendly_error() {
     // 退回:写序列的最后一帧是 A5 17
     let usb = outcome.usb_frames;
     assert_eq!(usb.last().unwrap()[..2], [0xA5, 0x17]);
+}
+
+// ---------------------------------------------------------------------------
+// 中途失败退回:尽力 A5 17 → 等 DInput;超时置"需要拔插"
+// ---------------------------------------------------------------------------
+
+/// 设备第 4 包起静默(命令收下、不应答):编排报人话错误并尽力退回——
+/// A5 17 仍可达,假件里 DInput 随之回归,状态 = Failed(可直接重试),
+/// 不需要拔插。
+#[test]
+fn silent_device_mid_upload_recovers_back_to_dinput() {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t| {
+        fw.silent_from_write.store(5, Ordering::Relaxed); // start+3 包之后
+    });
+
+    let error = outcome.result.expect_err("静默必须失败");
+    assert!(
+        error.message.contains("数据包 4") && error.message.contains("无应答"),
+        "错误定位到包号:{message}",
+        message = error.message
+    );
+    assert!(!error.needs_replug, "退回成功,无需拔插");
+    assert!(
+        error.message.contains("已自动切回 DInput"),
+        "文案明说已退回:{message}",
+        message = error.message
+    );
+
+    // 写序列:正常部分 + 失败的那包 + A5 17 收尾
+    let usb = &outcome.usb_frames;
+    assert_eq!(usb.last().unwrap()[..2], [0xA5, 0x17], "最后一笔是 A5 17");
+
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.phase, UploadPhase::Failed);
+    assert_eq!(snapshot.frame, 1);
+    assert_eq!(snapshot.packet, 3, "进度停在最后送达的包");
+    assert!(
+        snapshot.error.as_deref().unwrap_or("").contains("数据包 4"),
+        "进度错误同源"
+    );
+}
+
+/// 设备直接消失(写报错):A5 17 也发不出去,DInput 不会回归 → 状态 =
+/// NeedsReplug,文案明说"拔插",且说明重新插拔即可恢复(非断电救砖)。
+#[test]
+fn dead_device_mid_upload_reports_needs_replug() {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t| {
+        fw.dead_from_write.store(900, Ordering::Relaxed);
+    });
+
+    let error = outcome.result.expect_err("设备消失必须失败");
+    assert!(error.needs_replug, "退回失败 → 需要拔插");
+    assert!(
+        error.message.contains("拔插"),
+        "文案要求拔插:{message}",
+        message = error.message
+    );
+    assert_eq!(outcome.progress.snapshot().phase, UploadPhase::NeedsReplug);
+}
+
+/// 全部帧 + EndAll 已成功,但 A5 17 之后 DInput 不回归(切回失败):
+/// 内容已上传,状态 = NeedsReplug,文案明说"上传已完成/已保存"。
+#[test]
+fn switchback_failure_after_endall_keeps_needs_replug_with_saved_hint() {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, bus, _t| {
+        let _ = fw;
+        bus.dinput_returns.store(false, Ordering::Relaxed);
+    });
+
+    let error = outcome.result.expect_err("DInput 不回归必须报错");
+    assert!(error.needs_replug);
+    assert!(
+        error.message.contains("上传已完成"),
+        "文案点明内容已保存:{message}",
+        message = error.message
+    );
+    // 全序列照常走完(989 写),只是回程确认失败
+    assert_eq!(outcome.usb_frames.len(), 989);
+    assert_eq!(outcome.progress.snapshot().phase, UploadPhase::NeedsReplug);
 }
