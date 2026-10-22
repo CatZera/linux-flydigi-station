@@ -256,22 +256,6 @@ impl DaemonSocket for CapturingSocket {
     }
 }
 
-impl CapturingSocket {
-    fn sent_paths(&self) -> Vec<String> {
-        self.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|line| {
-                serde_json::from_str::<Value>(line).unwrap()["path"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            })
-            .collect()
-    }
-}
-
 fn post_bytes(uri: &str, body: &[u8]) -> Request<Body> {
     Request::builder()
         .method("POST")
