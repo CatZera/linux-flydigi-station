@@ -313,3 +313,24 @@ identity+turbo 的自身 id 改写、off 保留频率字节、满表追加拒绝
   `MacroEnableType` 枚举推断(press=按住执行、click=点击切换),实机
   按键验证;`macro show` 回读与写入宏一致;宏执行期间改键/turbo 的
   交互未文档,观测到异常如实记。
+
+<a id="sec-m4-lcd"></a>
+## M4-4 LCD 上传编排(工单 03:切换/usbfs/状态机/退回)
+
+全部逻辑离线覆盖(lfd-stationd/tests/lcd_upload.rs + usbfs.rs + daemon_ipc.rs,
+假固件按 protocol.md §6 语义逐包应答):05 ED → 等 045e:028e → detach xpad/
+claim 0 → 逐帧 start/985×data/end → EndAll(以 D2 应答 quirk)→ A5 17 → 等
+04b4:2412;ret=1 重发、resend 上限、静默/失联退回(Failed vs 需要拔插)、
+砖路禁令守卫(全部出帧无 `05 A5 D0` 形态)。usbfs ioctl 半边移植自实机
+验证过的 `switch-to-dinput.py`(2026-10-21 首次实机会话用它切回 DInput 成功)。
+
+实机待验项见总览 U1–U5;重点:
+
+- **U1/U2 是验收核心**(真壁纸/动画显示);协议路径(045e:028e 接管、
+  A5 D0/D1/D2/D3 序列)在实机上的吞吐 ≈4.5 s/帧(§6),35 帧 GIF 全程
+  ≈2.6 分钟,lcd_status 的进度轮询应能看到包级推进。
+- **U4 断电语义**决定面板文案:若 EndAll 不落 flash,需在 UI 提示
+  "断电回退"(同 config 不 save 的语义)。
+- **U5 权限**:usbfs 需要对 /dev/bus/usb 的写权限 + detach 内核驱动
+  (CAP 或 udev);hidraw 的 uaccess ACL 不覆盖它,实机裁决后可能需要
+  install 工单补一条 udev 规则。
