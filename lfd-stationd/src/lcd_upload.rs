@@ -224,10 +224,14 @@ pub struct LcdUploadError {
 
 /// 跑一次完整上传(阻塞;daemon 侧在后台线程里调用,进度写 `progress`)。
 ///
-/// `dinput` 是 DInput 命令通道(只用来发 `05 ED`);`usb` 是 usbfs 总线。
-/// 返回 `Err` 时读 `message` 给用户,`needs_replug` 决定文案是否要求拔插。
+/// `send_switch` 只用来发那一条 `05 ED`——设计成一次性闭包正是为了
+/// **锁一拍**纪律:daemon 的共享 DInput 句柄在命令期间持锁,若整个
+/// 上传(分钟级)都握着它,中继主循环就读不到重枚举后的 ENODEV,会话
+/// 不结束、状态不落 false。闭包让调用方在发送瞬间借锁、发完即还。
+/// `usb` 是 usbfs 总线。返回 `Err` 时读 `message` 给用户,
+/// `needs_replug` 决定文案是否要求拔插。
 pub fn run_upload(
-    dinput: &mut dyn CommandTransport,
+    send_switch: impl FnOnce(&[u8]) -> std::io::Result<()>,
     usb: &dyn UsbFs,
     anim: &Animation,
     config: &UploadConfig,
@@ -248,7 +252,7 @@ pub fn run_upload(
 
     // 1) 05 ED:切 XInput(fire-and-forget,0xED 不在回显集合)
     let switch_frame = encode_command_frame(CMD_SWITCH_MODE, &[]);
-    if let Err(err) = dinput.send(&switch_frame) {
+    if let Err(err) = send_switch(&switch_frame) {
         let message = format!("无法发送模式切换命令 05 ED(手柄可能已拔出):{err}");
         progress.finish(UploadPhase::Failed, Some(message.clone()));
         return Err(LcdUploadError {
@@ -577,10 +581,15 @@ impl UploadLauncher for ThreadedUploadLauncher {
         let spawned = thread::Builder::new()
             .name("lfd-stationd-lcd-upload".into())
             .spawn(move || {
-                // 05 ED 经共享句柄发出:此刻 DInput 会话若刚被拔线拆台,
-                // 写失败由 run_upload 转成"手柄可能已拔出"的人话错误
-                let mut transport = shared.transport(crate::shared_device::DEFAULT_REPLY_TIMEOUT);
-                let _ = run_upload(&mut transport, &*usb, &animation, &config, &cell);
+                // 05 ED 经共享句柄发出:借锁一拍、发完即还(锁纪律见
+                // run_upload 文档);此刻 DInput 会话若刚被拔线拆台,写
+                // 失败由 run_upload 转成"手柄可能已拔出"的人话错误
+                let send_switch = move |frame: &[u8]| -> std::io::Result<()> {
+                    shared
+                        .transport(crate::shared_device::DEFAULT_REPLY_TIMEOUT)
+                        .send(frame)
+                };
+                let _ = run_upload(send_switch, &*usb, &animation, &config, &cell);
             });
         spawned.map_err(|err| format!("上传线程无法启动:{err}"))?;
         Ok(())

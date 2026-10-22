@@ -30,7 +30,7 @@ use lfd_stationd::lcd_upload::{
     run_upload,
 };
 use lfd_stationd::shared_device::SharedVendor;
-use lfd_stationd::transport::FakeTransport;
+use lfd_stationd::transport::{CommandTransport, FakeTransport};
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
 // ---------------------------------------------------------------------------
@@ -289,7 +289,7 @@ fn run_with(
     tune(Arc::clone(&firmware), Arc::clone(&bus), &mut dinput);
 
     let progress = UploadCell::new();
-    let result = run_upload(&mut dinput, &*bus, anim, config, &progress);
+    let result = run_upload(|frame| dinput.send(frame), &*bus, anim, config, &progress);
     Outcome {
         result,
         dinput_frames: dinput.sent().to_vec(),
@@ -700,10 +700,10 @@ fn threaded_launcher_runs_the_upload_in_background_until_done() {
     let firmware = Firmware::new();
     let bus = FakeBus::with(Arc::clone(&firmware));
     let mut cfg = config();
-    cfg.poll_interval = Duration::from_millis(20);
-    // XInput 第 3 次 present 才出现:Switching 相位保底 ~40ms,
-    // 二连启动的忙检查有确定的活跃窗口可撞
-    bus.xinput_present_from_call.store(3, Ordering::Relaxed);
+    // 轮询 200ms、XInput 第 4 次 present 才出现:Switching 相位保底
+    // ~600ms——忙检查与锁纪律探测都有确定的活跃窗口可撞
+    cfg.poll_interval = Duration::from_millis(200);
+    bus.xinput_present_from_call.store(4, Ordering::Relaxed);
 
     let launcher = ThreadedUploadLauncher::new(bus, cfg);
     let hid = Arc::new(FakeHidState {
@@ -729,6 +729,24 @@ fn threaded_launcher_runs_the_upload_in_background_until_done() {
         Err(busy) => assert!(busy.contains("进行中"), "{busy}"),
         Ok(()) => panic!("活跃相位内的二连启动必须被拒"),
     }
+
+    // 锁纪律:上传线程只借 DInput 句柄**一拍**发 05 ED,不得长期持锁——
+    // 否则中继主循环读不到重枚举后的 ENODEV,会话不结束、imu_streaming
+    // 不落 false(忙窗口内探测开一条命令通道,必须立刻拿得到锁)
+    let probe_shared = Arc::clone(&shared);
+    let (probe_tx, probe_rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let sent = probe_shared
+            .transport(Duration::from_millis(1))
+            .send(&[0x05, 0x0f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let _ = probe_tx.send(sent);
+    });
+    // 期限(250ms)远短于活跃窗口(≥600ms):若上传线程长期持锁,
+    // 探测在窗口内必拿不到锁 → 红
+    probe_rx
+        .recv_timeout(Duration::from_millis(250))
+        .expect("共享句柄的锁在上传期间必须可拿(只借一拍)")
+        .expect("探测命令应当写成功");
 
     // 轮询到终态:先等线程开跑(离开 idle),再等离开活跃相位
     //(全假件 + 毫秒级节奏,5s 上限足够宽)
