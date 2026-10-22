@@ -609,3 +609,72 @@ fn switchback_failure_after_endall_keeps_needs_replug_with_saved_hint() {
     assert_eq!(outcome.usb_frames.len(), 989);
     assert_eq!(outcome.progress.snapshot().phase, UploadPhase::NeedsReplug);
 }
+
+// ---------------------------------------------------------------------------
+// 准备段:05 ED 发出但 XInput 不出现 / 空动画前置拒绝
+// ---------------------------------------------------------------------------
+
+/// `05 ED` 已发,但 `045e:028e` 一直不出现:等待轮数用尽报人话错误
+/// (点名 045e:028e,提示手柄应仍在 DInput、可重试);不碰 usbfs、
+/// 不需要拔插。此时 DInput 会话还在,无需退回。
+#[test]
+fn xinput_never_enumerating_times_out_with_a_friendly_error() {
+    let outcome = run_with(&one_frame_animation(), &config(), |_fw, bus, _t| {
+        bus.xinput_present_from_call
+            .store(u32::MAX, Ordering::Relaxed); // 永不出现
+    });
+
+    let error = outcome.result.expect_err("等不到 XInput 必须失败");
+    assert!(
+        error.message.contains("045e:028e"),
+        "错误点名 VID:PID:{message}",
+        message = error.message
+    );
+    assert!(
+        error.message.contains("未进入上传模式"),
+        "人话说清发生了什么:{message}",
+        message = error.message
+    );
+    assert!(!error.needs_replug, "设备仍在 DInput,无需拔插");
+
+    // DInput 通道只发了 05 ED;usbfs 侧一笔未写(open 都没发生)
+    assert_eq!(outcome.dinput_frames.len(), 1);
+    assert!(
+        outcome.usb_frames.is_empty(),
+        "XInput 没出现,不得向 usbfs 写任何东西"
+    );
+    assert_eq!(outcome.progress.snapshot().phase, UploadPhase::Failed);
+}
+
+/// 空动画(零帧)与超长动画(>255 帧,start 帧的 N 是单字节)都在发
+/// 任何东西之前前置拒绝——协议形态错误,不是设备问题。
+#[test]
+fn empty_animation_is_rejected_before_touching_any_channel() {
+    let empty = Animation {
+        frames: vec![],
+        delays_ms: vec![],
+    };
+    let outcome = run(&empty);
+
+    let error = outcome.result.expect_err("空动画必须拒绝");
+    assert!(
+        error.message.contains("帧"),
+        "人话点名帧数问题:{message}",
+        message = error.message
+    );
+    assert!(!error.needs_replug);
+    assert!(outcome.dinput_frames.is_empty(), "DInput 通道未发 05 ED");
+    assert!(outcome.usb_frames.is_empty());
+    assert_eq!(outcome.progress.snapshot().phase, UploadPhase::Failed);
+
+    // >255 帧:start 帧 N 单字节装不下,同样前置拒绝(convert 上游
+    // 限 35 帧,这里兜底手搓 Animation 的调用方)
+    let too_many = Animation {
+        frames: vec![black_frame(); 256],
+        delays_ms: vec![0; 256],
+    };
+    let outcome = run(&too_many);
+    assert!(outcome.result.is_err(), "256 帧必须拒绝");
+    assert!(outcome.dinput_frames.is_empty());
+    assert!(outcome.usb_frames.is_empty());
+}

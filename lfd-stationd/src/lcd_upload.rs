@@ -233,6 +233,16 @@ pub fn run_upload(
     progress: &UploadCell,
 ) -> Result<(), LcdUploadError> {
     let total = anim.frames.len();
+    // 前置拒绝:start 帧的 N 是单字节,0 帧 / >255 帧是协议形态错误,
+    // 不是设备问题——不碰任何通道(convert() 上限 35 帧,这里兜底)
+    if total == 0 || total > u8::MAX as usize {
+        let message = format!("动画帧数非法({total} 帧):需要 1..=255 帧");
+        progress.finish(UploadPhase::Failed, Some(message.clone()));
+        return Err(LcdUploadError {
+            message,
+            needs_replug: false,
+        });
+    }
     progress.begin(total as u32);
 
     // 1) 05 ED:切 XInput(fire-and-forget,0xED 不在回显集合)
