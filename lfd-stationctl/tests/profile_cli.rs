@@ -405,3 +405,26 @@ fn list_degrades_gracefully_when_the_active_query_reply_does_not_parse() {
         "未知激活槽时不得盲发 05 50 05"
     );
 }
+
+/// `config --help` 的危险分级契约(照 config_usage/keymap_usage 先例):
+/// 三个新子命令的用法、危险级与 caveat 语义都要钉进帮助。
+#[test]
+fn config_usage_documents_the_profile_subcommands() {
+    let usage = lfd_stationctl::config::config_usage();
+    for expected in [
+        "title get",
+        "title set",
+        "use <槽>",
+        "list",
+        "激活",
+        "纯读",
+        "需确认",
+        "UCS-2 码元",
+        "立即",
+    ] {
+        assert!(
+            usage.contains(expected),
+            "config 帮助缺少 {expected:?}:\n{usage}"
+        );
+    }
+}
