@@ -9,7 +9,9 @@ pub mod fdgprofile;
 pub mod forceadapt;
 pub mod info;
 pub mod install;
+pub mod keymap;
 pub mod led;
+pub mod macros;
 pub mod sleep;
 pub mod status;
 

@@ -1,6 +1,6 @@
 # Spec: M4-1 按键映射 + 宏 —— 32 键表与宏区的编解码与 CLI
 
-Status: ready-for-agent
+Status: resolved
 来源:PROMPT.md v1.0 的 M4 迭代清单第一项;布局事实全部来自实测文档(flydigi-space-station-mac protocol.md §4,在 Apex 4 出厂 profile 上验证)。
 
 ## Problem Statement

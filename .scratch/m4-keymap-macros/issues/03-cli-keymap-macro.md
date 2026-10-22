@@ -4,10 +4,14 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] keymap show:32 键全表渲染(identity/remap 目标名/宏/键鼠 + turbo 状态)
 - [ ] keymap set:单键重映射/恢复 identity/turbo 设置;未知键名与非法 target 前置报错
 - [ ] macro show / macro write(JSON);--yes 门禁与既有 restore 语义一致(含 LED 原样回写)
 - [ ] FakeTransport 测试:读脚本+写帧断言+门禁分支;--help 危险分级文案
 - [ ] verified.md 补待验条目(改键游戏内生效、turbo 体感、宏出招——实机)
+
+## Comments
+
+- 2026-10-22:两段实现合入 91223d4(59 套件全绿)。keymap show/set 与 macro show/write 全语法见提交;M4-1 全部完成。
