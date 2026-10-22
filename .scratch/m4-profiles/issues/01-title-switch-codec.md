@@ -4,9 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 标题 UTF-16LE 编解码(ASCII/中文/截断)金样本;往返逐字节保留
 - [ ] 切换帧编码 + ack 判别;查询帧解析(r[3]=slot)
 - [ ] 槽号 0–7 校验;游标语义 caveat 文档化
 - [ ] 三关全绿
+
+## Comments
+
+- 2026-10-22:两段实现(首代理 5 提交+续作补 decode 截断边界)合入 b159226;334 测试;API 见 profile 模块。
