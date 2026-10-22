@@ -54,6 +54,12 @@ pub const FLASH_SUB_RANDOM_ID: u8 = 0x02;
 /// 应答 `r[5]==1` 为成功)。不保存则断电丢失。
 pub const FLASH_SUB_SAVE: u8 = 0x03;
 
+/// flash 族子命令:激活配置(`05 50 05 <slot>`;实测 0→1→0 验证,
+/// protocol.md §3 "Switch active config" 行)。应答同族走偏移 3 的
+/// payload 回显(子命令回显在 `r[4]`,由 `50 02` 实测形态类推,
+/// 实机待验)。
+pub const FLASH_SUB_ACTIVATE: u8 = 0x05;
+
 /// 输入流 report id(`04` 系,命令应答也住在这里)。
 pub const INPUT_REPORT_ID: u8 = 0x04;
 

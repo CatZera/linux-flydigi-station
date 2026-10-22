@@ -4,9 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 静态图(任意尺寸,letterbox 或拉伸,选定一种并成文)→ 单帧 bin 逐字节金样本
 - [ ] 量化边界 0/127/128/255 → 5/6/5 位精确值;RGB565 大端
 - [ ] GIF 多帧:延时、>35 帧拒绝、帧数上限常量
 - [ ] 依赖仅 image crate;三关全绿
+
+## Comments
+
+- 2026-10-22:实现子代理 TDD 完成并合入 94f933a(9 测试;API:convert()->Animation{frames,delays_ms},FRAME_LEN 25604,MAX_FRAMES 35;策略=拉伸)。

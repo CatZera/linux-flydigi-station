@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["lfd-station-protocol", "lfd-stationd", "lfd-stationctl"]
+members = [
+    "lfd-station-protocol",
+    "lfd-station-screen",
+    "lfd-stationd",
+    "lfd-stationctl",
+]
 
 [workspace.package]
 version = "0.1.0"
