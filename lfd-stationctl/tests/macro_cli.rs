@@ -7,7 +7,8 @@ mod common;
 use common::write_acks;
 use lfd_station_protocol::macros::{MACRO_REGION_OFFSET, Macro};
 use lfd_stationctl::macros::{
-    MacroWriteRequest, load_macro_file, parse_macro_write_args, run_macro_show, run_macro_write,
+    MacroWriteRequest, load_macro_file, macro_usage, parse_macro_write_args, run_macro_show,
+    run_macro_write,
 };
 use lfd_stationctl::transport::FakeTransport;
 
@@ -351,6 +352,35 @@ fn write_identical_macro_is_a_noop() {
         sent.iter().all(|f| f[1] == 0xeb || f[1] == 0xe5),
         "no-op 不得写"
     );
+}
+
+/// `macro --help`:show/write 用法与危险分级文案(照 config_usage 先例把
+/// 帮助钉成契约——JSON 形态要素、上限、upsert 语义、两层独立的键表
+/// 提醒、config 写 = 需确认、断电丢失、flash 保存二次确认)。
+#[test]
+fn usage_documents_show_write_and_danger_levels() {
+    let usage = macro_usage();
+    for expected in [
+        "macro show",
+        "macro write",
+        "JSON",
+        "10ms",
+        "enable",
+        "none",
+        "once",
+        "press",
+        "click",
+        "upsert",
+        "键表",
+        "keymap set",
+        "--yes",
+        "diff",
+        "危险分级",
+        "断电",
+        "二次确认",
+    ] {
+        assert!(usage.contains(expected), "帮助缺少 {expected:?}:\n{usage}");
+    }
 }
 
 #[test]

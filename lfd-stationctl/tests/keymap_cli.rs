@@ -7,7 +7,8 @@ use common::write_acks;
 use lfd_station_protocol::keymap::{KEY_TABLE_OFFSET, KeyId, KeyTarget, TurboEnable};
 use lfd_stationctl::config::parse_slot_only_args;
 use lfd_stationctl::keymap::{
-    KeymapSetRequest, TurboSpec, parse_keymap_set_args, run_keymap_set, run_keymap_show,
+    KeymapSetRequest, TurboSpec, keymap_usage, parse_keymap_set_args, run_keymap_set,
+    run_keymap_show,
 };
 use lfd_stationctl::transport::FakeTransport;
 
@@ -338,6 +339,33 @@ fn show_renders_all_key_targets_and_turbo_states() {
         out.contains("未激活"),
         "频率 0 的 enable 字节要如实标注:\n{out}"
     );
+}
+
+/// `keymap --help`:show/set 用法与危险分级文案(照 config_usage 先例把
+/// 帮助钉成契约——config 写 = 需确认、无 --yes 只看 diff、断电丢失、
+/// flash 保存二次确认;目标四语义与连发三态都要在场)。
+#[test]
+fn usage_documents_show_set_and_danger_levels() {
+    let usage = keymap_usage();
+    for expected in [
+        "keymap show",
+        "keymap set",
+        "identity",
+        "重映射",
+        "macro",
+        "keymouse",
+        "--turbo",
+        "--freq",
+        "off",
+        "--yes",
+        "diff",
+        "危险分级",
+        "需确认",
+        "断电",
+        "二次确认",
+    ] {
+        assert!(usage.contains(expected), "帮助缺少 {expected:?}:\n{usage}");
+    }
 }
 
 #[test]
