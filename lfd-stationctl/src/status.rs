@@ -42,17 +42,14 @@ fn render(data: &Json) -> String {
     if !present {
         return "手柄不在位(等待设备:插上后自动恢复)".to_string();
     }
+    let relay_hz = data.get("relay_hz").and_then(Json::as_int).unwrap_or(0);
     format!(
-        "在位 | 连接:{} | 电量:{} | 固件:{} | 报文率:{} | IMU:{}",
+        "在位 | 连接:{} | 电量:{} | 固件:{} | 报文率:{relay_hz} Hz | IMU:{}",
         connection_wording(data.get("connection")),
         battery_wording(data.get("battery_level"), data.get("battery_charging")),
         data.get("firmware")
             .and_then(Json::as_str)
             .unwrap_or("未知"),
-        format!(
-            "{} Hz",
-            data.get("relay_hz").and_then(Json::as_int).unwrap_or(0)
-        ),
         if data
             .get("imu_streaming")
             .and_then(Json::as_bool)
@@ -78,10 +75,12 @@ fn connection_wording(value: Option<&Json>) -> String {
 /// 电量:0–5 级;6 是充电哨兵(不是百分比),转人话。
 fn battery_wording(level: Option<&Json>, charging: Option<&Json>) -> String {
     let charging = charging.and_then(Json::as_bool).unwrap_or(false);
-    match level.and_then(Json::as_int) {
-        Some(6) => "充电中".to_string(),
-        Some(other) if charging => "充电中".to_string(),
-        Some(other) => format!("{other}/5"),
+    let level = level.and_then(Json::as_int);
+    if charging || level == Some(6) {
+        return "充电中".to_string();
+    }
+    match level {
+        Some(level) => format!("{level}/5"),
         None => "未知".to_string(),
     }
 }
