@@ -93,3 +93,56 @@ fn title_set_without_yes_only_shows_diff() {
         "不得发出任何写帧,实际 {cmds:?}"
     );
 }
+
+/// 从写帧重组 790B config blob(config 数据帧:05 22 <10B> A0 <idx>)。
+fn reassemble_written(sent: &[Vec<u8>]) -> Vec<u8> {
+    let mut written = vec![0u8; 790];
+    for f in sent {
+        if f[1] == 0x22 {
+            let idx = f[13] as usize;
+            written[idx * 10..idx * 10 + 10].copy_from_slice(&f[2..12]);
+        }
+    }
+    written
+}
+
+#[test]
+fn title_set_with_yes_rewrites_only_the_20_title_bytes() {
+    let mut fake = FakeTransport::new();
+    let original = titled_blob(&[0x67, 0xaa, 0x18, 0x62]); // 枪战
+    script_slot_read(&mut fake, &original);
+    fake.react(234, common::write_acks(234, 79));
+    fake.react(231, common::write_acks(231, 50));
+
+    let out = run_title_set(
+        &mut fake,
+        &TitleSetRequest {
+            slot: 1,
+            title: "FPS".to_string(),
+            yes: true,
+        },
+    )
+    .expect("--yes 应完成写入");
+
+    assert!(out.contains("断电"), "断电丢失文案必须在:\n{out}");
+
+    let written = reassemble_written(fake.sent());
+    assert!(
+        fake.sent().iter().any(|f| f[1] == 0xea),
+        "config start 帧必须发出"
+    );
+    let changed: Vec<usize> = (0..790).filter(|&i| written[i] != original[i]).collect();
+    assert!(
+        changed.iter().all(|&i| (770..790).contains(&i)),
+        "只允许标题区 20 字节变化,实际 {changed:?}"
+    );
+    // FPS = 46 00 50 00 53 00 + 零填充
+    assert_eq!(
+        &written[770..776],
+        &[0x46, 0x00, 0x50, 0x00, 0x53, 0x00],
+        "标题区应为 \"FPS\" 的 UTF-16LE"
+    );
+    // LED 原样回写:50 个 05 33 数据帧全在
+    let led_data_frames = fake.sent().iter().filter(|f| f[1] == 0x33).count();
+    assert_eq!(led_data_frames, 50, "LED blob 原样回写 50 包");
+}

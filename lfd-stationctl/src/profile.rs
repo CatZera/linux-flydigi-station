@@ -15,7 +15,10 @@ use std::io;
 
 use lfd_station_protocol::profile::{ProfileBlob, ProfileTitle};
 
-use crate::config::{RestoreDiff, parse_slot_value, read_config_blob, read_led_blob};
+use crate::config::{
+    RestoreDiff, parse_slot_value, read_config_blob, read_led_blob, write_config_blob,
+    write_led_blob,
+};
 use crate::transport::CommandTransport;
 
 /// `config title get`:读指定槽的 config blob,渲染标题(770..789 的
@@ -102,6 +105,19 @@ pub fn run_title_set(
         );
         return Ok(out);
     }
-    let _ = diff; // 写路径在下一切片接线
+    if diff.is_noop() {
+        out.push_str("当前标题与目标一致,无需写入。\n");
+        return Ok(out);
+    }
+
+    let (cfg_acks, cfg_total) = write_config_blob(transport, req.slot, &target_blob)?;
+    // LED 未变,原样回写以保持与 restore 相同的落盘路径(config→LED)
+    let (led_acks, led_total) = write_led_blob(transport, req.slot, &current_led)?;
+    out.push_str(&format!(
+        "已写入槽 {}:config blob {cfg_acks}/{cfg_total} 块 ack + LED blob {led_acks}/{led_total} 块 ack(原样回写)。\n\
+         注意:写入尚未保存到 flash——**断电/重启后本次修改会丢失**;确认生效后\
+         执行 lfd-stationctl config save --yes 保存到 flash(第二道确认)。\n",
+        req.slot,
+    ));
     Ok(out)
 }
