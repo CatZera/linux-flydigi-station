@@ -22,3 +22,4 @@ pub mod sysfs;
 pub mod transport;
 pub mod uhid;
 pub mod uhid_dev;
+pub mod usbfs;
