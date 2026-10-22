@@ -80,6 +80,14 @@ pub const CMD_GET_DEVICE_INFO: u8 = 236;
 /// 回显集合里,不应等应答。
 pub const CMD_HAPTIC: u8 = 0x0f;
 
+/// 切换 USB 模式命令(237 = `0xED`):DInput → XInput。
+///
+/// mac protocol.md §1 "Software mode switch"(2026-09-04 真机验证):
+/// `05 ED` 发出后设备重枚举为 `045e:028e`(XInput,屏幕上传通道)。
+/// 0xED 不在回显集合里,且设备随即消失重枚举——发送侧 fire-and-forget,
+/// 不等应答(上层改为轮询 XInput 枚举)。
+pub const CMD_SWITCH_MODE: u8 = 237;
+
 /// 睡眠时间/屏幕设置命令族(242 = `0xF2`)。
 ///
 /// 材料对该族子命令的分工说法不一(笔记 08 #9):sleep 读 = `05 F2 03`、
