@@ -104,6 +104,10 @@ journalctl --user -u lfd-stationd -f        # 跟日志:插入/会话/错误一�
 | `lfd-stationctl config dump [槽位] [文件]` | 导出配置档备份:790B config blob + 500B LED blob + 元数据(`docs/dump-format.md`);槽位 0–3 = 手柄配置档、4–7 = NS 模式,默认 0。**拿到新手柄先 dump 一份留作出厂基线** | 纯读 |
 | `lfd-stationctl config restore [--factory] <文件> [--slot 0-7] [--yes]` | 恢复配置:先 diff 当前与备份,`--yes` 才写入;`--factory` = 出厂基线回写(k2 无设备端恢复出厂命令,基线自备) | 需确认 |
 | `lfd-stationctl config save [--slot 0-7] [--yes]` | 保存到 flash:断电保持;不保存则断电丢失(`--yes` 是第二道确认) | 二次确认 |
+| `lfd-stationctl config title get [槽]` | 读配置档标题(blob 770..789,UTF-16LE,≤10 码元;缺省槽 0) | 纯读 |
+| `lfd-stationctl config title set <槽> <名> [--yes]` | 改配置档标题:先 diff,`--yes` 才写;只动标题 20 字节,断电丢失需另 `config save`;超 10 码元(emoji 占 2)前置拒绝 | 需确认 |
+| `lfd-stationctl config use <槽>` | 切换激活配置档(`05 50 05`):灯效/映射立即跟随;即时生效、不涉及 blob 写、无需 save;该槽若有未保存修改以 flash 内容为准(保守口径) | 即时 |
+| `lfd-stationctl config list` | 列出 8 槽标题 + 当前激活标记(激活槽查询最先发,枚举后自动重发恢复;只读 config 不读 LED) | 纯读 |
 | `lfd-stationctl config import-fdg <.fdgprofile> [槽位] [输出]` | 社区配置档导入(原始 config blob → 可 restore 的 `.ap4dump`);纯文件转换,不连设备 | 纯文件 |
 | `lfd-stationctl config export-fdg <.ap4dump> [输出]` | 社区配置档导出(`.fdgprofile` 与 mac/Windows 空间站格式互认) | 纯文件 |
 | `lfd-stationd [--no-hide]` | 守护进程(通常由服务拉起);`--no-hide` 不隐藏物理手柄 | — |
@@ -205,6 +209,10 @@ usage):
 | `lfd-stationctl config dump [slot] [file]` | Export a profile backup: 790-byte config blob + 500-byte LED blob + metadata (`docs/dump-format.md`); slots 0–3 = pad profiles, 4–7 = NS mode, default 0. **Dump a factory baseline first on a new pad** | read-only |
 | `lfd-stationctl config restore [--factory] <file> [--slot 0-7] [--yes]` | Restore: diffs current vs backup first, writes only with `--yes`; `--factory` = baseline re-write (k2 has no on-device factory-reset command; bring your own baseline) | confirmation |
 | `lfd-stationctl config save [--slot 0-7] [--yes]` | Save to flash: survives power-off; without it changes are lost on power-off (`--yes` is the second confirmation) | double confirmation |
+| `lfd-stationctl config title get [slot]` | Read a profile slot's title (blob 770..789, UTF-16LE, ≤10 code units; default slot 0) | read-only |
+| `lfd-stationctl config title set <slot> <name> [--yes]` | Rename a profile slot: diffs first, writes only with `--yes`; touches just the 20 title bytes, lost on power-off until `config save`; titles over 10 code units (emoji count 2) are rejected up front | confirmation |
+| `lfd-stationctl config use <slot>` | Switch the active profile (`05 50 05`): lights/mappings follow immediately; takes effect at once, no blob write, no save needed; unsaved edits on that slot fall back to its flash contents (conservative) | immediate |
+| `lfd-stationctl config list` | List all 8 slot titles + the active marker (active-slot query goes first, re-applied after enumeration; reads config only, never LED) | read-only |
 | `lfd-stationctl config import-fdg <.fdgprofile> [slot] [out]` | Import a community profile (raw config blob → restorable `.ap4dump`); pure file conversion, no device needed | file-only |
 | `lfd-stationctl config export-fdg <.ap4dump> [out]` | Export to `.fdgprofile` (same format as the mac/Windows Space Station) | file-only |
 | `lfd-stationd [--no-hide]` | The daemon (usually started by the service); `--no-hide` unhides the physical pad | — |

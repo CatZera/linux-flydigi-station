@@ -69,6 +69,10 @@
 | <a id="acc7"></a>K1 | 改键游戏内生效:`keymap set <键> <目标> --yes` 后虚拟手柄/游戏里按该键出新目标、原键不受影响;`config dump` 回读键表行与写入一致 | `lfd-stationctl keymap set C 上 --yes` → evtest/游戏观测 → dump 回读对照 | — | — | 待验证 | [M4-1](#sec-m4-keymap) |
 | K2 | turbo 体感:`--turbo press --freq N` 按住连发、`--turbo click` 点击切换、`--turbo off` 关闭;频率数值与体感快慢的对应(布局文档未记载刻度,如实记录观测值) | `keymap set A identity --turbo press --freq 8 --yes` 后按住/点击观测 | — | — | 待验证 | [M4-1](#sec-m4-keymap) |
 | K3 | 宏出招:`macro write` + `keymap set M1 macro --yes` 后按 M1 按宏时间线出招(once/press/click 使能差异按 SS4 枚举推断,实机裁决);`macro show` 回读与写入一致 | 写入宏 → 按键观测 → `macro show`/`config dump` 回读对照 | — | — | 待验证 | [M4-1](#sec-m4-keymap) |
+| <a id="acc8"></a>P1 | 标题上屏:`config title set 0 "FPS" --yes` 后手柄屏幕/`config list`/`title get` 显示新名;中文/emoji 标题实际可显示的字符集 | `lfd-stationctl config title set 0 FPS --yes` → `title get`/`list` 回读 + 手柄屏幕目视 | — | — | 待验证 | [M4-5](#sec-m4-profile) |
+| P2 | 切换体感:`config use <槽>` 后灯效/映射立即跟随新槽;切回 `config use 0` 恢复;pad 自身"Config Switch"菜单与 CLI 切换互相可见 | `lfd-stationctl config use 1` → 目视/按键观测 → `config use 0` | — | — | 待验证 | [M4-5](#sec-m4-profile) |
+| P3 | `05 50 05` ack 形状(payload 回显 `[50,05]` 在 r[3..],按 `05 50 02` 实测形态类推)与切换语义:是否需要 save、断电后激活槽归属、未保存 blob 修改在切换后的生效版本(保守口径:以 flash 为准) | `config use` 时抓包/日志 + 断电重启观测 | — | — | 待验证 | [M4-5](#sec-m4-profile) |
+| P4 | `05 EB A0` 应答形状裁决:mac 推定 `r[1]=EB r[2]=A0 r[3]=槽`(mac 自身超时回退),SS4 反编译为 `r[3]=AA r[4]=AC r[5]=cfg`——两说冲突;`config list` 的激活标记与枚举后恢复依赖它 | `lfd-stationctl config list` 时抓包;形状不符会降级为"激活槽未知"并如实提示 | — | — | 待验证 | [M4-5](#sec-m4-profile) |
 
 以下详节保持各工单累积的原样(离线覆盖的证据与推导),只在需要处
 补对账发现的漏项。
@@ -96,7 +100,8 @@
 | `05 E7 <cfgId> <N>` / `05 33 <10B> A0 <idx>` | 写 LED blob(start 14B + 50 parcel) | 帧编码、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF)、blob 布局(On/Breath/Gradient/Close/Default)、CLI 全流程与失败路径;工单 12 起与 config 写共用传输循环(blob_write),start 帧亦按族等 | 待验证(总览 C4/C5) |
 | `05 50 02 <cfgId>` | 查随机 id(即 config blob dataVersion 225..226;payload `[80,2,hi,lo,cfg]` 在 r[3..]) | 帧编码、payload 回显判别、hi/lo 解码(r[5]/r[6])、save 编排 | 待验证(总览 C9):应答形状按笔记 06 §4/MP L52 推定 |
 | `05 50 03 <hi> <lo>` | 保存到 flash(id = 随机 id + 1,BE 主机侧约定;应答 `r[5]==1` 成功) | 帧编码(id+1 算术含 u16 回绕)、r[5]==1 判定、二次确认门禁(--yes 才发字节)、断电丢失提示 | 待验证(总览 C8)——实测尤其重要:①不保存时断电丢失是否如实发生 ②保存后断电重启配置保持 ③保存后 dataVersion(225..226)被固件改写(笔记 06 §3.3,再次 diff 时忽略) ④`r[5]==1` 成功判据 ⑤字节序为纯主机侧约定(固件只回显,笔记 08 #10),BE/LE 任选但需保持 |
-| `05 50 05 <slot>` | 切换激活配置 | — | 待验证(restore 后如需切换激活槽,依赖此命令;工单 12 未实现) |
+| `05 50 05 <slot>` | 切换激活配置 | 帧编码(槽号>7 前置拒绝)、flash 族 payload 回显判别(`[50,05]` 在 r[3..],按 50 02 实测形态类推)、CLI 切换/枚举后恢复(FakeTransport:帧字节、ack、读序) | 待验证(总览 P2/P3):ack 形状、切换体感、是否需 save、断电后激活槽归属 |
+| `05 EB A0` | 当前激活槽查询(r[3]=槽;游标语义:仅在一连串槽读之前可信) | 帧编码、应答解析(parse_active_slot)、CLI list 读序(查询最先发、枚举后重发 05 50 05 恢复)、形状不符降级 | 待验证(总览 P4):应答形状两说冲突(mac 推定 r[1]=EB r[2]=A0 r[3]=槽 vs SS4 反编译 r[3]=AA r[4]=AC r[5]=cfg),实测裁决 |
 | `05 ED` | 模式切换 → XInput(触发重枚举) | — | 待验证(MVP 不用 XInput 通道) |
 
 <a id="sec-relay"></a>
@@ -313,3 +318,30 @@ identity+turbo 的自身 id 改写、off 保留频率字节、满表追加拒绝
   `MacroEnableType` 枚举推断(press=按住执行、click=点击切换),实机
   按键验证;`macro show` 回读与写入宏一致;宏执行期间改键/turbo 的
   交互未文档,观测到异常如实记。
+
+<a id="sec-m4-profile"></a>
+## M4-5 配置档 CLI(工单 02 `config title/use/list`)
+
+读路径复用既有 `05 EB`/`05 E5`(config/LED blob 读),写路径复用既有
+`05 EA`+`05 22`/`05 E7`+`05 33` 分块写;新增 wire 交互只有两条:
+`05 50 05 <槽>`(切换)与 `05 EB A0`(激活槽查询)。字节级行为全部由
+FakeTransport 接缝测试覆盖(`lfd-stationctl/tests/profile_cli.rs`:标题
+金样本往返、只动 770..789 的 20 字节、use 帧字节+payload 回显 ack、
+list 读序三纪律——查询最先发/只读 config 不读 LED/枚举后重发恢复、
+查询降级路径)。待实机裁决项(P1–P4,总览表同步登记):
+
+- **P1 标题上屏**:写入后手柄屏幕/`config list`/`title get` 是否显示
+  新名;中文/emoji 实际可显示的字符集(UTF-16LE 码面上限 ≠ 屏幕字库)。
+- **P2 切换体感**:`config use` 后灯效/映射是否立即跟随(实测 0→1→0
+  验证过的命令本身;CLI 链路的体感确认);与 pad 自身菜单切换的互认。
+- **P3 切换语义三问**:ack 形状(`[50,05]` 在 r[3..] 按 50 02 类推);
+  切换是否需要 save(protocol.md 未说需要——CLI 口径:无需 save、
+  不涉及 blob 写);断电后激活槽归属(回到最后切换的槽还是最后 save
+  的槽,未见文档);目标槽有未保存 blob 修改时切换生效的版本(CLI
+  保守口径:以该槽 flash 内容为准,输出如实标注)。
+- **P4 `05 EB A0` 应答形状**:mac protocol.md 推定 `r[1]=EB r[2]=A0
+  r[3]=槽` 且注明 mac app 自身超时回退;SS4 反编译记载 `r[3]=AA
+  r[4]=AC r[5]=cfg`——两说冲突,协议层取 mac 推定形状。实测若支持
+  SS4 形状,需同步改 `parse_active_slot` 与 list 的等待路径;形状不符
+  时 `config list` 降级为"激活槽未知"并提示用 `config use` 切回,
+  不会错标。
