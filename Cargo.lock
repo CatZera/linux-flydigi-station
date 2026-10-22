@@ -130,6 +130,7 @@ dependencies = [
 name = "lfd-stationd"
 version = "0.1.0"
 dependencies = [
+ "image",
  "lfd-station-protocol",
  "lfd-station-screen",
  "libc",

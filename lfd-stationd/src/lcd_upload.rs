@@ -38,6 +38,7 @@ use lfd_station_protocol::xinput_screen::{
 };
 use lfd_station_screen::{Animation, FRAME_LEN};
 
+use crate::shared_device::SharedVendor;
 use crate::transport::CommandTransport;
 use crate::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
@@ -507,5 +508,85 @@ fn recover_after_failure(
                 needs_replug: true,
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 启动接缝:daemon IPC 线程 → 后台上传线程
+// ---------------------------------------------------------------------------
+
+impl UploadSnapshot {
+    /// lcd_status 响应负载(字段序即输出序;字段只增不删,与 status_v1
+    /// 同一条版本化纪律)。
+    pub fn to_json(&self) -> crate::json::Json {
+        use crate::json::Json;
+        Json::obj(vec![
+            ("active", Json::Bool(self.phase.is_active())),
+            ("state", Json::str(self.phase.as_str())),
+            ("frame", Json::Num(self.frame as f64)),
+            ("frames_total", Json::Num(self.frames_total as f64)),
+            ("packet", Json::Num(self.packet as f64)),
+            ("packets_total", Json::Num(self.packets_total as f64)),
+            (
+                "error",
+                match &self.error {
+                    Some(message) => Json::str(message.clone()),
+                    None => Json::Null,
+                },
+            ),
+        ])
+    }
+}
+
+/// 上传启动器:socket 线程调 `launch` 立即返回,上传本体在实现自定的
+/// 执行模型里跑(真实实现是后台线程;测试注入假件同步记录)。
+pub trait UploadLauncher: Send + Sync {
+    /// 启动一次上传;已在进行中、前置校验失败返回人话 `Err`。
+    fn launch(&self, shared: Arc<SharedVendor>, animation: Animation) -> Result<(), String>;
+
+    /// 当前进度(lcd_status 的负载来源)。
+    fn snapshot(&self) -> UploadSnapshot;
+}
+
+/// 真实启动器:每次 `launch` 起一个后台线程跑 [`run_upload`],进度写
+/// 自持的 [`UploadCell`](lcd_status 经 [`UploadLauncher::snapshot`] 读)。
+pub struct ThreadedUploadLauncher {
+    usb: Arc<dyn UsbFs>,
+    config: UploadConfig,
+    cell: Arc<UploadCell>,
+}
+
+impl ThreadedUploadLauncher {
+    pub fn new(usb: Arc<dyn UsbFs>, config: UploadConfig) -> Arc<Self> {
+        Arc::new(Self {
+            usb,
+            config,
+            cell: UploadCell::new(),
+        })
+    }
+}
+
+impl UploadLauncher for ThreadedUploadLauncher {
+    fn launch(&self, shared: Arc<SharedVendor>, animation: Animation) -> Result<(), String> {
+        if self.cell.snapshot().phase.is_active() {
+            return Err("已有 LCD 上传进行中;用 lcd_status 查询进度".to_string());
+        }
+        let usb = Arc::clone(&self.usb);
+        let cell = Arc::clone(&self.cell);
+        let config = self.config.clone();
+        let spawned = thread::Builder::new()
+            .name("lfd-stationd-lcd-upload".into())
+            .spawn(move || {
+                // 05 ED 经共享句柄发出:此刻 DInput 会话若刚被拔线拆台,
+                // 写失败由 run_upload 转成"手柄可能已拔出"的人话错误
+                let mut transport = shared.transport(crate::shared_device::DEFAULT_REPLY_TIMEOUT);
+                let _ = run_upload(&mut transport, &*usb, &animation, &config, &cell);
+            });
+        spawned.map_err(|err| format!("上传线程无法启动:{err}"))?;
+        Ok(())
+    }
+
+    fn snapshot(&self) -> UploadSnapshot {
+        self.cell.snapshot()
     }
 }

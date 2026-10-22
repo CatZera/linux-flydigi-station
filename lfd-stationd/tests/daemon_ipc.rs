@@ -363,3 +363,200 @@ fn device_slot_hands_the_shared_handle_to_the_command_path() {
     // 已被取走后,残留的 Arc 仍可用(命令线程持着手柄走完事务)
     let _ = shared.transport(Duration::from_millis(1));
 }
+
+// ---------------------------------------------------------------------------
+// LCD 上传(M4-4 工单 03):lcd_upload 启动 + lcd_status 进度
+// ---------------------------------------------------------------------------
+
+use lfd_stationd::lcd_upload::{UploadLauncher, UploadPhase, UploadSnapshot};
+
+/// 假启动器:记录启动参数、可脚本化忙态/失败。
+struct FakeLauncher {
+    serve: Mutex<Option<UploadSnapshot>>,
+    launched: Mutex<Vec<usize>>,
+    fail_launch: Mutex<Option<String>>,
+}
+
+impl FakeLauncher {
+    fn new() -> Self {
+        Self {
+            serve: Mutex::new(None),
+            launched: Mutex::new(Vec::new()),
+            fail_launch: Mutex::new(None),
+        }
+    }
+
+    fn launched_frames(&self) -> Vec<usize> {
+        self.launched.lock().unwrap().clone()
+    }
+}
+
+impl UploadLauncher for FakeLauncher {
+    fn launch(
+        &self,
+        _shared: Arc<SharedVendor>,
+        animation: lfd_station_screen::Animation,
+    ) -> Result<(), String> {
+        if let Some(err) = self.fail_launch.lock().unwrap().clone() {
+            return Err(err);
+        }
+        self.launched.lock().unwrap().push(animation.frames.len());
+        Ok(())
+    }
+
+    fn snapshot(&self) -> UploadSnapshot {
+        self.serve.lock().unwrap().clone().unwrap_or_default()
+    }
+}
+
+/// 带假启动器的世界。
+fn lcd_world(launcher: Arc<FakeLauncher>) -> (World, Arc<FakeLauncher>) {
+    let clock = FakeClock::default();
+    let core = StatusCore::new(Box::new(clock.clone()));
+    let ipc = DaemonIpc::with_uploads(
+        Arc::clone(&core),
+        Arc::new(lfd_stationd::ipc::DeviceSlot::new()),
+        Arc::clone(&launcher) as Arc<dyn UploadLauncher>,
+    );
+    (World { core, clock, ipc }, launcher)
+}
+
+#[test]
+fn lcd_request_forms_parse_with_path_and_status() {
+    assert_eq!(
+        Request::parse(r#"{"type":"lcd_upload","path":"/tmp/wall.png"}"#).unwrap(),
+        Request::LcdUpload {
+            path: "/tmp/wall.png".into()
+        }
+    );
+    assert_eq!(
+        Request::parse(r#"{"type":"lcd_status"}"#).unwrap(),
+        Request::LcdStatus
+    );
+    // lcd_upload 缺 path 报人话
+    assert!(
+        Request::parse(r#"{"type":"lcd_upload"}"#)
+            .unwrap_err()
+            .contains("path")
+    );
+}
+
+#[test]
+fn lcd_status_serves_the_idle_snapshot_golden() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (w, _launcher) = lcd_world(launcher);
+    assert_eq!(
+        ok_data(w.ipc.handle(Request::LcdStatus)).dump(),
+        "{\"active\":false,\"state\":\"idle\",\"frame\":0,\"frames_total\":0,\
+         \"packet\":0,\"packets_total\":0,\"error\":null}"
+    );
+}
+
+#[test]
+fn lcd_status_reports_mid_upload_progress() {
+    let launcher = Arc::new(FakeLauncher::new());
+    *launcher.serve.lock().unwrap() = Some(UploadSnapshot {
+        phase: UploadPhase::Uploading,
+        frame: 2,
+        frames_total: 35,
+        packet: 100,
+        packets_total: 985,
+        error: None,
+    });
+    let (w, _launcher) = lcd_world(launcher);
+    let dumped = ok_data(w.ipc.handle(Request::LcdStatus)).dump();
+    assert_eq!(
+        dumped,
+        "{\"active\":true,\"state\":\"uploading\",\"frame\":2,\"frames_total\":35,\
+         \"packet\":100,\"packets_total\":985,\"error\":null}"
+    );
+}
+
+#[test]
+fn lcd_upload_without_a_device_errors_before_reading_the_file() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (w, launcher) = lcd_world(Arc::clone(&launcher));
+    match w.ipc.handle(Request::LcdUpload {
+        path: "/nonexistent/wall.png".into(),
+    }) {
+        Response::Err(message) => assert!(message.contains("不在位"), "{message}"),
+        Response::Ok(_) => panic!("无设备必须报错"),
+    }
+    assert!(launcher.launched_frames().is_empty());
+}
+
+#[test]
+fn lcd_upload_rejects_while_another_upload_is_active() {
+    let launcher = Arc::new(FakeLauncher::new());
+    *launcher.serve.lock().unwrap() = Some(UploadSnapshot {
+        phase: UploadPhase::Uploading,
+        frame: 1,
+        frames_total: 35,
+        packet: 1,
+        packets_total: 985,
+        error: None,
+    });
+    let (w, launcher) = lcd_world(Arc::clone(&launcher));
+    let _script = w.plug([]);
+    match w.ipc.handle(Request::LcdUpload {
+        path: "/tmp/whatever.png".into(),
+    }) {
+        Response::Err(message) => {
+            assert!(message.contains("进行中"), "{message}");
+            assert!(message.contains("lcd_status"), "{message}");
+        }
+        Response::Ok(_) => panic!("上传进行中必须拒绝新上传"),
+    }
+    assert!(launcher.launched_frames().is_empty());
+}
+
+/// 生成一张 2×2 PNG 到临时文件,返回路径。
+fn write_tiny_png(tag: &str) -> std::path::PathBuf {
+    use image::ImageFormat;
+    let img = image::RgbImage::from_fn(2, 2, |x, y| image::Rgb([x as u8 * 40, y as u8 * 60, 128]));
+    let path = std::env::temp_dir().join(format!(
+        "lfd-stationd-lcd-ipc-{tag}-{}.png",
+        std::process::id()
+    ));
+    img.save_with_format(&path, ImageFormat::Png).unwrap();
+    path
+}
+
+#[test]
+fn lcd_upload_reads_converts_and_launches_exactly_once() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (w, launcher) = lcd_world(Arc::clone(&launcher));
+    let _script = w.plug([]);
+    let png = write_tiny_png("ok");
+
+    let data = ok_data(w.ipc.handle(Request::LcdUpload {
+        path: png.display().to_string(),
+    }));
+    assert!(data.dump().contains("上传已开始"), "{}", data.dump());
+    assert!(
+        data.dump().contains("lcd_status"),
+        "文案指路进度查询:{}",
+        data.dump()
+    );
+    assert_eq!(launcher.launched_frames(), vec![1], "2×2 PNG = 1 帧");
+    let _ = std::fs::remove_file(png);
+}
+
+#[test]
+fn lcd_upload_rejects_undecodable_files_with_a_friendly_error() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (w, launcher) = lcd_world(Arc::clone(&launcher));
+    let _script = w.plug([]);
+    let path =
+        std::env::temp_dir().join(format!("lfd-stationd-lcd-ipc-bad-{}", std::process::id()));
+    std::fs::write(&path, b"not an image at all").unwrap();
+
+    match w.ipc.handle(Request::LcdUpload {
+        path: path.display().to_string(),
+    }) {
+        Response::Err(message) => assert!(message.contains("图像"), "{message}"),
+        Response::Ok(_) => panic!("坏图像必须报错"),
+    }
+    assert!(launcher.launched_frames().is_empty());
+    let _ = std::fs::remove_file(path);
+}

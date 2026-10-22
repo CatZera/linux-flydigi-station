@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use lfd_station_protocol::command::{CMD_SWITCH_MODE, COMMAND_FRAME_LEN};
@@ -24,7 +25,11 @@ use lfd_station_protocol::xinput_screen::{
     DATA_CHUNK_LEN, SCREEN_CMD_DATA, SCREEN_CMD_END, SCREEN_CMD_END_ALL, SCREEN_CMD_START,
 };
 use lfd_station_screen::{Animation, FRAME_LEN};
-use lfd_stationd::lcd_upload::{LcdUploadError, UploadCell, UploadConfig, UploadPhase, run_upload};
+use lfd_stationd::lcd_upload::{
+    LcdUploadError, ThreadedUploadLauncher, UploadCell, UploadConfig, UploadLauncher, UploadPhase,
+    run_upload,
+};
+use lfd_stationd::shared_device::SharedVendor;
 use lfd_stationd::transport::FakeTransport;
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
@@ -677,4 +682,99 @@ fn empty_animation_is_rejected_before_touching_any_channel() {
     assert!(outcome.result.is_err(), "256 帧必须拒绝");
     assert!(outcome.dinput_frames.is_empty());
     assert!(outcome.usb_frames.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// 真实启动器:后台线程跑 run_upload,进度经 UploadCell 暴露
+// ---------------------------------------------------------------------------
+
+/// 假 DInput 句柄的共享状态(记录写出;读恒静默)。
+struct FakeHidState {
+    written: Mutex<Vec<Vec<u8>>>,
+}
+
+/// launch 立即返回、上传在后台线程推进到 Done;DInput 通道经共享句柄
+/// 发出 05 ED。进行中二连启动被拒(单线程 socket 之外的二道防线)。
+#[test]
+fn threaded_launcher_runs_the_upload_in_background_until_done() {
+    let firmware = Firmware::new();
+    let bus = FakeBus::with(Arc::clone(&firmware));
+    let mut cfg = config();
+    cfg.poll_interval = Duration::from_millis(20);
+    // XInput 第 3 次 present 才出现:Switching 相位保底 ~40ms,
+    // 二连启动的忙检查有确定的活跃窗口可撞
+    bus.xinput_present_from_call.store(3, Ordering::Relaxed);
+
+    let launcher = ThreadedUploadLauncher::new(bus, cfg);
+    let hid = Arc::new(FakeHidState {
+        written: Mutex::new(Vec::new()),
+    });
+    let shared = SharedVendor::new(Box::new(FakeHidHandle {
+        inner: Arc::clone(&hid),
+    }));
+
+    launcher
+        .launch(Arc::clone(&shared), one_frame_animation())
+        .expect("首次启动必须成功");
+    // 等到确实处于活跃相位再二连:忙检查撞的是确定的"进行中"
+    let active_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !launcher.snapshot().phase.is_active() {
+        assert!(
+            std::time::Instant::now() < active_deadline,
+            "上传线程未在期限内启动"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+    match launcher.launch(Arc::clone(&shared), one_frame_animation()) {
+        Err(busy) => assert!(busy.contains("进行中"), "{busy}"),
+        Ok(()) => panic!("活跃相位内的二连启动必须被拒"),
+    }
+
+    // 轮询到终态:先等线程开跑(离开 idle),再等离开活跃相位
+    //(全假件 + 毫秒级节奏,5s 上限足够宽)
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let snapshot = loop {
+        let snapshot = launcher.snapshot();
+        let terminal = snapshot.phase != UploadPhase::Idle && !snapshot.phase.is_active();
+        if terminal {
+            break snapshot;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "上传未在期限内到达终态:{snapshot:?}"
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(snapshot.phase, UploadPhase::Done, "{snapshot:?}");
+    assert_eq!(snapshot.frames_total, 1);
+    assert_eq!(snapshot.packet, 985);
+
+    // 后台线程经共享句柄发过 05 ED(DInput 命令通道)
+    let written = hid.written.lock().unwrap().clone();
+    assert!(!written.is_empty(), "05 ED 必须经共享句柄发出");
+    assert_eq!(written[0][..2], [0x05, 0xED][..]);
+    // 全序列照常完成(989 笔 usbfs 写)
+    assert_eq!(firmware.sent().len(), 989);
+}
+
+/// 共享句柄到假 DInput 设备的桥(Box<dyn HidDevice> 需要独占;状态在
+/// 内部 Arc 里,测试主线程可直接读记录)。
+struct FakeHidHandle {
+    inner: Arc<FakeHidState>,
+}
+
+impl std::io::Read for FakeHidHandle {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Err(io::Error::new(io::ErrorKind::WouldBlock, "静默"))
+    }
+}
+
+impl std::io::Write for FakeHidHandle {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.inner.written.lock().unwrap().push(buf.to_vec());
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }

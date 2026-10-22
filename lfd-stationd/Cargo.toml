@@ -9,3 +9,6 @@ license.workspace = true
 lfd-station-protocol = { path = "../lfd-station-protocol" }
 lfd-station-screen = { path = "../lfd-station-screen" }
 libc = "0.2.191"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
