@@ -73,7 +73,7 @@
 | P2 | 切换体感:`config use <槽>` 后灯效/映射立即跟随新槽;切回 `config use 0` 恢复;pad 自身"Config Switch"菜单与 CLI 切换互相可见 | `lfd-stationctl config use 1` → 目视/按键观测 → `config use 0` | — | — | 待验证 | [M4-5](#sec-m4-profile) |
 | P3 | `05 50 05` ack 形状(payload 回显 `[50,05]` 在 r[3..],按 `05 50 02` 实测形态类推)与切换语义:是否需要 save、断电后激活槽归属、未保存 blob 修改在切换后的生效版本(保守口径:以 flash 为准) | `config use` 时抓包/日志 + 断电重启观测 | — | — | 待验证 | [M4-5](#sec-m4-profile) |
 | P4 | `05 EB A0` 应答形状裁决:mac 推定 `r[1]=EB r[2]=A0 r[3]=槽`(mac 自身超时回退),SS4 反编译为 `r[3]=AA r[4]=AC r[5]=cfg`——两说冲突;`config list` 的激活标记与枚举后恢复依赖它 | `lfd-stationctl config list` 时抓包;形状不符会降级为"激活槽未知"并如实提示 | — | — | 待验证 | [M4-5](#sec-m4-profile) |
-| <a id="acc9"></a>U1 | 真壁纸上传:socket `lcd_upload` 单帧 PNG → 手柄屏显示该图;进度经 `lcd_status`(帧 1/1、包 y/985)推进到 done | 有线;`echo '{"type":"lcd_upload","path":"…png"}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/lfd-station.sock` + 轮询 lcd_status;目视手柄屏 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
+| <a id="acc9"></a>U1 | 真壁纸上传:socket `lcd_upload` 单帧 PNG → 手柄屏显示该图;进度经 `lcd_status`(帧 1/1、包 y/985)推进到 done | 有线;向 daemon socket 发一行 `{"type":"lcd_upload","path":"…png"}` 并轮询 `lcd_status`;目视手柄屏 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 | U2 | GIF 动画上传(≤35 帧):手柄屏循环播放,帧率观感对 period=02(SS3.4 语义,100ms 单位待实机感受) | 同 U1,换 GIF;目视帧率 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 | U3 | 中途拔线/失败退回:上传中断线后,重插能直接恢复上传路径(不进砖路);A5 17 自动回 DInput 的实机时序 | 上传中拔线;journal 看会话拆台/重接;lcd_status 终态 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 | U4 | 断电语义:EndAll 完成后断电重启,壁纸/动画是否保留(固件是否落 flash;Space Station 行为对照) | 上传完成后拔电重上电,目视 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
