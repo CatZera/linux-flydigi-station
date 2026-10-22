@@ -54,10 +54,18 @@ pub fn router(socket: Arc<dyn DaemonSocket>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/api/status", get(api_status))
+        .route("/api/lcd_status", get(api_lcd_status))
         .route("/api/led", post(api_command_led))
         .route("/api/rumble", post(api_command_rumble))
+        .route("/api/sleep", post(api_command_sleep))
+        .route("/api/lcd", post(api_lcd_upload))
+        .layer(axum::extract::DefaultBodyLimit::max(LCD_UPLOAD_BODY_LIMIT))
         .with_state(PanelState { socket })
 }
+
+/// LCD 上传请求体上限:单帧 PNG/35 帧 GIF 远小于此;只防异常大请求
+/// 占内存(axum 默认 2 MiB 对"大图先上传后缩放"的场景偏小)。
+const LCD_UPLOAD_BODY_LIMIT: usize = 32 * 1024 * 1024;
 
 /// 绑定并服务直到进程退出(main 的真入口;测试不真绑端口)。
 pub async fn run(addr: SocketAddr, socket: Arc<dyn DaemonSocket>) -> std::io::Result<()> {
@@ -76,6 +84,17 @@ async fn api_status(State(state): State<PanelState>) -> (StatusCode, Json<Value>
         tokio::task::spawn_blocking(move || proxy(&*socket, r#"{"type":"status"}"#.to_string()))
             .await
             .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+/// LCD 上传进度快照:面板轮询的只读代理(帧 x/N、包 y/985 与终态)。
+async fn api_lcd_status(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) = tokio::task::spawn_blocking(move || {
+        proxy(&*socket, r#"{"type":"lcd_status"}"#.to_string())
+    })
+    .await
+    .expect("代理线程不 panic");
     (code, Json(body))
 }
 
@@ -100,6 +119,78 @@ async fn api_command_rumble(
             .await
             .expect("代理线程不 panic");
     (code, Json(body))
+}
+
+/// 睡眠时间设置(面板屏幕设置卡;与 CLI `sleep` 同一设置,socket 消息
+/// `sleep_set`,裁决见 docs/verified.md U6)。
+async fn api_command_sleep(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "sleep_set", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+/// LCD 壁纸/动画上传:浏览器把原图(PNG/GIF 等)作为请求体原生上传,
+/// 后端落到临时文件、把路径转给 daemon 的 `lcd_upload`。daemon 在应答
+/// 前已同步读完文件(读失败也回一行错误),round trip 返回后无论成败
+/// 都删除临时文件。
+async fn api_lcd_upload(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    if body.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(error_body(
+                "上传文件为空(先选择一张 PNG 或 GIF)".to_string(),
+            )),
+        );
+    }
+    let socket = state.socket;
+    let (code, body) = tokio::task::spawn_blocking(move || lcd_upload_via_socket(&*socket, &body))
+        .await
+        .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+/// 上传代理本体:临时文件 → `{"type":"lcd_upload","path":…}` → 删文件。
+fn lcd_upload_via_socket(socket: &dyn DaemonSocket, bytes: &[u8]) -> (StatusCode, Value) {
+    let path = match write_temp_upload(bytes) {
+        Ok(path) => path,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error_body(format!("保存上传文件失败:{err}")),
+            );
+        }
+    };
+    let request = json!({
+        "type": "lcd_upload",
+        "path": path.display().to_string(),
+    })
+    .to_string();
+    let result = proxy(socket, request);
+    // 删除失败不报错:残留文件无害(唯一名,不堵后续上传)
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+/// 把上传字节落到系统临时目录的唯一路径(进程号 + 计数器,不引
+/// tempfile 依赖;扩展名省略——daemon 侧格式嗅探不靠扩展名)。
+fn write_temp_upload(bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "lfd-station-web-lcd-{}-{}.upload",
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::write(&path, bytes)?;
+    Ok(path)
 }
 
 /// 代理本体:发一行请求,把 daemon 的一行应答原样转成 HTTP JSON。

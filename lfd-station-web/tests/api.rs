@@ -169,6 +169,38 @@ async fn rumble_posts_forward_the_body_with_type_injected() {
 }
 
 #[tokio::test]
+async fn sleep_posts_forward_the_body_with_type_injected() {
+    // 屏幕设置卡的睡眠控制:与 CLI sleep 同一设置(U6 裁决),socket
+    // 消息名 sleep_set
+    let fake = FakeSocket::up(r#"{"ok":true,"data":{"message":"已设置自动睡眠时间:15 分钟"}}"#);
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app, post_json("/api/sleep", r#"{"minutes":15}"#)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+    let forwarded: Value = serde_json::from_str(&fake.sent()[0]).unwrap();
+    assert_eq!(forwarded["type"], serde_json::json!("sleep_set"));
+    assert_eq!(forwarded["minutes"], serde_json::json!(15));
+}
+
+/// 金样本:上传中的 lcd_status 应答(帧 x/N、包 y/985 与终态错误字段)。
+const LCD_STATUS_MID: &str = r#"{"ok":true,"data":{"active":true,"state":"uploading","frame":2,"frames_total":35,"packet":100,"packets_total":985,"error":null}}"#;
+
+#[tokio::test]
+async fn lcd_status_proxies_the_snapshot_verbatim() {
+    let fake = FakeSocket::up(LCD_STATUS_MID);
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app, get("/api/lcd_status")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::from_str::<Value>(LCD_STATUS_MID).unwrap());
+    // 面板只发标准 lcd_status 请求,不改写协议
+    assert_eq!(fake.sent(), vec![r#"{"type":"lcd_status"}"#.to_string()]);
+}
+
+#[tokio::test]
 async fn command_errors_from_the_daemon_are_forwarded_as_is() {
     // 手柄不在位:daemon 回 ok:false 人话;面板 200 原样转给页面显示"等待设备"
     let fake = FakeSocket::up(r#"{"ok":false,"error":"手柄不在位(等待设备:插上后自动恢复)"}"#);
@@ -197,4 +229,119 @@ async fn command_posts_with_a_broken_body_get_a_400() {
         assert!(body["error"].as_str().unwrap().contains("JSON"));
     }
     assert!(fake.sent().is_empty(), "坏请求体不该发往 daemon");
+}
+
+// ---------------------------------------------------------------------------
+// LCD 上传(M4-4 工单 04):浏览器把原图作为请求体 POST /api/lcd,后端
+// 落临时文件、转 path 给 daemon lcd_upload、应答后清理。
+// ---------------------------------------------------------------------------
+
+/// 捕获型假 socket:round_trip 时按 lcd_upload 请求里的 path 读出临时
+/// 文件内容并记下(此刻文件必然还在——删除发生在应答之后),应答可
+/// 注入成功行/失败行。
+struct CapturingSocket {
+    requests: Arc<Mutex<Vec<String>>>,
+    files: Arc<Mutex<Vec<Vec<u8>>>>,
+    result: Result<String, String>,
+}
+
+impl DaemonSocket for CapturingSocket {
+    fn round_trip(&self, request: &str) -> Result<String, String> {
+        self.requests.lock().unwrap().push(request.to_string());
+        let value: Value = serde_json::from_str(request).expect("lcd_upload 请求必须是 JSON");
+        let path = value["path"].as_str().expect("lcd_upload 请求带 path");
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("临时文件应可读({path}):{e}"));
+        self.files.lock().unwrap().push(bytes);
+        self.result.clone()
+    }
+}
+
+fn post_bytes(uri: &str, body: &[u8]) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(body.to_vec()))
+        .unwrap()
+}
+
+/// 任意 PNG 头部形态的字节(web 层不做图像校验,daemon 侧 convert 才判)。
+const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n-fake-image-bytes-";
+
+#[tokio::test]
+async fn lcd_upload_lands_the_file_and_forwards_its_path() {
+    let socket = CapturingSocket {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        files: Arc::new(Mutex::new(Vec::new())),
+        result: Ok(r#"{"ok":true,"data":{"message":"LCD 上传已开始"}}"#.to_string()),
+    };
+    let paths = Arc::clone(&socket.requests);
+    let files = Arc::clone(&socket.files);
+    let app = router(Arc::new(socket));
+
+    let (status, body) = send(app, post_bytes("/api/lcd", PNG_BYTES)).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], serde_json::json!(true), "{body}");
+    // daemon 收到的:类型 lcd_upload + 后端落盘的临时路径
+    let captured: Value = {
+        let all = paths.lock().unwrap().clone();
+        assert_eq!(all.len(), 1, "恰好一条 lcd_upload 请求:{all:?}");
+        serde_json::from_str(&all[0]).unwrap()
+    };
+    assert_eq!(captured["type"], serde_json::json!("lcd_upload"));
+    assert!(
+        !captured["path"].as_str().unwrap().is_empty(),
+        "path 必须是非空字符串"
+    );
+    // 请求发出时刻,临时文件内容与上传字节逐字节一致
+    let files = files.lock().unwrap().clone();
+    assert_eq!(files, vec![PNG_BYTES.to_vec()], "上传字节原样落盘");
+    // 应答之后临时文件必须被清理
+    let path = captured["path"].as_str().unwrap();
+    assert!(
+        !std::path::Path::new(path).exists(),
+        "临时文件 {path} 应已删除"
+    );
+}
+
+#[tokio::test]
+async fn lcd_upload_with_an_empty_body_gets_a_400_without_touching_the_socket() {
+    let fake = FakeSocket::up("{}");
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app, post_bytes("/api/lcd", b"")).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["ok"], serde_json::json!(false));
+    let message = body["error"].as_str().unwrap();
+    assert!(message.contains("文件"), "人话要点名文件:{message}");
+    assert!(fake.sent().is_empty(), "空请求体不该发往 daemon");
+}
+
+#[tokio::test]
+async fn lcd_upload_cleans_up_even_when_the_daemon_is_down() {
+    let socket = CapturingSocket {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        files: Arc::new(Mutex::new(Vec::new())),
+        result: Err("守护进程未运行(等待守护进程:lfd-stationd 起来后自动恢复)".to_string()),
+    };
+    let paths = Arc::clone(&socket.requests);
+    let app = router(Arc::new(socket));
+
+    let (status, body) = send(app, post_bytes("/api/lcd", PNG_BYTES)).await;
+
+    // 守护进程不在也是 200 + 人话(轮询页不刷 HTTP 错误,同 status 纪律)
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(false));
+    assert!(body["error"].as_str().unwrap().contains("等待守护进程"));
+    // daemon 没读成,文件照样要清干净(不留残留)
+    let paths = paths.lock().unwrap().clone();
+    assert_eq!(paths.len(), 1);
+    let path = serde_json::from_str::<Value>(&paths[0]).unwrap();
+    let path = path["path"].as_str().unwrap();
+    assert!(
+        !std::path::Path::new(path).exists(),
+        "临时文件 {path} 应已删除"
+    );
 }

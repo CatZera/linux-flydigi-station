@@ -78,6 +78,8 @@
 | U3 | 中途拔线/失败退回:上传中断线后,重插能直接恢复上传路径(不进砖路);A5 17 自动回 DInput 的实机时序 | 上传中拔线;journal 看会话拆台/重接;lcd_status 终态 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 | U4 | 断电语义:EndAll 完成后断电重启,壁纸/动画是否保留(固件是否落 flash;Space Station 行为对照) | 上传完成后拔电重上电,目视 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 | U5 | root/udev 权限:usbfs detach xpad + claim interface 0 在服务用户下可行(与 hidraw ACL 同源问题;不可行则上传前提示) | 非 root 服务内触发 lcd_upload,看接管错误文案 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
+| <a id="acc10"></a>U6 | 屏幕睡眠与手柄睡眠同族裁决:读 `05 F2 03`、写 `05 F2 02 <t>` 这对字节文档双称——空间站 General›Controller›Sleep UI 写它(MP L54,set verified);SS4 L138 与 MP L60 把 XInput `A5 30 04/05` 屏幕睡眠行映射到同一对 DInput 字节。一对字节承载不了两个设置,按**同一设置**实现(手柄整体休眠、屏幕随之):CLI 保留 `sleep` 不另设 screen sleep,面板经 socket `sleep_set` 同一执行核;实机确认设置后手柄休眠与屏幕熄灭同刻、唤醒恢复 | `lfd-stationctl sleep <分钟>` 或面板屏幕设置卡;等待观测休眠时刻与屏幕熄灭是否一致 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
+| U7 | 状态栏开关 DInput 语义(**未实现**,待裁决):SS4 L139 称状态栏写 `05 F2 03 <0/1>`、读 `05 F2 02`,与已双源确认的睡眠语义(写 02/读 03)同字节反向——按任一方向实发都有实害(把读帧当写可能改写睡眠时间、把写帧当读则发无参写帧),不猜字节、不实装;XInput 形态双源一致(读 `A5 30 02`、写 `A5 30 03`,0=on 1=off)可作裁决基准,裁决后按结论实现 `screen status-bar` | 实机:空间站 UI 开关状态栏并抓 DInput 帧,或经 XInput `A5 30 02/03` 对照 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 
 以下详节保持各工单累积的原样(离线覆盖的证据与推导),只在需要处
 补对账发现的漏项。
@@ -97,7 +99,7 @@
 | `05 EC`(236) | 设备信息:DeviceType(84=Apex 4)/MAC/固件/电量 0–5 级(6=充电)/CPU(2=wch ch573)/连接(0=底座,1=有线)/传感器 | 帧编码、回显判别、236 解码、CLI 渲染 | 待验证(总览 C1) |
 | `05 11`(17) | dongle 版本(全零 = 有线) | — | 待验证(未实装 CLI;随 A6 底座形态裁决) |
 | `05 0F <L> <R>` | 震动 | 帧编码、CLI 启动/停震两帧序列(FakeTransport);中继转发(工单 06):DS 输出报文解析(USB 0x02/BT 0x31、位掩码有效位、flag2)、Steam 停止报文判据(无有效位+零电机)、Output 事件 → 恰一条 05 0F 帧、同电平不重写、lightbar-only 不产写(接缝测试,合成报文) | 待验证(总览 C2/R6):真机双电机按强度震动、`00 00` 确为停震(现按 XInput `A5 12 00 00` 的同构默认,若固件自动停震则该帧应无害)、12 字节零填充形态(参考实现实发 4 字节亦有效)、Steam 关闭后无残留震动(停止报文路径) |
-| `05 F2 03` / `05 F2 02 <t>` | 睡眠时间 读/写 | 帧编码、payload 回显判别(偏移 3 前缀 `f2 03`)、读应答值解码(byte 5 = 15,推导)、CLI 读写(FakeTransport) | 待验证(总览 C3):①读写方向(按 mac protocol.md L54 + SS4 L138 双源同向默认:读 03/写 02,一处标 set verified;status bar 用法材料冲突待实机裁决)②值位置 byte 5 与"分钟"单位系由观测样本推导 ③写应答形状(`r[4]=4`?)未确认,故写默认只发不等应答 ④读走 payload 对齐(0xF2 不在 byte-15 回显集合) |
+| `05 F2 03` / `05 F2 02 <t>` | 睡眠时间 读/写(文档兼称手柄/屏幕睡眠,按同一设置处理,总览 U6) | 帧编码、payload 回显判别(偏移 3 前缀 `f2 03`)、读应答值解码(byte 5 = 15,推导)、CLI 读写(FakeTransport)、socket sleep_set 经共享句柄(daemon_ipc 假件) | 待验证(总览 C3/U6):①读写方向(按 mac protocol.md L54 + SS4 L138 双源同向默认:读 03/写 02,一处标 set verified)②值位置 byte 5 与"分钟"单位系由观测样本推导 ③写应答形状(`r[4]=4`?)未确认,故写默认只发不等应答 ④读走 payload 对齐(0xF2 不在 byte-15 回显集合)⑤屏幕睡眠同族裁决(U6):同一对字节不另设第二条命令 ⑥状态栏 DInput 语义冲突未实装(U7) |
 | `05 F5 01` | 模块版本 | — | 待验证(未实装 CLI) |
 | `05 EB <cfgId>`(235) | 读 config blob(790B,79 包) | parcel 解码、序号/粘包组装、包数按头推导、尾随/乱序/缺包样本、CLI 编排 | 待验证(总览 C6) |
 | `05 EA <N> A0 <cfgId>`(234)/ `05 22 <10B> A0 <idx>`(34) | 写 config blob(start 14B + 79 parcel;注意参数序与 LED 写相反:N 在前、A0 标记随后、cfgId 第 5 字节) | 帧编码(金样本逐字节)、ack 判别(写应答族 {234,231,51}、r[3] 1-based、头包 0xFF;混合族回显样本)、restore 全流程(diff 读→config 写→LED 写,133 帧逐字节断言)、乱序/丢失 ack 终止、槽位贯穿、门禁(--yes / 一致 no-op / 布局冲突硬拒绝)、dump→restore→dump 字节一致 | 待验证(总览 C7/C10):真机往返 790B+500B 逐字节一致;ack 时序与 LED 同款但未见实测记录;v3.1(84 包)未在本固件出现 |
@@ -370,3 +372,27 @@ claim 0 → 逐帧 start/985×data/end → EndAll(以 D2 应答 quirk)→ A5 17 
 - **U5 权限**:usbfs 需要对 /dev/bus/usb 的写权限 + detach 内核驱动
   (CAP 或 udev);hidraw 的 uaccess ACL 不覆盖它,实机裁决后可能需要
   install 工单补一条 udev 规则。
+
+### 工单 04:屏幕设置 CLI + 面板 LCD 卡(2026-10-22)
+
+- **U6 裁决依据**(impl-notes/02 §6 与 08 #9 逐字抄录对账):DInput F2
+  族只有 `05 F2 02`/`05 F2 03` 一对子命令字节。MP §3 L54 把它标为
+  "Screen info / sleep time" 且 set verified 于空间站 General›Controller›
+  Sleep UI(手柄睡眠);SS4 §4.2 L138 与 MP §3 L60 又把 XInput
+  `A5 30 04/05`(Screen sleep time)映射到同一对 DInput 字节。一对字节
+  承载不了两个设置 → 手柄睡眠与屏幕睡眠按**同一设置**处理。实现:
+  CLI 保留 `sleep`(不新增 `screen sleep` 发同样的字节);面板屏幕
+  设置卡经 socket `sleep_set`(与 CLI 共用 lfd-stationd::sleep 执行核,
+  led 分时复用先例);工单原文拟名 screen_sleep_set,因同族裁决定名
+  sleep_set,只保留一个名字。
+- **U7 状态栏不实装**:SS4 L139 的 DInput 状态栏形态(写
+  `05 F2 03 <0/1>`、读 `05 F2 02`)与已双源确认的睡眠读写同字节反向;
+  MP §3 L59 对 DInput 方向未指明。按任一方向实发都有实害,依"不猜
+  字节"纪律不做;XInput 形态(读 `A5 30 02`、写 `A5 30 03`,0=on
+  1=off)双源一致,作实机裁决基准。
+- **面板 LCD 卡**(page.html + /api):原生文件上传 POST /api/lcd(后端
+  落临时目录唯一路径转 lcd_upload,daemon 应答后删临时文件)、进度
+  轮询 /api/lcd_status(帧 x/N + 包 y/985 折算总进度,active 时 1s
+  快轮询、空闲 2s)、状态文案覆盖"上传中手柄暂时离线"与 needs_replug
+  拔插提示;web 接缝全部假 socket 测试覆盖(api.rs/page.rs),属离线
+  覆盖,不替代 U1–U5 的实机验证。

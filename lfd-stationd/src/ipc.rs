@@ -54,6 +54,14 @@ pub enum Request {
     },
     /// 强制刷新 info 缓存(236 应答)。
     Info,
+    /// 设置自动睡眠时间(面板屏幕设置卡的落点;与 CLI `sleep` 同一对
+    /// 字节 `05 F2 02 <t>`——文档把这对字节同时标为"手柄睡眠/屏幕
+    /// 睡眠",按同一设置处理,不另设第二条命令,裁决见
+    /// docs/verified.md U6)。
+    SleepSet {
+        /// 分钟(0–255)。
+        minutes: u8,
+    },
     /// 启动 LCD 上传(读文件+转换在 socket 线程同步完成,上传本体在
     /// 后台线程;进度经 [`Request::LcdStatus`] 轮询)。
     LcdUpload {
@@ -78,6 +86,9 @@ impl Request {
         match kind {
             "status" => Ok(Request::Status),
             "info" => Ok(Request::Info),
+            "sleep_set" => Ok(Request::SleepSet {
+                minutes: field_u8(&value, "sleep_set", "minutes")?,
+            }),
             "lcd_status" => Ok(Request::LcdStatus),
             "lcd_upload" => Ok(Request::LcdUpload {
                 path: field_str(&value, "lcd_upload", "path")?,
@@ -114,7 +125,7 @@ impl Request {
                 },
             }),
             other => Err(format!(
-                "未知请求类型 {other:?}(可选 status/led/rumble/info/lcd_upload/lcd_status)"
+                "未知请求类型 {other:?}(可选 status/led/rumble/info/sleep_set/lcd_upload/lcd_status)"
             )),
         }
     }
@@ -459,6 +470,19 @@ impl IpcHandler for DaemonIpc {
                 Ok(info) => Response::Ok(info_json(&info)),
                 Err(message) => Response::Err(message),
             },
+            Request::SleepSet { minutes } => {
+                // 与 led 同款分时复用:借共享句柄发一条命令、即还;
+                // 执行核与 CLI sleep 共用(lfd_stationd::sleep)
+                let shared = match self.no_device_guard() {
+                    Ok(shared) => shared,
+                    Err(message) => return Response::Err(message),
+                };
+                let mut transport = shared.transport(DEFAULT_REPLY_TIMEOUT);
+                match crate::sleep::run_sleep_set(&mut transport, minutes) {
+                    Ok(text) => Response::Ok(message_json(text)),
+                    Err(err) => Response::Err(format!("睡眠时间设置失败:{err}")),
+                }
+            }
             Request::Led {
                 preset,
                 colors,
