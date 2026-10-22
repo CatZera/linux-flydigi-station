@@ -154,6 +154,28 @@ fn round_trips_a_short_title_through_encode_and_decode() {
     );
 }
 
+/// 金样本(截断边界):恰好 10 个码元占满 20 字节、**没有任何零填充尾**
+/// 的标题区也要原样解出——剥尾逻辑找的是"最后一个非零码元",不依赖
+/// 存在填充;同一边界上编码→解码往返逐字取回。
+#[test]
+fn decodes_and_round_trips_a_full_region_without_zero_padding() {
+    // 手写 10 个码元 "ABCDEFGHIJ"(U+0041..U+004A),末码元非零。
+    let mut title = [0u8; TITLE_LEN];
+    for (i, unit) in title.chunks_exact_mut(2).enumerate() {
+        unit.copy_from_slice(&(0x41 + i as u16).to_le_bytes());
+    }
+    assert_eq!(
+        ProfileTitle::decode(&synthetic_blob(&title)).as_deref(),
+        Some("ABCDEFGHIJ")
+    );
+
+    let encoded = ProfileTitle::encode("ABCDEFGHIJ").expect("10 码元必须编过");
+    assert_eq!(
+        ProfileTitle::decode(&synthetic_blob(&encoded)).as_deref(),
+        Some("ABCDEFGHIJ")
+    );
+}
+
 // ---------------------------------------------------------------------------
 // ProfileBlob 视角:持整份 blob,写标题只重写 770..789 这 20 字节,
 // 其余字节(含未建模区)逐字节保留——照 keymap/macros 模块的纪律。
