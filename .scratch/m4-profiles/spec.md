@@ -1,6 +1,6 @@
 # Spec: M4-5 配置档管理 —— 槽位标题、切换、每游戏绑定
 
-Status: ready-for-agent
+Status: resolved
 来源:PROMPT M4 "每游戏配置档";槽位事实来自实测文档。
 
 ## Problem Statement
