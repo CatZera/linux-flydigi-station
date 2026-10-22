@@ -21,6 +21,7 @@ use lfd_stationctl::led::{led_usage, parse_led_args, run_led};
 use lfd_stationctl::macros::macro_usage;
 use lfd_stationctl::rumble::{RUMBLE_PULSE, run_rumble};
 use lfd_stationctl::sleep::{run_sleep_get, run_sleep_set};
+use lfd_stationctl::status::run_status;
 use lfd_stationctl::transport::HidrawTransport;
 use lfd_stationd::arbitration::DeviceClaim;
 use lfd_stationd::install as pkg;
@@ -30,6 +31,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("info") if args.len() == 1 => with_transport(|t| run_info(t)),
+        Some("status") if args.len() == 1 => cmd_status(),
         Some("rumble") => cmd_rumble(&args[1..]),
         Some("sleep") => cmd_sleep(&args[1..]),
         Some("led") => cmd_led(&args[1..]),
@@ -89,6 +91,21 @@ fn with_transport(run: impl FnOnce(&mut HidrawTransport) -> io::Result<String>) 
         }
         Err(e) => {
             eprintln!("lfd-stationctl: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `lfd-stationctl status`:读 daemon socket 的一行终端版(不直连设备,
+/// 守护进程在跑就能查——与 Web 面板同一条链路)。
+fn cmd_status() -> ExitCode {
+    match run_status() {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("lfd-stationctl: {message}");
             ExitCode::FAILURE
         }
     }
@@ -582,6 +599,8 @@ fn print_usage() {
                    一次安装永久生效:udev 规则 + systemd 用户服务 + SDL 隐身;
                    root 步骤打印 fish 命令由你执行(详见 install --help)[安全]
   info             设备信息:型号/MAC/固件/电量(0–5 级,6=充电)/CPU/连接类型/传感器 [安全]
+  status           守护进程状态一行版:在位/连接/电量/固件/报文率/IMU(经 daemon socket,
+                   不直连设备,守护进程在跑即可)[安全]
   rumble <左> <右>  震动测试:左右马达各按 0–255 强度震一下,确认链路与马达健康 [安全]
   sleep [分钟]      查询/设置自动睡眠时间(分钟,0–255;省略参数 = 查询)[安全]
   led <预设>        灯效设置:on/breath/gradient/rainbow/off/default,立即生效、断电不保持(详见 led --help)[安全]

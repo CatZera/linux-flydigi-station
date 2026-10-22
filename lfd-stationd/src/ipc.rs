@@ -252,6 +252,53 @@ fn read_limited_line(
 }
 
 // ---------------------------------------------------------------------------
+// 客户端(CLI status 与 Web 面板共用,M4-3 工单 02)
+// ---------------------------------------------------------------------------
+
+/// 客户端一次请求的整体期限:daemon 侧命令最坏是"设备事务 + 中继让路",
+/// 秒级;给到 10s 只作防线,不参与正常时序。
+const CLIENT_TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 一问一答客户端:连上 `path`、写一行请求、读一行响应。
+///
+/// 每次调用新开一条连接(daemon 单线程顺序处理连接,常驻连接只会
+/// 占死服务循环)。守护进程不在时回一句人话,不把 io 错误码甩给用户;
+/// `Ok` 只代表"拿到了一行应答",`ok:false` 的业务错误由调用方解读。
+pub fn client_round_trip(path: &Path, request: &str) -> Result<String, String> {
+    let connect = || -> io::Result<UnixStream> {
+        let stream = UnixStream::connect(path)?;
+        stream.set_read_timeout(Some(CLIENT_TOTAL_TIMEOUT))?;
+        stream.set_write_timeout(Some(CLIENT_TOTAL_TIMEOUT))?;
+        Ok(stream)
+    };
+    let mut stream = connect().map_err(|err| daemon_absent_or_failed(path, &err))?;
+    stream
+        .write_all(request.as_bytes())
+        .and_then(|()| stream.write_all(b"\n"))
+        .map_err(|err| format!("socket 写失败:{err}"))?;
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|err| format!("socket 读失败:{err}"))?;
+    if line.trim().is_empty() {
+        return Err(format!("守护进程应答为空(连接被关闭):{}", path.display()));
+    }
+    Ok(line.trim_end().to_string())
+}
+
+/// 连接失败 → 人话:路径还不存在/拒绝连接 = 守护进程未运行;其余带原错误。
+fn daemon_absent_or_failed(path: &Path, err: &io::Error) -> String {
+    match err.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => format!(
+            "守护进程未运行(等待守护进程:lfd-stationd 起来后自动恢复;socket {})",
+            path.display()
+        ),
+        _ => format!("socket 连接失败:{err}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 设备登记处与 daemon 真实执行面
 // ---------------------------------------------------------------------------
 

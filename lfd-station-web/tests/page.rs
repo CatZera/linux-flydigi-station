@@ -1,0 +1,120 @@
+//! 入口页接缝(M4-3 工单 02):内嵌单页的关键元素与安全约束。
+//!
+//! 页面是 `include_str!` 进二进制的单文件 HTML——断言只钉"契约面":
+//! 标题、状态卡/灯效/震动三块的控件 id、轮询与 POST 的 API 路径、
+//! 电量哨兵的人话映射,以及**无任何外链资源**(离线可用,不引 CDN)。
+//! 布局与样式不在测试钉死范围(浏览器手动验收记 verified.md)。
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt;
+
+use lfd_station_web::server::{DaemonSocket, router};
+
+/// 永远连不上的假 socket:页面测试不依赖 daemon 应答。
+struct DownSocket;
+
+impl DaemonSocket for DownSocket {
+    fn round_trip(&self, _request: &str) -> Result<String, String> {
+        Err("守护进程未运行".to_string())
+    }
+}
+
+#[tokio::test]
+async fn index_serves_the_panel_with_all_controls_inline() {
+    let app = router(Arc::new(DownSocket));
+    let response = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .expect("oneshot 不失败");
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(content_type.starts_with("text/html"), "{content_type}");
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("页面体可读");
+    let page = String::from_utf8(bytes.to_vec()).expect("页面是 UTF-8");
+
+    // 标题
+    assert!(page.contains("<title>"), "缺标题");
+
+    // 状态卡:在位/连接/电量/固件/报文率/IMU + 人话总状态位
+    for id in [
+        "id=\"state\"",
+        "id=\"device\"",
+        "id=\"connection\"",
+        "id=\"battery\"",
+        "id=\"firmware\"",
+        "id=\"relay-hz\"",
+        "id=\"imu\"",
+    ] {
+        assert!(page.contains(id), "状态卡缺 {id}");
+    }
+    // 两句等待文案:daemon 不在/手柄不在都不是报错,是状态
+    assert!(page.contains("等待守护进程"), "{page}");
+    assert!(page.contains("等待设备"), "{page}");
+    // 电量哨兵 6 的人话
+    assert!(page.contains("充电"), "电量 6 哨兵要转人话");
+
+    // 灯效控制:预设下拉(六个预设全在场)+ 颜色 + 滑条 + 应用
+    for preset in ["on", "breath", "gradient", "rainbow", "off", "default"] {
+        assert!(
+            page.contains(&format!("value=\"{preset}\"")),
+            "预设 {preset} 缺席"
+        );
+    }
+    for id in [
+        "id=\"led-preset\"",
+        "id=\"led-color-1\"",
+        "id=\"led-color-2\"",
+        "id=\"led-speed\"",
+        "id=\"led-brightness\"",
+        "id=\"led-apply\"",
+    ] {
+        assert!(page.contains(id), "灯效控制缺 {id}");
+    }
+
+    // 震动测试:左右强度 + 时长 + 按钮
+    for id in [
+        "id=\"rumble-left\"",
+        "id=\"rumble-right\"",
+        "id=\"rumble-duration\"",
+        "id=\"rumble-btn\"",
+    ] {
+        assert!(page.contains(id), "震动测试缺 {id}");
+    }
+
+    // 轮询与命令都走相对路径的 /api;2 秒节拍在场
+    assert!(page.contains("/api/status"));
+    assert!(page.contains("/api/led"));
+    assert!(page.contains("/api/rumble"));
+    assert!(page.contains("2000"), "2s 自动刷新");
+
+    // 无外链资源:绝对 URL 一律不许出现(离线可用)
+    assert!(!page.contains("http://"), "页面不许外链");
+    assert!(!page.contains("https://"), "页面不许外链");
+    assert!(!page.contains("<link"), "不许外链样式表");
+    assert!(!page.contains("src="), "不许外链脚本/图片资源");
+}
+
+// ---------------------------------------------------------------------------
+// 电量/连接的人话映射:JS 内嵌数据表与渲染函数难以直接调,但映射表以
+// JSON 字面量形式内嵌,可整段取出断言(哨兵语义是协议契约)。
+// ---------------------------------------------------------------------------
+
+#[test]
+fn battery_sentinel_and_connection_wording_are_built_in() {
+    let page = lfd_station_web::page::INDEX_HTML;
+    // 6 = 充电哨兵;0-5 = 等级。连接:0 = 底座,1 = 有线。
+    assert!(page.contains("充电"));
+    assert!(page.contains("底座"));
+    assert!(page.contains("有线"));
+}
