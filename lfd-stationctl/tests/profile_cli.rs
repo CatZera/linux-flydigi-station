@@ -146,3 +146,69 @@ fn title_set_with_yes_rewrites_only_the_20_title_bytes() {
     let led_data_frames = fake.sent().iter().filter(|f| f[1] == 0x33).count();
     assert_eq!(led_data_frames, 50, "LED blob 原样回写 50 包");
 }
+
+#[test]
+fn title_set_to_the_current_title_is_a_noop() {
+    let mut fake = FakeTransport::new();
+    let same = titled_blob(&[0x46, 0x00, 0x50, 0x00, 0x53, 0x00]); // FPS
+    script_slot_read(&mut fake, &same);
+
+    let out = run_title_set(
+        &mut fake,
+        &TitleSetRequest {
+            slot: 1,
+            title: "FPS".to_string(),
+            yes: true,
+        },
+    )
+    .expect("no-op 不是错误");
+
+    assert!(
+        out.contains("一致") || out.contains("无需"),
+        "no-op 要说清:\n{out}"
+    );
+    let sent = fake.sent();
+    assert!(
+        sent.iter().all(|f| f[1] == 0xeb || f[1] == 0xe5),
+        "no-op 不得写"
+    );
+}
+
+#[test]
+fn title_set_args_are_validated_before_any_device_io() {
+    let owned = |args: &[&str]| -> Vec<String> { args.iter().map(|s| s.to_string()).collect() };
+
+    // 拒绝:开头不是 set、缺槽/缺名、槽越界、11 码元 ASCII、6 个 emoji
+    // (增补平面每字符 2 码元 = 12)、未知选项
+    for args in [
+        vec!["get", "0"],
+        vec!["set"],
+        vec!["set", "0"],
+        vec!["set", "9", "FPS"],
+        vec!["set", "0", "abcdefghijk"],
+        vec!["set", "0", "🎮🎮🎮🎮🎮🎮"],
+        vec!["set", "0", "FPS", "--wat"],
+        vec!["set", "0", "FPS", "extra"],
+    ] {
+        let err = parse_title_set_args(&owned(&args)).expect_err(&format!("必须拒绝:{args:?}"));
+        assert!(!err.is_empty());
+    }
+
+    // 合法:10 码元 ASCII、5 个 emoji(=10 码元)、中文、--yes 就位
+    let ok =
+        parse_title_set_args(&owned(&["set", "3", "0123456789", "--yes"])).expect("10 码元应解析");
+    assert_eq!(
+        ok,
+        TitleSetRequest {
+            slot: 3,
+            title: "0123456789".to_string(),
+            yes: true,
+        }
+    );
+    let emoji = parse_title_set_args(&owned(&["set", "0", "🎮🎮🎮🎮🎮"]))
+        .expect("5 个 emoji = 10 码元,应解析");
+    assert_eq!(emoji.slot, 0);
+    let zh = parse_title_set_args(&owned(&["set", "7", "赛车游戏档"])).expect("中文应解析");
+    assert_eq!(zh.title, "赛车游戏档");
+    assert!(!zh.yes);
+}
