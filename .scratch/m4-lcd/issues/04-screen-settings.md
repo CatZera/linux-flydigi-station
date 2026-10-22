@@ -4,8 +4,12 @@
 
 **Blocked by:** 03(M4-4), M4-3 工单01/02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] CLI 两命令(FakeTransport 金样本)
 - [ ] socket/面板卡片(相位随 M4-3 面板结构)
 - [ ] 三关全绿
+
+## Comments
+
+- 2026-10-22:实现合入 b73ab80(71 套件)。sleep_set socket + LCD 面板卡 + 屏幕设置卡;状态栏缓裁(U7)。

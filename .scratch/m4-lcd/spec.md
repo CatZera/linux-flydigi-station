@@ -1,6 +1,6 @@
 # Spec: M4-4 LCD 小面板 —— 壁纸/动画上传与屏幕设置
 
-Status: ready-for-agent
+Status: resolved
 来源:用户需求(飞智空间站前端的"调整小面板壁纸");PROMPT M4 "LCD 上传";协议事实 mac protocol.md §6(逐字实测)。
 
 ## Problem Statement
