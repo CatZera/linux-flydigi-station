@@ -104,6 +104,24 @@ fn parses_rumble_requests_with_a_default_pulse() {
 }
 
 #[test]
+fn parses_sleep_set_requests_with_minutes() {
+    // 面板屏幕设置卡的落点:与 CLI sleep 同一对字节(05 F2 02 <t>),
+    // 文档双称手柄/屏幕睡眠,socket 只提供设置(查询走 CLI 直连)
+    assert_eq!(
+        Request::parse(r#"{"type":"sleep_set","minutes":15}"#).unwrap(),
+        Request::SleepSet { minutes: 15 }
+    );
+    // 缺 minutes / 越界(0–255 之外)报人话
+    assert!(
+        Request::parse(r#"{"type":"sleep_set"}"#)
+            .unwrap_err()
+            .contains("minutes")
+    );
+    assert!(Request::parse(r#"{"type":"sleep_set","minutes":256}"#).is_err());
+    assert!(Request::parse(r#"{"type":"sleep_set","minutes":-1}"#).is_err());
+}
+
+#[test]
 fn responses_render_as_one_json_line() {
     let ok = Response::Ok(Json::obj(vec![("schema", Json::Num(1.0))]));
     assert_eq!(ok.to_line(), "{\"ok\":true,\"data\":{\"schema\":1}}\n");

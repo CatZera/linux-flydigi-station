@@ -283,6 +283,21 @@ fn rumble_command_sends_a_pulse_then_a_stop_frame() {
 }
 
 #[test]
+fn sleep_set_command_writes_f2_02_minutes_through_the_shared_handle() {
+    let w = world();
+    let script = w.plug([]);
+
+    let response = w.ipc.handle(Request::SleepSet { minutes: 30 });
+    assert!(matches!(response, Response::Ok(_)), "{response:?}");
+    // 与 CLI sleep 同一对字节:05 F2 02 <t>,只写不等应答(写路径无回显)
+    assert_eq!(
+        script.sent(),
+        [vec![0x05, 0xf2, 0x02, 30, 0, 0, 0, 0, 0, 0, 0, 0]],
+        "sleep_set 必须经共享句柄发出 05 F2 02 30 零填充 12 字节"
+    );
+}
+
+#[test]
 fn info_refresh_forces_a_fresh_query_and_returns_the_fields() {
     let w = world();
     let script = w.plug([]);
@@ -316,6 +331,7 @@ fn commands_without_a_device_return_a_friendly_error() {
             right: 1,
             duration_ms: 0,
         },
+        Request::SleepSet { minutes: 5 },
         Request::Info,
     ] {
         match w.ipc.handle(request) {
