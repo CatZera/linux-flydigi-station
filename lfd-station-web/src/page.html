@@ -2,9 +2,215 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>lfd-station 面板</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    font-family: system-ui, "Segoe UI", "Noto Sans CJK SC", sans-serif;
+    max-width: 40rem; margin: 1rem auto; padding: 0 1rem;
+    line-height: 1.6;
+  }
+  h1 { font-size: 1.3rem; }
+  h1 small { font-weight: normal; opacity: .6; font-size: .85rem; }
+  section {
+    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    border-radius: .6rem; padding: .9rem 1.1rem; margin: 1rem 0;
+  }
+  section h2 { font-size: 1rem; margin: 0 0 .6rem; }
+  .state { font-size: 1.05rem; font-weight: 600; margin-bottom: .4rem; }
+  .state.waiting { opacity: .75; }
+  dl.status { display: grid; grid-template-columns: auto 1fr; gap: .15rem 1rem; margin: 0; }
+  dl.status dt { opacity: .7; }
+  dl.status dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .row { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; margin: .35rem 0; }
+  label { display: inline-flex; align-items: center; gap: .35rem; }
+  button {
+    font: inherit; padding: .35rem 1rem; border-radius: .4rem;
+    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    background: color-mix(in srgb, currentColor 8%, transparent); cursor: pointer;
+  }
+  button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+  input[type="range"] { width: 9rem; }
+  input[type="number"] { width: 5.5rem; }
+  .result { min-height: 1.4rem; margin: .3rem 0 0; opacity: .85; font-size: .92rem; }
+  .result.error { color: #d05a5a; }
+  .muted { opacity: .6; font-size: .85rem; }
+</style>
 </head>
 <body>
-<!-- 占位页:完整面板在后续切片内嵌 -->
+<h1>lfd-station 面板 <small>Apex 4 本地控制台</small></h1>
+
+<section>
+  <h2>手柄状态</h2>
+  <div class="state waiting" id="state">等待守护进程…</div>
+  <dl class="status">
+    <dt>在位</dt><dd id="device">—</dd>
+    <dt>连接</dt><dd id="connection">—</dd>
+    <dt>电量</dt><dd id="battery">—</dd>
+    <dt>固件</dt><dd id="firmware">—</dd>
+    <dt>报文率</dt><dd id="relay-hz">—</dd>
+    <dt>IMU 流</dt><dd id="imu">—</dd>
+  </dl>
+  <p class="muted">每 2 秒自动刷新;命令走守护进程,中继不被打断。</p>
+</section>
+
+<section>
+  <h2>灯效控制</h2>
+  <div class="row">
+    <label>预设
+      <select id="led-preset">
+        <option value="on">on(常亮)</option>
+        <option value="breath">breath(呼吸)</option>
+        <option value="gradient">gradient(渐变)</option>
+        <option value="rainbow">rainbow(彩虹)</option>
+        <option value="off">off(熄灭)</option>
+        <option value="default">default(默认)</option>
+      </select>
+    </label>
+    <label>颜色 1 <input type="color" id="led-color-1" value="#ff0033"></label>
+    <label>颜色 2 <input type="color" id="led-color-2" value="#3300ff"></label>
+  </div>
+  <div class="row">
+    <label>速度 <input type="range" id="led-speed" min="0" max="100" value="50">
+      <span id="led-speed-value">50</span></label>
+    <label>亮度 <input type="range" id="led-brightness" min="0" max="100" value="50">
+      <span id="led-brightness-value">50</span></label>
+    <button id="led-apply">应用灯效</button>
+  </div>
+  <p class="result" id="led-result"></p>
+</section>
+
+<section>
+  <h2>震动测试</h2>
+  <div class="row">
+    <label>左强度 <input type="range" id="rumble-left" min="0" max="255" value="180">
+      <span id="rumble-left-value">180</span></label>
+    <label>右强度 <input type="range" id="rumble-right" min="0" max="255" value="180">
+      <span id="rumble-right-value">180</span></label>
+    <label>时长(ms) <input type="number" id="rumble-duration" min="0" max="10000" value="500" step="50"></label>
+    <button id="rumble-btn">测试震动</button>
+  </div>
+  <p class="result" id="rumble-result"></p>
+</section>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+// 状态卡渲染 ---------------------------------------------------------------
+
+function renderState(text, waiting) {
+  const el = $("state");
+  el.textContent = text;
+  el.classList.toggle("waiting", waiting);
+}
+
+function renderStatus(payload) {
+  if (payload === null || payload.ok !== true) {
+    // daemon 不在或应答坏:显示人话,等下一轮轮询,不报错刷屏
+    const message = payload && payload.error ? payload.error : "等待守护进程…";
+    renderState(message.includes("等待守护进程") ? message : "等待守护进程:" + message, true);
+    return;
+  }
+  const data = payload.data || {};
+  if (data.device_present !== true) {
+    renderState("等待设备(插上后自动恢复)", true);
+    $("device").textContent = "不在位";
+    for (const id of ["connection", "battery", "firmware"]) $(id).textContent = "—";
+    return;
+  }
+  renderState("手柄在线", false);
+  $("device").textContent = "在位";
+  $("connection").textContent = wording(data.connection, { 0: "底座", 1: "有线" });
+  $("battery").textContent = batteryWording(data.battery_level, data.battery_charging);
+  $("firmware").textContent = data.firmware === null || data.firmware === undefined ? "—" : data.firmware;
+  $("relay-hz").textContent = (data.relay_hz || 0) + " Hz";
+  $("imu").textContent = data.imu_streaming ? "推流中" : "停";
+}
+
+function wording(value, table) {
+  if (value === null || value === undefined) return "—";
+  return Object.prototype.hasOwnProperty.call(table, value) ? table[value] : "未知(" + value + ")";
+}
+
+// 电量:0–5 级;6 是充电哨兵(不是百分比),转人话
+function batteryWording(level, charging) {
+  if (level === null || level === undefined) return "—";
+  if (level === 6 || charging === true) return "充电中";
+  return level + "/5";
+}
+
+async function pollStatus() {
+  try {
+    const response = await fetch("/api/status");
+    renderStatus(await response.json());
+  } catch {
+    renderState("等待守护进程(lfd-stationd 启动后自动恢复)", true);
+  }
+}
+
+// 命令发送 -----------------------------------------------------------------
+
+async function postCommand(path, body, resultId) {
+  const el = $(resultId);
+  el.classList.remove("error");
+  el.textContent = "发送中…";
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json();
+    if (payload.ok === true) {
+      el.textContent = payload.data && payload.data.message ? payload.data.message : "完成";
+    } else {
+      el.classList.add("error");
+      el.textContent = payload.error || "失败";
+    }
+    pollStatus();
+  } catch (err) {
+    el.classList.add("error");
+    el.textContent = "请求失败:" + err;
+  }
+}
+
+// 灯效:按预设拼颜色数(on/breath=1 色,gradient=2 色,rainbow/off/default 不带色)
+function ledColors(preset) {
+  const first = $("led-color-1").value;
+  const second = $("led-color-2").value;
+  if (preset === "on" || preset === "breath") return [first];
+  if (preset === "gradient") return [first, second];
+  return [];
+}
+
+// 接线 ---------------------------------------------------------------------
+
+$("led-apply").addEventListener("click", () => {
+  postCommand("/api/led", {
+    preset: $("led-preset").value,
+    colors: ledColors($("led-preset").value),
+    speed: Number($("led-speed").value),
+    brightness: Number($("led-brightness").value),
+  }, "led-result");
+});
+
+$("rumble-btn").addEventListener("click", () => {
+  postCommand("/api/rumble", {
+    left: Number($("rumble-left").value),
+    right: Number($("rumble-right").value),
+    duration_ms: Number($("rumble-duration").value),
+  }, "rumble-result");
+});
+
+for (const slider of ["led-speed", "led-brightness", "rumble-left", "rumble-right"]) {
+  $(slider).addEventListener("input", () => $(slider + "-value").textContent = $(slider).value);
+}
+
+pollStatus();
+setInterval(pollStatus, 2000);
+</script>
 </body>
 </html>
