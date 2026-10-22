@@ -24,7 +24,7 @@ use lfd_station_protocol::xinput_screen::{
     DATA_CHUNK_LEN, SCREEN_CMD_DATA, SCREEN_CMD_END, SCREEN_CMD_END_ALL, SCREEN_CMD_START,
 };
 use lfd_station_screen::{Animation, FRAME_LEN};
-use lfd_stationd::lcd_upload::{LcdUploadError, UploadCell, UploadConfig, run_upload};
+use lfd_stationd::lcd_upload::{LcdUploadError, UploadCell, UploadConfig, UploadPhase, run_upload};
 use lfd_stationd::transport::FakeTransport;
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
@@ -268,13 +268,14 @@ fn config() -> UploadConfig {
 }
 
 fn run(anim: &Animation) -> Outcome {
-    run_with(anim, |_, _, _| {})
+    run_with(anim, &config(), |_, _, _| {})
 }
 
 /// 带假件定制旋钮跑一次上传(firmware、bus、transport 在建好后、
 /// 运行前交给闭包注入故障)。
 fn run_with(
     anim: &Animation,
+    config: &UploadConfig,
     tune: impl FnOnce(Arc<Firmware>, Arc<FakeBus>, &mut FakeTransport),
 ) -> Outcome {
     let firmware = Firmware::new();
@@ -283,7 +284,7 @@ fn run_with(
     tune(Arc::clone(&firmware), Arc::clone(&bus), &mut dinput);
 
     let progress = UploadCell::new();
-    let result = run_upload(&mut dinput, &*bus, anim, &config(), &progress);
+    let result = run_upload(&mut dinput, &*bus, anim, config, &progress);
     Outcome {
         result,
         dinput_frames: dinput.sent().to_vec(),
@@ -431,10 +432,87 @@ fn one_frame_upload_runs_the_full_documented_sequence() {
     assert_eq!(snapshot.error, None);
 }
 
-/// 砖路禁令(工单守卫测试):快乐路径上,两条通道的全部出帧都不得出现
-/// `05 A5 D0` 形态;后续失败分支加入本守卫的场景清单(见各切片)。
+/// 砖路禁令(工单守卫测试):已测的全部代码路径(成功、ret=1 重发、
+/// 无限重发中止;后续失败分支追加)上,两条通道的全部出帧都不得出现
+/// `05 A5 D0` 形态。
 #[test]
-fn dinput_screen_start_is_never_constructed_on_the_happy_path() {
-    let outcome = run(&one_frame_animation());
-    assert_brick_ban_on_all_paths(&[("快乐路径", &outcome)]);
+fn dinput_screen_start_is_never_constructed_on_any_tested_path() {
+    let happy = run(&one_frame_animation());
+    let resend = run_with(&one_frame_animation(), &config(), |fw, _, _| {
+        fw.resend_once_offset.store(26 * 7, Ordering::Relaxed);
+    });
+    let mut low_limit = config();
+    low_limit.resend_limit = 3;
+    let endless = run_with(&one_frame_animation(), &low_limit, |fw, _, _| {
+        fw.resend_forever_offset.store(26 * 100, Ordering::Relaxed);
+    });
+    assert_brick_ban_on_all_paths(&[
+        ("快乐路径", &happy),
+        ("ret=1 重发", &resend),
+        ("无限重发中止", &endless),
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+// ret=1 重发:同一包原样重写,序列不乱
+// ---------------------------------------------------------------------------
+
+/// 固件对第 8 包(offset 182)首次应答 ret=1:编排必须原样重发同一包
+/// (同一 offset 写两次、字节逐位一致),随后按 ok 继续,总数 989+1。
+#[test]
+fn ret1_reply_resends_the_identical_packet_then_proceeds() {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t| {
+        fw.resend_once_offset.store(26 * 7, Ordering::Relaxed);
+    });
+    let usb = outcome.usb_frames;
+    assert_eq!(usb.len(), 990, "989 + 1 次重发");
+
+    let at_offset: Vec<&Vec<u8>> = usb
+        .iter()
+        .filter(|f| f[1] == SCREEN_CMD_DATA && u16::from_be_bytes([f[2], f[3]]) == 26 * 7)
+        .collect();
+    assert_eq!(at_offset.len(), 2, "该包恰好写两次");
+    assert_eq!(at_offset[0], at_offset[1], "重发的字节逐位一致(含 crc)");
+
+    // 其余包的 offset 依旧 0,26,…,25584 各一次(重发不乱序、不跳包)
+    let mut counts = std::collections::BTreeMap::new();
+    for f in usb.iter().filter(|f| f[1] == SCREEN_CMD_DATA) {
+        *counts.entry(u16::from_be_bytes([f[2], f[3]])).or_insert(0) += 1;
+    }
+    assert_eq!(counts.len(), 985);
+    assert!(
+        counts.values().all(|n| *n == 1 || *n == 2),
+        "只有被重发的包写两次"
+    );
+    assert_eq!(counts[&(26 * 7)], 2);
+
+    outcome.result.expect("一次重发不影响结果");
+    assert_eq!(outcome.progress.snapshot().phase, UploadPhase::Done);
+}
+
+/// 固件无限要求重发(resend_forever):连续超过 `resend_limit` 次判异常
+/// 中止——人话错误点名"重发",并走退回路径(假件里 A5 17 可达 →
+/// Failed 而非 NeedsReplug)。
+#[test]
+fn endless_resend_requests_abort_with_a_friendly_error() {
+    let mut cfg = config();
+    cfg.resend_limit = 3;
+    let outcome = run_with(&one_frame_animation(), &cfg, |fw, _bus, _t| {
+        fw.resend_forever_offset.store(26 * 100, Ordering::Relaxed);
+    });
+
+    let error = outcome.result.expect_err("无限重发必须中止");
+    assert!(
+        error.message.contains("重发"),
+        "错误点名重发:{}",
+        error.message
+    );
+    assert!(!error.needs_replug, "A5 17 通道在,能退回");
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.phase, UploadPhase::Failed);
+    assert!(snapshot.error.as_deref().unwrap_or("").contains("重发"));
+
+    // 退回:写序列的最后一帧是 A5 17
+    let usb = outcome.usb_frames;
+    assert_eq!(usb.last().unwrap()[..2], [0xA5, 0x17]);
 }
