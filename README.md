@@ -9,7 +9,8 @@
   (790B config blob + 500B LED blob)的备份/恢复/恢复出厂,以及与
   Windows/mac 社区的 `.fdgprofile` 互导。
 - **`lfd-station-web` Web 面板(可选)**:浏览器里的控制台——手柄状态、灯效、
-  震动测试;命令经守护进程 socket 执行,无需停服务(只绑 127.0.0.1)。
+  震动测试、LCD 壁纸/动画上传(进度条)与屏幕设置;命令经守护进程 socket
+  执行,无需停服务(只绑 127.0.0.1)。
 
 作为飞智空间站 + 驱动的 Linux 开源替代(MIT)。
 
@@ -25,7 +26,8 @@
   blob + 500-byte LED blob), plus `.fdgprofile` interop with the
   Windows/mac community.
 - **`lfd-station-web` web panel (optional)**: a browser console — pad
-  status, LED effects, rumble test; commands go through the daemon's
+  status, LED effects, rumble test, LCD wallpaper/animation upload (with
+  progress) and screen settings; commands go through the daemon's
   socket (binds 127.0.0.1 only).
 
 An open-source (MIT) Linux replacement for the Flydigi Space Station + driver.
@@ -94,10 +96,19 @@ lfd-station-web                          # 前台跑;浏览器打开 127.0.0.1:1
 
 - 页面:手柄状态卡(在位/连接/电量(6=充电)/固件/报文率/IMU 流,每 2 秒
   自动刷新)、灯效控制(预设 on/breath/gradient/rainbow/off/default + 颜色 +
-  速度/亮度)、震动测试。守护进程不在显示"等待守护进程"、手柄不在显示
-  "等待设备",插回自动恢复,不报错刷屏。
+  速度/亮度)、震动测试、屏幕壁纸/动画(LCD)卡与屏幕设置卡。守护进程不在
+  显示"等待守护进程"、手柄不在显示"等待设备",插回自动恢复,不报错刷屏。
+- LCD 卡:选择 PNG/静态图(单帧壁纸)或 GIF(≤35 帧循环动画,帧率按 GIF
+  延时)点"上传到屏幕";进度条按帧/包实时推进(轮询 lcd_status),上传期间
+  明确提示**手柄暂时离线、游戏输入暂停**(每帧约 4.5 秒,35 帧 GIF 约 2.6
+  分钟);失败自动切回 DInput 可直接重试,提示需要拔插时插拔一次手柄即恢复
+  (无需断电)。屏幕设置卡:睡眠时间(分钟)——同一命令在文档里兼称"手柄
+  睡眠/屏幕睡眠",按同一设置处理,与 `lfd-stationctl sleep` 等价
+  (docs/verified.md U6)。屏幕状态栏开关因协议语义冲突未实现(U7,待实机裁决)。
 - 命令经守护进程的 Unix socket 执行(共享设备属主)——**无需停服务,
-  中继不被打断**;页面离线可用(单文件内嵌,无任何外链资源)。
+  中继不被打断**;页面离线可用(单文件内嵌,无任何外链资源)。上传的图像
+  文件先落到 web 后端的临时目录、转换与上传都在守护进程内完成,应答后
+  临时文件即清理。
 - 安全默认:无鉴权,只绑 `127.0.0.1:19830`;`--addr`/`--port` 可改,但
   非 loopback 地址必须显式加 `--allow-non-loopback` 才会启动,否则启动即拒。
 - 终端一行版同一条链路:`lfd-stationctl status`(见使用表)。
@@ -124,7 +135,7 @@ journalctl --user -u lfd-stationd -f        # 跟日志:插入/会话/错误一�
 | `lfd-stationctl info` | 设备信息:型号(84=Apex 4)/MAC/固件/电量(0–5 级,6=充电,不是百分比)/CPU/连接类型(0=底座,1=有线)/传感器 | 安全 |
 | `lfd-stationctl status` | 守护进程状态一行版:在位/连接/电量/固件/报文率/IMU(经 daemon socket,不直连设备,守护进程在跑即可) | 安全 |
 | `lfd-stationctl rumble <左> <右>` | 震动测试:左右马达各按 0–255 强度震一下 | 安全 |
-| `lfd-stationctl sleep [分钟]` | 查询/设置自动睡眠时间(0–255;省略参数 = 查询) | 安全 |
+| `lfd-stationctl sleep [分钟]` | 查询/设置自动睡眠时间(0–255 分钟;省略参数 = 查询)。同一命令在文档里兼称"手柄睡眠/屏幕睡眠"(手柄整体休眠、屏幕随之),按同一设置处理(裁决见 `docs/verified.md` U6) | 安全 |
 | `lfd-stationctl led <预设> [颜色…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | 灯效:on/breath/gradient/rainbow/off/default,写入立即生效;断电保持需另做 flash 保存 | 安全 |
 | `lfd-stationctl config dump [槽位] [文件]` | 导出配置档备份:790B config blob + 500B LED blob + 元数据(`docs/dump-format.md`);槽位 0–3 = 手柄配置档、4–7 = NS 模式,默认 0。**拿到新手柄先 dump 一份留作出厂基线** | 纯读 |
 | `lfd-stationctl config restore [--factory] <文件> [--slot 0-7] [--yes]` | 恢复配置:先 diff 当前与备份,`--yes` 才写入;`--factory` = 出厂基线回写(k2 无设备端恢复出厂命令,基线自备) | 需确认 |
@@ -218,13 +229,29 @@ lfd-station-web                          # foreground; open 127.0.0.1:19830
 - Page: a status card (present / connection / battery (6 = charging) /
   firmware / relay rate / IMU stream, auto-refreshing every 2 s), LED
   control (presets on/breath/gradient/rainbow/off/default + colors +
-  speed/brightness) and a rumble test. With the daemon down it shows
-  "waiting for the daemon", with the pad unplugged "waiting for the
-  device" — it recovers automatically, no error spam.
+  speed/brightness), a rumble test, an LCD wallpaper/animation card and
+  a screen settings card. With the daemon down it shows "waiting for the
+  daemon", with the pad unplugged "waiting for the device" — it recovers
+  automatically, no error spam.
+- LCD card: pick a PNG / still image (single-frame wallpaper) or a GIF
+  (≤35-frame looping animation, frame rate from the GIF delays) and hit
+  "upload to the screen"; the progress bar advances frame-by-frame and
+  packet-by-packet (polling lcd_status), and while it runs the page makes
+  it clear the **pad is temporarily offline and game input is paused**
+  (~4.5 s per frame, a 35-frame GIF takes ~2.6 min). On failure it falls
+  back to DInput automatically so you can retry; if it asks for a
+  replug, unplug/replug once (no power-cycle needed). Screen settings
+  card: sleep timer in minutes — the docs label this same command both
+  "controller sleep" and "screen sleep"; it is treated as one setting,
+  equivalent to `lfd-stationctl sleep` (docs/verified.md U6). The screen
+  status-bar toggle is not implemented due to conflicting protocol
+  semantics (U7, pending on-device arbitration).
 - Commands go through the daemon's Unix socket (sharing its device
   ownership) — **no need to stop the service, the relay is never
   interrupted**; the page works offline (single embedded file, no
-  external resources).
+  external resources). Uploaded images land in the web backend's temp
+  directory; conversion and upload happen inside the daemon, and the
+  temp file is removed once the daemon answers.
 - Safe default: no authentication, binds `127.0.0.1:19830` only;
   `--addr`/`--port` can change it, but a non-loopback address requires
   the explicit `--allow-non-loopback` flag or startup is refused.
@@ -256,7 +283,7 @@ usage):
 | `lfd-stationctl info` | Device info: model (84 = Apex 4) / MAC / firmware / battery (levels 0–5, 6 = charging — not a percentage) / CPU / connection (0 = dock, 1 = wired) / sensor | safe |
 | `lfd-stationctl status` | One-line daemon status: present / connection / battery / firmware / relay rate / IMU (via the daemon socket — no direct device access, works while the daemon runs) | safe |
 | `lfd-stationctl rumble <left> <right>` | Rumble test: both motors pulse once at the given 0–255 intensities | safe |
-| `lfd-stationctl sleep [minutes]` | Query / set the auto-sleep timer (0–255; omit to query) | safe |
+| `lfd-stationctl sleep [minutes]` | Query / set the auto-sleep timer (0–255 minutes; omit to query). The docs label this same command both "controller sleep" and "screen sleep" (the whole pad sleeps, screen included) — treated as one setting (see `docs/verified.md` U6) | safe |
 | `lfd-stationctl led <preset> [colors…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | LED effects: on/breath/gradient/rainbow/off/default, effective immediately; surviving power-off requires the separate flash save | safe |
 | `lfd-stationctl config dump [slot] [file]` | Export a profile backup: 790-byte config blob + 500-byte LED blob + metadata (`docs/dump-format.md`); slots 0–3 = pad profiles, 4–7 = NS mode, default 0. **Dump a factory baseline first on a new pad** | read-only |
 | `lfd-stationctl config restore [--factory] <file> [--slot 0-7] [--yes]` | Restore: diffs current vs backup first, writes only with `--yes`; `--factory` = baseline re-write (k2 has no on-device factory-reset command; bring your own baseline) | confirmation |

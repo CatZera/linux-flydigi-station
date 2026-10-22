@@ -104,7 +104,10 @@ async fn index_serves_the_panel_with_all_controls_inline() {
         assert!(page.contains(id), "LCD 卡缺 {id}");
     }
     assert!(page.contains("/api/lcd"), "LCD 上传走 /api/lcd");
-    assert!(page.contains("/api/lcd_status"), "进度轮询走 /api/lcd_status");
+    assert!(
+        page.contains("/api/lcd_status"),
+        "进度轮询走 /api/lcd_status"
+    );
     assert!(page.contains("手柄暂时离线"), "上传中要提示手柄暂时离线");
     assert!(page.contains("拔插"), "needs_replug 要提示拔插恢复");
 
