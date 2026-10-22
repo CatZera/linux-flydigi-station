@@ -8,6 +8,8 @@
 - **`lfd-stationctl` CLI**:设备信息/电量、震动测试、灯效、睡眠时间;配置档
   (790B config blob + 500B LED blob)的备份/恢复/恢复出厂,以及与
   Windows/mac 社区的 `.fdgprofile` 互导。
+- **`lfd-station-web` Web 面板(可选)**:浏览器里的控制台——手柄状态、灯效、
+  震动测试;命令经守护进程 socket 执行,无需停服务(只绑 127.0.0.1)。
 
 作为飞智空间站 + 驱动的 Linux 开源替代(MIT)。
 
@@ -22,6 +24,9 @@
   sleep timer; profile backup / restore / factory reset (790-byte config
   blob + 500-byte LED blob), plus `.fdgprofile` interop with the
   Windows/mac community.
+- **`lfd-station-web` web panel (optional)**: a browser console — pad
+  status, LED effects, rumble test; commands go through the daemon's
+  socket (binds 127.0.0.1 only).
 
 An open-source (MIT) Linux replacement for the Flydigi Space Station + driver.
 
@@ -78,6 +83,25 @@ environment.d 的 SDL 隐身配置、udev 规则副本),需要 root 的只有上
   environment.d 只对之后启动的进程生效,**Steam 需重启**)。调试物理
   手柄本体时用 `lfd-stationd --no-hide` 启动一次撤销隐身,重启服务即恢复。
 
+### Web 面板(可选)
+
+守护进程在跑时,面板是浏览器里的控制台(像 AriaNG 之于 Aria2):
+
+```fish
+cargo install --path lfd-station-web    # 或自行放置二进制
+lfd-station-web                          # 前台跑;浏览器打开 127.0.0.1:19830
+```
+
+- 页面:手柄状态卡(在位/连接/电量(6=充电)/固件/报文率/IMU 流,每 2 秒
+  自动刷新)、灯效控制(预设 on/breath/gradient/rainbow/off/default + 颜色 +
+  速度/亮度)、震动测试。守护进程不在显示"等待守护进程"、手柄不在显示
+  "等待设备",插回自动恢复,不报错刷屏。
+- 命令经守护进程的 Unix socket 执行(共享设备属主)——**无需停服务,
+  中继不被打断**;页面离线可用(单文件内嵌,无任何外链资源)。
+- 安全默认:无鉴权,只绑 `127.0.0.1:19830`;`--addr`/`--port` 可改,但
+  非 loopback 地址必须显式加 `--allow-non-loopback` 才会启动,否则启动即拒。
+- 终端一行版同一条链路:`lfd-stationctl status`(见使用表)。
+
 ## 使用
 
 服务管理:
@@ -98,6 +122,7 @@ journalctl --user -u lfd-stationd -f        # 跟日志:插入/会话/错误一�
 | 命令 | 作用 | 安全级 |
 |---|---|---|
 | `lfd-stationctl info` | 设备信息:型号(84=Apex 4)/MAC/固件/电量(0–5 级,6=充电,不是百分比)/CPU/连接类型(0=底座,1=有线)/传感器 | 安全 |
+| `lfd-stationctl status` | 守护进程状态一行版:在位/连接/电量/固件/报文率/IMU(经 daemon socket,不直连设备,守护进程在跑即可) | 安全 |
 | `lfd-stationctl rumble <左> <右>` | 震动测试:左右马达各按 0–255 强度震一下 | 安全 |
 | `lfd-stationctl sleep [分钟]` | 查询/设置自动睡眠时间(0–255;省略参数 = 查询) | 安全 |
 | `lfd-stationctl led <预设> [颜色…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | 灯效:on/breath/gradient/rainbow/off/default,写入立即生效;断电保持需另做 flash 保存 | 安全 |
@@ -180,6 +205,32 @@ wait for the pad).
   physical pad itself, start `lfd-stationd --no-hide` once; restarting the
   service restores hiding.
 
+### Web panel (optional)
+
+With the daemon running, the panel is the browser console (like AriaNG
+to Aria2):
+
+```fish
+cargo install --path lfd-station-web    # or place the binary yourself
+lfd-station-web                          # foreground; open 127.0.0.1:19830
+```
+
+- Page: a status card (present / connection / battery (6 = charging) /
+  firmware / relay rate / IMU stream, auto-refreshing every 2 s), LED
+  control (presets on/breath/gradient/rainbow/off/default + colors +
+  speed/brightness) and a rumble test. With the daemon down it shows
+  "waiting for the daemon", with the pad unplugged "waiting for the
+  device" — it recovers automatically, no error spam.
+- Commands go through the daemon's Unix socket (sharing its device
+  ownership) — **no need to stop the service, the relay is never
+  interrupted**; the page works offline (single embedded file, no
+  external resources).
+- Safe default: no authentication, binds `127.0.0.1:19830` only;
+  `--addr`/`--port` can change it, but a non-loopback address requires
+  the explicit `--allow-non-loopback` flag or startup is refused.
+- The one-line terminal version uses the same path:
+  `lfd-stationctl status` (see the usage table).
+
 ## Usage
 
 Service management:
@@ -203,6 +254,7 @@ usage):
 | Command | What it does | Safety |
 |---|---|---|
 | `lfd-stationctl info` | Device info: model (84 = Apex 4) / MAC / firmware / battery (levels 0–5, 6 = charging — not a percentage) / CPU / connection (0 = dock, 1 = wired) / sensor | safe |
+| `lfd-stationctl status` | One-line daemon status: present / connection / battery / firmware / relay rate / IMU (via the daemon socket — no direct device access, works while the daemon runs) | safe |
 | `lfd-stationctl rumble <left> <right>` | Rumble test: both motors pulse once at the given 0–255 intensities | safe |
 | `lfd-stationctl sleep [minutes]` | Query / set the auto-sleep timer (0–255; omit to query) | safe |
 | `lfd-stationctl led <preset> [colors…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | LED effects: on/breath/gradient/rainbow/off/default, effective immediately; surviving power-off requires the separate flash save | safe |

@@ -1,0 +1,15 @@
+[package]
+name = "lfd-station-web"
+description = "Flydigi Apex 4 本地 Web 面板:内嵌单页代理 daemon socket(只绑 loopback)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = "0.8"
+lfd-stationd = { path = "../lfd-stationd" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
