@@ -54,6 +54,14 @@ pub enum Request {
     },
     /// 强制刷新 info 缓存(236 应答)。
     Info,
+    /// 启动 LCD 上传(读文件+转换在 socket 线程同步完成,上传本体在
+    /// 后台线程;进度经 [`Request::LcdStatus`] 轮询)。
+    LcdUpload {
+        /// 图像文件路径(PNG/静态图/GIF)。
+        path: String,
+    },
+    /// 查询 LCD 上传进度(帧 x/N、包 y/985 与终态错误)。
+    LcdStatus,
 }
 
 impl Request {
@@ -70,6 +78,10 @@ impl Request {
         match kind {
             "status" => Ok(Request::Status),
             "info" => Ok(Request::Info),
+            "lcd_status" => Ok(Request::LcdStatus),
+            "lcd_upload" => Ok(Request::LcdUpload {
+                path: field_str(&value, "lcd_upload", "path")?,
+            }),
             "led" => Ok(Request::Led {
                 preset: field_str(&value, "led", "preset")?,
                 colors: match value.get("colors") {
@@ -102,7 +114,7 @@ impl Request {
                 },
             }),
             other => Err(format!(
-                "未知请求类型 {other:?}(可选 status/led/rumble/info)"
+                "未知请求类型 {other:?}(可选 status/led/rumble/info/lcd_upload/lcd_status)"
             )),
         }
     }
@@ -309,11 +321,13 @@ use lfd_station_protocol::command::{
 };
 
 use crate::hid::HidDevice;
+use crate::lcd_upload::{ThreadedUploadLauncher, UploadLauncher};
 use crate::led::{build_led_request, run_led};
 use crate::rumble::run_rumble;
 use crate::shared_device::{DEFAULT_REPLY_TIMEOUT, SharedVendor};
 use crate::status::StatusCore;
 use crate::transport::CommandTransport;
+use crate::usbfs::SysfsUsbFs;
 
 /// 当前中继会话句柄的登记处:监督者接入时登记、拆台时取走;命令路径
 /// 从这里拿共享句柄执行(拔插竞态下拿到的是残留 Arc——事务自然报错,
@@ -364,6 +378,7 @@ impl DeviceSlot {
 pub struct DaemonIpc {
     core: Arc<StatusCore>,
     devices: Arc<DeviceSlot>,
+    uploads: Arc<dyn UploadLauncher>,
 }
 
 impl DaemonIpc {
@@ -371,12 +386,31 @@ impl DaemonIpc {
         Self {
             core,
             devices: Arc::new(DeviceSlot::new()),
+            uploads: default_upload_launcher(),
         }
     }
 
     /// 按共享登记处构造(main 接线:监督者与命令路径取同一个登记处)。
     pub fn with_devices(core: Arc<StatusCore>, devices: Arc<DeviceSlot>) -> Self {
-        Self { core, devices }
+        Self {
+            core,
+            devices,
+            uploads: default_upload_launcher(),
+        }
+    }
+
+    /// 按注入的上传启动器构造(测试用假件;真实实现后台线程跑
+    /// [`lcd_upload::run_upload`])。
+    pub fn with_uploads(
+        core: Arc<StatusCore>,
+        devices: Arc<DeviceSlot>,
+        uploads: Arc<dyn UploadLauncher>,
+    ) -> Self {
+        Self {
+            core,
+            devices,
+            uploads,
+        }
     }
 
     /// 设备登记处(监督者接线用)。
@@ -447,6 +481,34 @@ impl IpcHandler for DaemonIpc {
                     Err(err) => Response::Err(format!("LED 写失败:{err}")),
                 }
             }
+            Request::LcdStatus => Response::Ok(self.uploads.snapshot().to_json()),
+            Request::LcdUpload { path } => {
+                // 忙检查在设备/文件检查之前:正在进行的上传本身就占着
+                // XInput 通道,新请求最先知道的事实是"忙着"
+                if self.uploads.snapshot().phase.is_active() {
+                    return Response::Err("已有 LCD 上传进行中;用 lcd_status 查询进度".to_string());
+                }
+                let shared = match self.no_device_guard() {
+                    Ok(shared) => shared,
+                    Err(message) => return Response::Err(message),
+                };
+                let bytes = match std::fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(err) => return Response::Err(format!("无法读取图像文件 {path}:{err}")),
+                };
+                let animation = match lfd_station_screen::convert(&bytes) {
+                    Ok(animation) => animation,
+                    Err(err) => return Response::Err(format!("图像转换失败:{err}")),
+                };
+                match self.uploads.launch(shared, animation) {
+                    Ok(()) => Response::Ok(message_json(
+                        "LCD 上传已开始:上传期间手柄输入暂停(结束后中继自动恢复),\
+                         用 lcd_status 轮询进度(帧 x/N、包 y/985)"
+                            .to_string(),
+                    )),
+                    Err(message) => Response::Err(message),
+                }
+            }
             Request::Rumble {
                 left,
                 right,
@@ -469,6 +531,14 @@ impl IpcHandler for DaemonIpc {
             }
         }
     }
+}
+
+/// 默认上传启动器:真实 usbfs + 默认节奏(main 接线与测试构造共用)。
+fn default_upload_launcher() -> Arc<dyn UploadLauncher> {
+    ThreadedUploadLauncher::new(
+        Arc::new(SysfsUsbFs::new()),
+        crate::lcd_upload::UploadConfig::default(),
+    )
 }
 
 /// info 命令的负载:设备派生字段(status 快照的设备半边,单独取用)。

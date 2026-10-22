@@ -359,3 +359,19 @@ fn chunked_write_frames_expect_a_write_family_ack() {
     broken[12] = 0;
     assert!(!expects_write_ack(&broken), "零尾只属于 EA/E7 start");
 }
+
+/// 切换 USB 模式命令(`05 ED`,237):DInput → XInput,发后设备重枚举为
+/// 045e:028e(mac protocol.md §1 "Software mode switch",2026-09-04 真机
+/// 验证)。0xED 不在回显集合里(设备直接消失重枚举),发送侧 fire-and-forget。
+#[test]
+fn switch_mode_command_is_05_ed() {
+    let frame = encode_command_frame(lfd_station_protocol::command::CMD_SWITCH_MODE, &[]);
+    assert_eq!(
+        frame,
+        [
+            0x05, 0xed, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 //
+        ]
+    );
+    // 命令字节照文档逐字:237 = 0xED
+    assert_eq!(lfd_station_protocol::command::CMD_SWITCH_MODE, 237);
+}

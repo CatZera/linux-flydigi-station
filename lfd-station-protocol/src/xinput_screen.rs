@@ -139,6 +139,13 @@ pub fn encode_xinput_command(cmd: u8, args: &[u8]) -> [u8; XINPUT_COMMAND_FRAME_
     frame
 }
 
+/// 切回 DInput 的通用命令字节(`A5 17`,cmd 23;§1 verified 2026-09-04,
+/// 也是 Space Station 的 "enter update mode")。发出后设备重枚举为
+/// `04b4:2412`,发送侧不等应答;帧形态走
+/// [`encode_xinput_command`](self::encode_xinput_command)(金样本
+/// `generic_xinput_command_encodes_a5_17_switch_frame`)。
+pub const CMD_SWITCH_TO_DINPUT: u8 = 0x17;
+
 /// screen 应答里的 ret 字节:0 = ok(§6)。
 pub const RET_OK: u8 = 0;
 

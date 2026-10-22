@@ -126,7 +126,7 @@ fn end_all_frame_encodes_as_documented() {
 // 走这一形态,编排工单直接复用本入口。
 // ---------------------------------------------------------------------------
 
-use lfd_station_protocol::xinput_screen::encode_xinput_command;
+use lfd_station_protocol::xinput_screen::{CMD_SWITCH_TO_DINPUT, encode_xinput_command};
 
 /// 金样本:`A5 17`(cmd 23,XInput → DInput,§1 verified 2026-09-04)。
 /// crc 手算(sum(bytes[0..13]) = A5 + 17 + 12×00):165+23 = 188 = 0xBC
@@ -273,4 +273,12 @@ fn short_buffers_are_rejected_without_panic() {
     tag_only[15] = 0xA5;
     assert_eq!(parse_screen_reply(&tag_only), None);
     assert_eq!(parse_screen_reply(&tag_only[..14]), None);
+}
+
+/// 照抄守卫:切回 DInput 的命令字节 `0x17`(cmd 23;mac protocol.md §1,
+/// 真机验证 2026-09-04)。帧形态金样本见上方
+/// `generic_xinput_command_encodes_a5_17_switch_frame`(逐字同一命令)。
+#[test]
+fn switch_to_dinput_command_byte_matches_protocol_verbatim() {
+    assert_eq!(CMD_SWITCH_TO_DINPUT, 0x17);
 }

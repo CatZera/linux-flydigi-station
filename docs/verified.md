@@ -73,6 +73,11 @@
 | P2 | 切换体感:`config use <槽>` 后灯效/映射立即跟随新槽;切回 `config use 0` 恢复;pad 自身"Config Switch"菜单与 CLI 切换互相可见 | `lfd-stationctl config use 1` → 目视/按键观测 → `config use 0` | — | — | 待验证 | [M4-5](#sec-m4-profile) |
 | P3 | `05 50 05` ack 形状(payload 回显 `[50,05]` 在 r[3..],按 `05 50 02` 实测形态类推)与切换语义:是否需要 save、断电后激活槽归属、未保存 blob 修改在切换后的生效版本(保守口径:以 flash 为准) | `config use` 时抓包/日志 + 断电重启观测 | — | — | 待验证 | [M4-5](#sec-m4-profile) |
 | P4 | `05 EB A0` 应答形状裁决:mac 推定 `r[1]=EB r[2]=A0 r[3]=槽`(mac 自身超时回退),SS4 反编译为 `r[3]=AA r[4]=AC r[5]=cfg`——两说冲突;`config list` 的激活标记与枚举后恢复依赖它 | `lfd-stationctl config list` 时抓包;形状不符会降级为"激活槽未知"并如实提示 | — | — | 待验证 | [M4-5](#sec-m4-profile) |
+| <a id="acc9"></a>U1 | 真壁纸上传:socket `lcd_upload` 单帧 PNG → 手柄屏显示该图;进度经 `lcd_status`(帧 1/1、包 y/985)推进到 done | 有线;向 daemon socket 发一行 `{"type":"lcd_upload","path":"…png"}` 并轮询 `lcd_status`;目视手柄屏 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
+| U2 | GIF 动画上传(≤35 帧):手柄屏循环播放,帧率观感对 period=02(SS3.4 语义,100ms 单位待实机感受) | 同 U1,换 GIF;目视帧率 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
+| U3 | 中途拔线/失败退回:上传中断线后,重插能直接恢复上传路径(不进砖路);A5 17 自动回 DInput 的实机时序 | 上传中拔线;journal 看会话拆台/重接;lcd_status 终态 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
+| U4 | 断电语义:EndAll 完成后断电重启,壁纸/动画是否保留(固件是否落 flash;Space Station 行为对照) | 上传完成后拔电重上电,目视 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
+| U5 | root/udev 权限:usbfs detach xpad + claim interface 0 在服务用户下可行(与 hidraw ACL 同源问题;不可行则上传前提示) | 非 root 服务内触发 lcd_upload,看接管错误文案 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 
 以下详节保持各工单累积的原样(离线覆盖的证据与推导),只在需要处
 补对账发现的漏项。
@@ -345,3 +350,23 @@ list 读序三纪律——查询最先发/只读 config 不读 LED/枚举后重�
   SS4 形状,需同步改 `parse_active_slot` 与 list 的等待路径;形状不符
   时 `config list` 降级为"激活槽未知"并提示用 `config use` 切回,
   不会错标。
+<a id="sec-m4-lcd"></a>
+## M4-4 LCD 上传编排(工单 03:切换/usbfs/状态机/退回)
+
+全部逻辑离线覆盖(lfd-stationd/tests/lcd_upload.rs + usbfs.rs + daemon_ipc.rs,
+假固件按 protocol.md §6 语义逐包应答):05 ED → 等 045e:028e → detach xpad/
+claim 0 → 逐帧 start/985×data/end → EndAll(以 D2 应答 quirk)→ A5 17 → 等
+04b4:2412;ret=1 重发、resend 上限、静默/失联退回(Failed vs 需要拔插)、
+砖路禁令守卫(全部出帧无 `05 A5 D0` 形态)。usbfs ioctl 半边移植自实机
+验证过的 `switch-to-dinput.py`(2026-10-21 首次实机会话用它切回 DInput 成功)。
+
+实机待验项见总览 U1–U5;重点:
+
+- **U1/U2 是验收核心**(真壁纸/动画显示);协议路径(045e:028e 接管、
+  A5 D0/D1/D2/D3 序列)在实机上的吞吐 ≈4.5 s/帧(§6),35 帧 GIF 全程
+  ≈2.6 分钟,lcd_status 的进度轮询应能看到包级推进。
+- **U4 断电语义**决定面板文案:若 EndAll 不落 flash,需在 UI 提示
+  "断电回退"(同 config 不 save 的语义)。
+- **U5 权限**:usbfs 需要对 /dev/bus/usb 的写权限 + detach 内核驱动
+  (CAP 或 udev);hidraw 的 uaccess ACL 不覆盖它,实机裁决后可能需要
+  install 工单补一条 udev 规则。
