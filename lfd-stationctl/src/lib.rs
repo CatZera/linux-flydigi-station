@@ -9,7 +9,9 @@ pub mod fdgprofile;
 pub mod forceadapt;
 pub mod info;
 pub mod install;
+pub mod keymap;
 pub mod led;
+pub mod macros;
 pub mod sleep;
 
 // 传输层/分块写/震动执行自 M4-3 起归 lfd-stationd(CLI 与守护进程共用:
