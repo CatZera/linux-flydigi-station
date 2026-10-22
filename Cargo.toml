@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "lfd-station-protocol",
     "lfd-station-screen",
+    "lfd-station-web",
     "lfd-stationd",
     "lfd-stationctl",
 ]

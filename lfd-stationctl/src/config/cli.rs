@@ -209,6 +209,21 @@ pub fn config_usage() -> String {
                  断电/重启后保持。危险分级:flash 保存 = 二次确认——
                  第一道是写入时的 --yes,本命令的 --yes 是第二道(最终);
                  不保存则断电丢失。
+  title get [槽]
+                 读配置档标题(blob 770..789,UTF-16LE,至多 10 个
+                 UCS-2 码元)。缺省槽 0。纯读。
+  title set <槽> <名> [--yes]
+                 改配置档标题:先 diff 当前与目标,--yes 才写入(危险
+                 分级:config 写 = 需确认);只动标题 20 字节,LED 原样
+                 回写;断电丢失,需 config save 固化。标题超 10 个 UCS-2
+                 码元(emoji 等增补平面字符每个占 2)前置拒绝。
+  use <槽>       切换激活配置档(05 50 05 <槽>):灯效/映射立即跟随新槽;
+                 切换即时生效、不涉及 blob 写,无需 save。若该槽有未保存
+                 (未 config save)的写入修改,切换生效的配置以该槽 flash
+                 内容为准(保守口径)。槽 0–3 手柄档、4–7 NS 档。
+  list           列出 8 槽标题 + 当前激活标记(查询 05 EB A0 在最前——
+                 游标语义:仅在一连串槽读之前可信);逐槽只读 config
+                 不读 LED;枚举后自动重发 05 50 05 恢复激活槽。纯读。
   import-fdg <.fdgprofile 文件> [槽位] [输出文件]
                  把 mac/Windows 社区分享的 .fdgprofile(原始 config blob
                  本身)包成可 restore 的 .ap4dump。长度按头识别

@@ -4,8 +4,12 @@
 
 **Blocked by:** 01,且避开工单 03(keymap/macro CLI)并行期
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] 三个子命令 + --help 危险分级
 - [ ] config list 读序(先 config 后 LED、逐槽)避坑测试
 - [ ] 三关全绿
+
+## Comments
+
+- 2026-10-22:实现合入 1d08f3d(68 套件全绿)。title/use/list 三命令;切换不需 save(文档裁决);P1-P4 实机待验已登记。

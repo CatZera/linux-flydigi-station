@@ -1,6 +1,6 @@
 # Spec: M4-3 本地 Web 面板 —— 状态、灯效、配置的浏览器入口
 
-Status: ready-for-agent
+Status: resolved
 来源:PROMPT.md v1.0 M4 清单("Web 面板(axum,只绑 127.0.0.1),体验类似 AriaNG")。
 
 ## Problem Statement
