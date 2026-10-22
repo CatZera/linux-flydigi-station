@@ -92,6 +92,28 @@ async fn index_serves_the_panel_with_all_controls_inline() {
         assert!(page.contains(id), "震动测试缺 {id}");
     }
 
+    // LCD 卡(工单 04):原生文件选择 + 开始按钮 + 进度条 + 进度文本 +
+    // 状态行(上传中手柄离线提示、needs_replug 的拔插提示都在文案里)
+    for id in [
+        "id=\"lcd-file\"",
+        "id=\"lcd-start\"",
+        "id=\"lcd-progress\"",
+        "id=\"lcd-progress-text\"",
+        "id=\"lcd-status\"",
+    ] {
+        assert!(page.contains(id), "LCD 卡缺 {id}");
+    }
+    assert!(page.contains("/api/lcd"), "LCD 上传走 /api/lcd");
+    assert!(page.contains("/api/lcd_status"), "进度轮询走 /api/lcd_status");
+    assert!(page.contains("手柄暂时离线"), "上传中要提示手柄暂时离线");
+    assert!(page.contains("拔插"), "needs_replug 要提示拔插恢复");
+
+    // 屏幕设置卡(睡眠):与 CLI sleep 同一设置(U6 裁决)
+    for id in ["id=\"sleep-minutes\"", "id=\"sleep-set\""] {
+        assert!(page.contains(id), "屏幕设置卡缺 {id}");
+    }
+    assert!(page.contains("/api/sleep"));
+
     // 轮询与命令都走相对路径的 /api;2 秒节拍在场
     assert!(page.contains("/api/status"));
     assert!(page.contains("/api/led"));

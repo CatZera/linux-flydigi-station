@@ -94,6 +94,34 @@
   <p class="result" id="rumble-result"></p>
 </section>
 
+<section>
+  <h2>屏幕壁纸/动画(LCD)</h2>
+  <div class="row">
+    <label>图像文件 <input type="file" id="lcd-file" accept="image/png,image/gif,image/jpeg,image/bmp,image/webp"></label>
+    <button id="lcd-start">上传到屏幕</button>
+  </div>
+  <div class="row">
+    <progress id="lcd-progress" max="1" value="0"></progress>
+    <span id="lcd-progress-text">—</span>
+  </div>
+  <p class="result" id="lcd-status"></p>
+  <p class="muted">PNG/静态图 = 单帧壁纸;GIF(≤35 帧)= 循环动画,帧率按 GIF 延时。
+  上传期间手柄暂时离线(游戏输入暂停),每帧约 4.5 秒;失败会自动切回
+  DInput 可直接重试,提示需要拔插时重新插拔一次手柄即可(无需断电)。</p>
+</section>
+
+<section>
+  <h2>屏幕设置</h2>
+  <div class="row">
+    <label>睡眠时间(分钟) <input type="number" id="sleep-minutes" min="0" max="255" value="15"></label>
+    <button id="sleep-set">设置睡眠</button>
+  </div>
+  <p class="result" id="sleep-result"></p>
+  <p class="muted">手柄整体休眠时间,屏幕随之熄灭。同一命令在文档里兼称"手柄睡眠/
+  屏幕睡眠",按同一设置处理——与 lfd-stationctl sleep 等价(见
+  docs/verified.md U6 的实机裁决项)。</p>
+</section>
+
 <script>
 "use strict";
 
@@ -205,12 +233,119 @@ $("rumble-btn").addEventListener("click", () => {
   }, "rumble-result");
 });
 
+// LCD 上传(工单 04)---------------------------------------------------------
+
+// 上传中加一档快轮询;空闲回落到与状态卡同拍(2s)
+let lcdFastPoll = null;
+
+function lcdProgressFraction(data) {
+  if (!data.frames_total) return 0;
+  const framesDone = Math.max(0, (data.frame || 0) - 1);
+  const frameFraction = data.packets_total ? (data.packet || 0) / data.packets_total : 0;
+  return Math.min(1, (framesDone + frameFraction) / data.frames_total);
+}
+
+function renderLcd(payload) {
+  const status = $("lcd-status");
+  const bar = $("lcd-progress");
+  const text = $("lcd-progress-text");
+  if (payload === null || payload.ok !== true) {
+    // daemon 不在或应答坏:进度区安静显示等待,等下一轮轮询
+    status.classList.remove("error");
+    status.textContent = "上传进度待守护进程就绪";
+    return;
+  }
+  const data = payload.data || {};
+  const state = data.state || "idle";
+  const active = data.active === true;
+  if (active && lcdFastPoll === null) lcdFastPoll = setInterval(pollLcd, 1000);
+  if (!active && lcdFastPoll !== null) {
+    clearInterval(lcdFastPoll);
+    lcdFastPoll = null;
+  }
+
+  bar.value = state === "done" ? 1 : lcdProgressFraction(data);
+  const totals = {
+    frame: [data.frame || 0, data.frames_total || 0],
+    packet: [data.packet || 0, data.packets_total || 0],
+  };
+  if (state === "idle") text.textContent = "—";
+  else if (state === "switching") text.textContent = "准备上传…";
+  else if (state === "uploading") {
+    text.textContent = "第 " + totals.frame[0] + "/" + totals.frame[1] +
+      " 帧,包 " + totals.packet[0] + "/" + totals.packet[1];
+  } else if (state === "switching_back") text.textContent = "上传完成,切回中…";
+  else if (state === "done") text.textContent = "完成";
+
+  status.classList.remove("error");
+  if (state === "idle") status.textContent = "";
+  else if (state === "switching" || state === "uploading") {
+    status.textContent = "上传中:手柄暂时离线,游戏输入暂停…";
+  } else if (state === "switching_back") {
+    status.textContent = "手柄切回 DInput 中,中继稍后自动恢复";
+  } else if (state === "done") status.textContent = "上传完成,屏幕应已显示新内容";
+  else if (state === "failed") {
+    status.classList.add("error");
+    status.textContent = data.error || "上传失败(已自动切回,可直接重试)";
+  } else if (state === "needs_replug") {
+    status.classList.add("error");
+    status.textContent = (data.error ? data.error + " " : "") + "请拔插一次手柄即可恢复(无需断电)。";
+  }
+}
+
+async function pollLcd() {
+  try {
+    const response = await fetch("/api/lcd_status");
+    renderLcd(await response.json());
+  } catch {
+    renderLcd(null);
+  }
+}
+
+$("lcd-start").addEventListener("click", async () => {
+  const status = $("lcd-status");
+  const file = $("lcd-file").files[0];
+  if (!file) {
+    status.classList.add("error");
+    status.textContent = "先选择一张 PNG 或 GIF";
+    return;
+  }
+  status.classList.remove("error");
+  status.textContent = "上传中…";
+  try {
+    // 原生文件上传:文件本体就是请求体,后端落临时文件后转 daemon
+    const response = await fetch("/api/lcd", { method: "POST", body: file });
+    const payload = await response.json();
+    if (payload.ok === true) {
+      status.textContent = payload.data && payload.data.message
+        ? payload.data.message : "上传已开始";
+    } else {
+      status.classList.add("error");
+      status.textContent = payload.error || "上传启动失败";
+    }
+  } catch (err) {
+    status.classList.add("error");
+    status.textContent = "请求失败:" + err;
+  }
+  pollLcd();
+});
+
+// 屏幕设置(睡眠):与 CLI sleep 同一设置 -------------------------------
+
+$("sleep-set").addEventListener("click", () => {
+  postCommand("/api/sleep", {
+    minutes: Number($("sleep-minutes").value),
+  }, "sleep-result");
+});
+
 for (const slider of ["led-speed", "led-brightness", "rumble-left", "rumble-right"]) {
   $(slider).addEventListener("input", () => $(slider + "-value").textContent = $(slider).value);
 }
 
 pollStatus();
+pollLcd();
 setInterval(pollStatus, 2000);
+setInterval(pollLcd, 2000);
 </script>
 </body>
 </html>
