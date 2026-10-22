@@ -6,9 +6,10 @@
 //! 笔记 06 §3.2/§4。期望值全部为手写的独立字面量(码点逐个查表换算,
 //! 不用与实现相同的方式重算)。
 
+use lfd_station_protocol::command::COMMAND_FRAME_LEN;
 use lfd_station_protocol::profile::{
     ProfileBlob, ProfileError, ProfileTitle, TITLE_END, TITLE_LEN, TITLE_MAX_CODE_UNITS,
-    TITLE_OFFSET,
+    TITLE_OFFSET, encode_switch_slot, is_switch_ack,
 };
 
 /// 构造一份 790B 合成 blob:未建模字节填 0xA5(后续往返测试用它证明
@@ -208,3 +209,76 @@ fn parse_rejects_a_blob_shorter_than_the_title_region() {
     assert_eq!(err, ProfileError::BlobTooShort { len: TITLE_END - 1 });
     assert!(err.to_string().contains("789"), "错误信息带实际长度");
 }
+
+// ---------------------------------------------------------------------------
+// 切换激活槽帧:`05 50 05 <slot>`(DInput;实测 0→1→0 验证过,
+// protocol.md §3 "Switch active config" 行)。帧字节手算:
+//   [0]=05 report id  [1]=50 flash 族命令  [2]=05 激活子命令  [3]=slot
+//   其余零填充到 12 字节。ack:回显 50(flash 族 payload 回显在偏移 3,
+//   同 `05 50 02` 实测形态 `[80, 2, …]` 在 r[3..],子命令随后)。
+// ---------------------------------------------------------------------------
+
+/// 金样本:槽 1 的切换帧逐字节(`05 50 05 01` + 8 字节零尾)。
+#[test]
+fn encodes_the_switch_frame_for_slot_1_byte_by_byte() {
+    let frame = encode_switch_slot(1).expect("槽 1 合法");
+    let expected: [u8; COMMAND_FRAME_LEN] = [
+        0x05, 0x50, 0x05, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    assert_eq!(frame, expected);
+}
+
+/// 槽 0(手柄档)与槽 7(NS 档)是合法端点:帧里只有 slot 字节不同。
+#[test]
+fn encodes_switch_frames_for_both_endpoints_of_the_slot_range() {
+    let zero = encode_switch_slot(0).expect("槽 0 合法");
+    let seven = encode_switch_slot(7).expect("槽 7(NS 档)合法");
+    assert_eq!(zero[3], 0x00);
+    assert_eq!(seven[3], 0x07);
+    for frame in [zero, seven] {
+        assert_eq!(frame[0], 0x05);
+        assert_eq!(frame[1], 0x50);
+        assert_eq!(frame[2], 0x05);
+        assert_eq!(&frame[4..], &[0u8; 8]);
+    }
+}
+
+/// 槽号 > 7 一律前置拒绝(手柄只有 0–3 手柄档 + 4–7 NS 档),人话
+/// 报错,不发任何帧。
+#[test]
+fn rejects_slot_numbers_above_seven_before_any_frame() {
+    let err = encode_switch_slot(8).expect_err("槽 8 必须拒绝");
+    assert_eq!(
+        err,
+        ProfileError::SlotOutOfRange { slot: 8 },
+        "错误信息:{}",
+        err
+    );
+    assert!(err.to_string().contains("8"), "错误信息带槽号");
+}
+
+/// ack 判别:flash 族 payload 回显在偏移 3——`r[3]=50 r[4]=05` 才是
+/// 激活命令的 ack;子命令不符(如 03 = save 族)或普通输入帧都不算。
+#[test]
+fn discriminates_the_switch_ack_by_the_offset_three_payload_echo() {
+    let mut ack = [0u8; 32];
+    ack[0] = 0x04;
+    ack[3] = 0x50;
+    ack[4] = 0x05;
+    assert!(is_switch_ack(&ack), "r[3]=50 r[4]=05 是激活 ack");
+
+    let mut wrong_sub = ack;
+    wrong_sub[4] = 0x03; // 50 03 = save 族,不是激活
+    assert!(!is_switch_ack(&wrong_sub));
+
+    let plain = PLAIN_INPUT_FRAME;
+    assert!(!is_switch_ack(&plain), "普通输入帧不是 ack");
+    assert!(!is_switch_ack(&ack[..31]), "短帧不是输入流帧");
+}
+
+/// 普通输入状态帧(`04 FE …`;byte 15 放一个不在回显集合里的值,
+/// 形态照 tests/command.rs 的同名常量)。
+const PLAIN_INPUT_FRAME: [u8; 32] = [
+    0x04, 0xfe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1a,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];

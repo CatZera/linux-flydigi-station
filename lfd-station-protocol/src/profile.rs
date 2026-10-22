@@ -32,6 +32,10 @@ pub const TITLE_LEN: usize = 20;
 /// 标题区结束偏移(不含)。
 pub const TITLE_END: usize = TITLE_OFFSET + TITLE_LEN;
 
+/// 槽号上限:0..=3 = 手柄档、4..=7 = Nintendo Switch 模式档(笔记 06
+/// §2),共 8 槽;槽号 > 7 的命令一律前置拒绝。
+pub const MAX_SLOT: u8 = 7;
+
 /// 槽位标题至多的 UCS-2 码元数(20 字节 ÷ 2)。
 pub const TITLE_MAX_CODE_UNITS: usize = TITLE_LEN / 2;
 
@@ -41,6 +45,8 @@ pub const TITLE_MAX_CODE_UNITS: usize = TITLE_LEN / 2;
 pub enum ProfileError {
     /// blob 短于标题区末尾 790(len = 实际字节数),没有 profile 视角。
     BlobTooShort { len: usize },
+    /// 槽号 > [`MAX_SLOT`](只有 0..=3 手柄档 + 4..=7 NS 档)。
+    SlotOutOfRange { slot: u8 },
     /// 标题超过 10 个 UCS-2 码元(wire 上 20 字节装不下;不静默截断)。
     TitleTooLong {
         /// 实际码元数(增补平面字符按 2 计)。
@@ -57,6 +63,9 @@ impl std::fmt::Display for ProfileError {
                 f,
                 "blob 只有 {len} 字节,短于标题区末尾 {TITLE_END}(偏移 {TITLE_OFFSET} 起 {TITLE_LEN} 字节)"
             ),
+            ProfileError::SlotOutOfRange { slot } => {
+                write!(f, "槽号 {slot} 超出范围(手柄只有 0–3 手柄档与 4–7 NS 档)")
+            }
             ProfileError::TitleTooLong { code_units, max } => write!(
                 f,
                 "标题占了 {code_units} 个 UCS-2 码元,超过上限 {max}(emoji 等增补平面字符每个占 2 个)"
@@ -152,4 +161,43 @@ impl ProfileBlob {
     pub fn to_blob(&self) -> Vec<u8> {
         self.blob.clone()
     }
+}
+
+// ---------------------------------------------------------------------------
+// 激活槽切换/查询命令(DInput 05 系,protocol.md §3 命令表)。
+// ---------------------------------------------------------------------------
+
+/// 激活命令 ack 的 payload 回显前缀(flash 族应答对齐在偏移 3:
+/// `r[3]=50 r[4]=05`;子命令回显由 `50 02` 实测形态 `[80, 2, …]` 类推,
+/// 实机待验)。传输层(CLI 的 `transact_payload_echo`)拿它当等待
+/// ack 的回显前缀。
+pub const SWITCH_ACK_ECHO: [u8; 2] = [
+    crate::command::CMD_FLASH,
+    crate::command::FLASH_SUB_ACTIVATE,
+];
+
+/// 编码切换激活槽帧:`05 50 05 <slot>` 零填充至 12 字节。
+///
+/// 槽号 > [`MAX_SLOT`] 前置拒绝(人话错误,不发任何帧)。ack 判别见
+/// [`is_switch_ack`],回显前缀 [`SWITCH_ACK_ECHO`]。
+pub fn encode_switch_slot(
+    slot: u8,
+) -> Result<[u8; crate::command::COMMAND_FRAME_LEN], ProfileError> {
+    if slot > MAX_SLOT {
+        return Err(ProfileError::SlotOutOfRange { slot });
+    }
+    Ok(crate::command::encode_command_frame(
+        crate::command::CMD_FLASH,
+        &[crate::command::FLASH_SUB_ACTIVATE, slot],
+    ))
+}
+
+/// 一帧输入流数据是否为 `05 50 05`(切换激活槽)的 ack。
+///
+/// flash 族应答不走 byte-15 回显,payload 回显对齐在偏移 3(同 F2 族
+/// 的机制,见 [`crate::command::is_payload_echo`]):`r[3]=50 r[4]=05`。
+/// 与 byte-15 判别一样是协议固有的模糊匹配,甄别靠等待期限内的顺序
+/// 与调用方语义。
+pub fn is_switch_ack(reply: &[u8]) -> bool {
+    crate::command::is_payload_echo(reply, &SWITCH_ACK_ECHO)
 }
