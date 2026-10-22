@@ -169,6 +169,38 @@ async fn rumble_posts_forward_the_body_with_type_injected() {
 }
 
 #[tokio::test]
+async fn sleep_posts_forward_the_body_with_type_injected() {
+    // 屏幕设置卡的睡眠控制:与 CLI sleep 同一设置(U6 裁决),socket
+    // 消息名 sleep_set
+    let fake = FakeSocket::up(r#"{"ok":true,"data":{"message":"已设置自动睡眠时间:15 分钟"}}"#);
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app, post_json("/api/sleep", r#"{"minutes":15}"#)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+    let forwarded: Value = serde_json::from_str(&fake.sent()[0]).unwrap();
+    assert_eq!(forwarded["type"], serde_json::json!("sleep_set"));
+    assert_eq!(forwarded["minutes"], serde_json::json!(15));
+}
+
+/// 金样本:上传中的 lcd_status 应答(帧 x/N、包 y/985 与终态错误字段)。
+const LCD_STATUS_MID: &str = r#"{"ok":true,"data":{"active":true,"state":"uploading","frame":2,"frames_total":35,"packet":100,"packets_total":985,"error":null}}"#;
+
+#[tokio::test]
+async fn lcd_status_proxies_the_snapshot_verbatim() {
+    let fake = FakeSocket::up(LCD_STATUS_MID);
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app, get("/api/lcd_status")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::from_str::<Value>(LCD_STATUS_MID).unwrap());
+    // 面板只发标准 lcd_status 请求,不改写协议
+    assert_eq!(fake.sent(), vec![r#"{"type":"lcd_status"}"#.to_string()]);
+}
+
+#[tokio::test]
 async fn command_errors_from_the_daemon_are_forwarded_as_is() {
     // 手柄不在位:daemon 回 ok:false 人话;面板 200 原样转给页面显示"等待设备"
     let fake = FakeSocket::up(r#"{"ok":false,"error":"手柄不在位(等待设备:插上后自动恢复)"}"#);

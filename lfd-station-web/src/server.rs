@@ -54,8 +54,10 @@ pub fn router(socket: Arc<dyn DaemonSocket>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/api/status", get(api_status))
+        .route("/api/lcd_status", get(api_lcd_status))
         .route("/api/led", post(api_command_led))
         .route("/api/rumble", post(api_command_rumble))
+        .route("/api/sleep", post(api_command_sleep))
         .with_state(PanelState { socket })
 }
 
@@ -79,6 +81,17 @@ async fn api_status(State(state): State<PanelState>) -> (StatusCode, Json<Value>
     (code, Json(body))
 }
 
+/// LCD 上传进度快照:面板轮询的只读代理(帧 x/N、包 y/985 与终态)。
+async fn api_lcd_status(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) = tokio::task::spawn_blocking(move || {
+        proxy(&*socket, r#"{"type":"lcd_status"}"#.to_string())
+    })
+    .await
+    .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
 async fn api_command_led(
     State(state): State<PanelState>,
     body: axum::body::Bytes,
@@ -97,6 +110,20 @@ async fn api_command_rumble(
     let socket = state.socket;
     let (code, body) =
         tokio::task::spawn_blocking(move || forward_command(&*socket, "rumble", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+/// 睡眠时间设置(面板屏幕设置卡;与 CLI `sleep` 同一设置,socket 消息
+/// `sleep_set`,裁决见 docs/verified.md U6)。
+async fn api_command_sleep(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "sleep_set", &body))
             .await
             .expect("代理线程不 panic");
     (code, Json(body))
