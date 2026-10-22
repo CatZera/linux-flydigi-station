@@ -5,7 +5,7 @@
 mod common;
 
 use lfd_stationctl::profile::{
-    TitleSetRequest, parse_title_set_args, run_title_get, run_title_set,
+    TitleSetRequest, parse_title_set_args, parse_use_args, run_title_get, run_title_set, run_use,
 };
 use lfd_stationctl::transport::FakeTransport;
 
@@ -211,4 +211,48 @@ fn title_set_args_are_validated_before_any_device_io() {
     let zh = parse_title_set_args(&owned(&["set", "7", "赛车游戏档"])).expect("中文应解析");
     assert_eq!(zh.title, "赛车游戏档");
     assert!(!zh.yes);
+}
+
+/// `05 50 05`(切换激活槽)的 ack:flash 族 payload 回显 `[50, 05]`
+/// 在 r[3..](按 50 02 实测形态类推)。
+fn switch_ack() -> Vec<u8> {
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[3] = 0x50;
+    reply[4] = 0x05;
+    reply.to_vec()
+}
+
+#[test]
+fn use_switches_the_active_slot_with_the_documented_frame() {
+    let mut fake = FakeTransport::new();
+    fake.push_reply(switch_ack());
+
+    let out = run_use(&mut fake, 1).expect("切换应成功");
+
+    // 帧字节:05 50 05 01,零填充至 12 字节
+    assert_eq!(
+        fake.sent(),
+        [vec![0x05, 0x50, 0x05, 0x01, 0, 0, 0, 0, 0, 0, 0, 0]]
+    );
+    assert!(out.contains("槽 1"), "要说明目标槽:\n{out}");
+    assert!(out.contains("立即"), "灯效/映射立即跟随:\n{out}");
+    assert!(out.contains("不涉及 blob 写"), "断电语义要说清:\n{out}");
+    // 保守文案:该槽若有未保存修改,以 flash 内容为准
+    assert!(out.contains("flash"), "保守文案在场:\n{out}");
+}
+
+#[test]
+fn use_rejects_out_of_range_slots_before_any_frame() {
+    let mut fake = FakeTransport::new();
+    let err = run_use(&mut fake, 8).expect_err("槽 8 必须拒绝");
+    assert!(fake.sent().is_empty(), "不得发任何帧");
+    assert!(err.to_string().contains("8"), "错误要带上槽号:{}", err);
+
+    let owned = |args: &[&str]| -> Vec<String> { args.iter().map(|s| s.to_string()).collect() };
+    assert!(parse_use_args(&owned(&["8"])).is_err());
+    assert!(parse_use_args(&owned(&[])).is_err());
+    assert!(parse_use_args(&owned(&["1", "2"])).is_err());
+    assert!(parse_use_args(&owned(&["--wat"])).is_err());
+    assert_eq!(parse_use_args(&owned(&["7"])).unwrap(), 7);
 }

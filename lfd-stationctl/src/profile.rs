@@ -13,7 +13,9 @@
 
 use std::io;
 
-use lfd_station_protocol::profile::{ProfileBlob, ProfileTitle};
+use lfd_station_protocol::profile::{
+    ProfileBlob, ProfileTitle, SWITCH_ACK_ECHO, encode_switch_slot,
+};
 
 use crate::config::{
     RestoreDiff, parse_slot_value, read_config_blob, read_led_blob, write_config_blob,
@@ -120,4 +122,42 @@ pub fn run_title_set(
         req.slot,
     ));
     Ok(out)
+}
+
+/// 解析 `config use <槽>`(不含子命令名):恰一个 0–7 槽号。
+pub fn parse_use_args(args: &[String]) -> Result<u8, String> {
+    let slot = match args {
+        [slot] => slot,
+        [] => return Err("缺少槽:config use <槽>(0–3 手柄档,4–7 NS 档)".to_string()),
+        other => {
+            return Err(format!(
+                "use 只收一个槽号参数,实际 {other:?}(0–3 手柄档,4–7 NS 档)"
+            ));
+        }
+    };
+    parse_slot_value(slot)
+}
+
+/// `config use <槽>`:发 `05 50 05 <slot>` 切换激活配置档。
+///
+/// ack 判别走 flash 族的 payload 回显([`SWITCH_ACK_ECHO`] = `[50, 05]`
+/// 在 r[3..],按 `05 50 02` 实测形态类推,实机待验)。切换本身即时
+/// 生效、不涉及 blob 写——protocol.md 只把 save(05 50 03)语义挂在
+/// blob 修改上,切换不需要 save;若目标槽有未保存(未 `config save`)
+/// 的写入修改,切换后生效的配置按保守口径以该槽 flash 内容为准。
+pub fn run_use(transport: &mut dyn CommandTransport, slot: u8) -> io::Result<String> {
+    let frame = encode_switch_slot(slot).map_err(invalid_input)?;
+    transport.transact_payload_echo(&frame, &SWITCH_ACK_ECHO)?;
+    Ok(format!(
+        "已请求切换激活槽 → 槽 {slot}(0–3 手柄档,4–7 NS 档):灯效/映射立即跟随新槽。\n\
+         断电语义:切换本身即时生效、不涉及 blob 写,也无需 config save——\
+         保存语义只挂在 blob 修改(如 title set)上。\n\
+         保守提示:若槽 {slot} 的 blob 有未保存(写入后未 config save)的修改,\
+         切换后生效的配置以该槽 flash 里的内容为准。"
+    ))
+}
+
+/// ProfileError → io 错误的展示层转换。
+fn invalid_input(e: lfd_station_protocol::profile::ProfileError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, e)
 }
