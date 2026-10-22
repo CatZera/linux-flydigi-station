@@ -14,7 +14,8 @@
 use std::io;
 
 use lfd_station_protocol::profile::{
-    ProfileBlob, ProfileTitle, SWITCH_ACK_ECHO, encode_switch_slot,
+    MAX_SLOT, ProfileBlob, ProfileTitle, SWITCH_ACK_ECHO, encode_query_active, encode_switch_slot,
+    parse_active_slot,
 };
 
 use crate::config::{
@@ -160,4 +161,85 @@ pub fn run_use(transport: &mut dyn CommandTransport, slot: u8) -> io::Result<Str
 /// ProfileError → io 错误的展示层转换。
 fn invalid_input(e: lfd_station_protocol::profile::ProfileError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, e)
+}
+
+/// `config list`:8 槽标题全列 + 当前激活标记。
+///
+/// 读序纪律(三条,全部成文于协议层 profile 模块):
+/// 1. **激活槽查询最先发**——`05 EB A0` 的游标语义决定它只在任何 blob
+///    读之前可信;超时或应答形状不符时降级(不标激活、如实说明,
+///    mac app 同样在超时回退到记住的槽位);
+/// 2. 逐槽读 config blob、**只读 config 不读 LED**(T11:"LED 读后紧接
+///    同 id 的 config 读返回上一次 config"的陷阱不出现);
+/// 3. 枚举后**重发 `05 50 05` 恢复用户所选槽**——读会把设备游标移到
+///    最后读的槽(mac 实测 caveat:枚举 profile 后必须重新应用用户
+///    所选槽)。
+pub fn run_list(transport: &mut dyn CommandTransport) -> io::Result<String> {
+    let active = query_active_slot(transport)?;
+
+    let mut titles: Vec<Option<String>> = Vec::with_capacity(usize::from(MAX_SLOT) + 1);
+    for slot in 0..=MAX_SLOT {
+        let blob = read_config_blob(transport, slot)?;
+        let title = ProfileBlob::parse(&blob)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+            .read_title();
+        titles.push(title);
+    }
+
+    // 枚举后恢复用户所选槽:查询成功时知道该恢复谁;ack 未等到只提示
+    // 不报错(列表本身是纯读,已经完成)
+    let restore_note = match active {
+        Some(slot) => match transport.transact_payload_echo(
+            &encode_switch_slot(slot).map_err(invalid_input)?,
+            &SWITCH_ACK_ECHO,
+        ) {
+            Ok(_) => format!(
+                "读序说明:激活槽查询(05 EB A0)在最前——其游标语义仅在一连串槽读之前可信;\
+                 逐槽只读 config 不读 LED。列表读取会把设备游标移到最后读的槽,\
+                 已重发 05 50 05 恢复激活槽 {slot}。"
+            ),
+            Err(_) => format!(
+                "读序说明:激活槽查询(05 EB A0)在最前——其游标语义仅在一连串槽读之前可信;\
+                 逐槽只读 config 不读 LED。**恢复激活槽 {slot} 的重发(05 50 05)未等到 ack**\
+                 ——设备游标可能停在最后读的槽({MAX_SLOT}),若灯效/映射异常,\
+                 请执行 lfd-stationctl config use {slot} 切回。"
+            ),
+        },
+        None => format!(
+            "当前激活槽:未知——查询(05 EB A0)未按推定形状应答(r[1]=EB r[2]=A0 r[3]=槽,\
+             按 mac protocol.md 推定、SS4 反编译另有形状,实机待验,见 docs/verified.md)。\
+             列表读取会把设备游标移到最后读的槽({MAX_SLOT});若灯效/映射异常,\
+             请执行 lfd-stationctl config use <槽> 切回。"
+        ),
+    };
+
+    let mut out = String::from("配置档列表(0–3 = 手柄档,4–7 = NS 档):\n");
+    for (slot, title) in titles.iter().enumerate() {
+        let (marker, tail) = if Some(slot as u8) == active {
+            ("* ", " ← 当前激活")
+        } else {
+            ("  ", "")
+        };
+        let shown = match title {
+            Some(t) if t.is_empty() => "(空)".to_string(),
+            Some(t) => t.clone(),
+            None => "(无法解码)".to_string(),
+        };
+        out.push_str(&format!("{marker}槽 {slot}:{shown}{tail}\n"));
+    }
+    out.push_str(&restore_note);
+    Ok(out)
+}
+
+/// 查询当前激活槽:应答形状不符或设备静默(超时)都降级为 `None`
+/// (形状按 mac protocol.md 推定,实机待验);其他错误(拔线等)照常
+/// 上抛——后续读会给出真实原因。
+fn query_active_slot(transport: &mut dyn CommandTransport) -> io::Result<Option<u8>> {
+    let reply = match transport.transact(&encode_query_active()) {
+        Ok(reply) => reply,
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // 应答槽号 > 7 视为形状推定不成立(与 8 槽编号矛盾),同样降级
+    Ok(parse_active_slot(&reply).filter(|&slot| slot <= MAX_SLOT))
 }

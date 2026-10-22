@@ -5,7 +5,8 @@
 mod common;
 
 use lfd_stationctl::profile::{
-    TitleSetRequest, parse_title_set_args, parse_use_args, run_title_get, run_title_set, run_use,
+    TitleSetRequest, parse_title_set_args, parse_use_args, run_list, run_title_get, run_title_set,
+    run_use,
 };
 use lfd_stationctl::transport::FakeTransport;
 
@@ -276,4 +277,96 @@ fn fake_transport_reactions_fire_for_payload_echo_transactions() {
         )
         .expect("react 预设的 ack 应被 payload-echo 事务取到");
     assert_eq!(reply, switch_ack());
+}
+
+/// `05 EB A0`(当前槽查询)的应答:按 mac protocol.md 推定的形状
+/// r[1]=EB r[2]=A0 r[3]=slot,另带 byte-15 回显(05 EC 单帧应答同款
+/// 形态,真机传输层按回显等待也能对齐)。
+fn active_slot_reply(slot: u8) -> Vec<u8> {
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[1] = 0xeb;
+    reply[2] = 0xa0;
+    reply[3] = slot;
+    reply[15] = 0xeb;
+    reply.to_vec()
+}
+
+/// 8 槽标题:0–3 = 出厂手柄档名(常规/枪战/格斗/赛车,UTF-16LE 手工
+/// 布字节),4–7 = 空。
+fn eight_slot_blobs() -> Vec<Vec<u8>> {
+    let titles: [&[u8]; 8] = [
+        &[0x38, 0x5e, 0xc4, 0x89], // 常规
+        &[0xaa, 0x67, 0x18, 0x62], // 枪战
+        &[0x3c, 0x68, 0x97, 0x65], // 格斗
+        &[0x5b, 0x8d, 0x66, 0x8f], // 赛车
+        &[],
+        &[],
+        &[],
+        &[],
+    ];
+    titles.iter().map(|t| blob_with_title(t)).collect()
+}
+
+#[test]
+fn list_queries_active_first_reads_all_slots_then_reapplies() {
+    let mut fake = FakeTransport::new();
+    let blobs = eight_slot_blobs();
+    // 每条 235 命令一条应答流(设备的应答跟着命令走):查询最先,
+    // 随后 8 槽的 parcel 流按 0..=7 依次供流
+    fake.react(235, [active_slot_reply(2)]);
+    for blob in &blobs {
+        fake.react(235, parcel_frames(blob, 235, 0));
+    }
+    // 枚举后重发 05 50 05 的 ack(flash 族 payload 回显)
+    fake.react(0x50, [switch_ack()]);
+
+    let out = run_list(&mut fake).expect("list 应成功");
+
+    // 读序纪律 1:查询帧(05 EB A0)必须最先发——游标语义决定了它只在
+    // 一连串槽读之前可信
+    assert_eq!(
+        fake.sent().first(),
+        Some(&vec![0x05, 0xeb, 0xa0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    );
+    // 读序纪律 2:逐槽 config 读按 0..=7 顺序;只读 config 不读 LED
+    let slot_reads: Vec<u8> = fake
+        .sent()
+        .iter()
+        .filter(|f| f[1] == 0xeb)
+        .skip(1)
+        .map(|f| f[2])
+        .collect();
+    assert_eq!(slot_reads, (0..=7u8).collect::<Vec<_>>());
+    assert!(
+        fake.sent().iter().all(|f| f[1] != 0xe5),
+        "list 不读 LED(T11 读序纪律)"
+    );
+    // 读序纪律 3:枚举后重发 05 50 05 02 恢复用户所选槽(读会把设备
+    // 游标移到最后读的槽;mac 实测 caveat)
+    assert_eq!(
+        fake.sent().last(),
+        Some(&vec![0x05, 0x50, 0x05, 0x02, 0, 0, 0, 0, 0, 0, 0, 0])
+    );
+    assert!(
+        fake.sent().iter().all(|f| f[1] != 0xea && f[1] != 0xe7),
+        "list 是纯读,不得发任何写帧"
+    );
+
+    // 渲染:8 槽全列、四个标题在场、激活标记恰在槽 2 行
+    for slot in 0..=7u8 {
+        assert!(
+            out.contains(&format!("槽 {slot}")),
+            "槽 {slot} 要列出:\n{out}"
+        );
+    }
+    for name in ["常规", "枪战", "格斗", "赛车"] {
+        assert!(out.contains(name), "标题 {name} 要在场:\n{out}");
+    }
+    let active_line = out.lines().find(|l| l.contains("槽 2")).expect("槽 2 行");
+    assert!(active_line.contains("格斗"), "槽 2 标题要在:\n{out}");
+    assert!(active_line.contains("激活"), "激活标记要在槽 2 行:\n{out}");
+    let other = out.lines().find(|l| l.contains("槽 5")).expect("槽 5 行");
+    assert!(!other.contains("激活"), "非激活槽不得带标记:\n{out}");
+    assert!(out.contains("(空)"), "空标题如实标注:\n{out}");
 }
