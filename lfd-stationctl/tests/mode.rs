@@ -1,0 +1,148 @@
+//! CLI 接缝——`lfd-stationctl mode` 对着假件跑:模式探测与双向切换的
+//! 出帧/文案/错误分支(spec Testing Decisions #3,同 lcd_upload.rs 的
+//! 纪律)。**测试绝不触碰真设备**:USB 总线用内嵌假件(记录 open/
+//! detach/claim 调用序与 OUT 帧),DInput 命令通道用 FakeTransport。
+
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use lfd_stationd::usbfs::{
+    DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID,
+};
+
+use lfd_stationctl::mode::run_mode_show;
+
+// ---------------------------------------------------------------------------
+// 假 USB 总线:present 脚本化、usbfs 调用序与 OUT 帧全部记录
+// ---------------------------------------------------------------------------
+
+/// 总线与句柄共享的调用记录(usbfs 是系统边界,断言 detach/claim 调用序)。
+#[derive(Default)]
+struct BusLog {
+    calls: Mutex<Vec<&'static str>>,
+    writes: Mutex<Vec<Vec<u8>>>,
+}
+
+impl BusLog {
+    fn record(&self, call: &'static str) {
+        self.calls.lock().unwrap().push(call);
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn writes(&self) -> Vec<Vec<u8>> {
+        self.writes.lock().unwrap().clone()
+    }
+}
+
+/// 假总线:两个 VID:PID 的在位状态可脚本化翻转(--wait 回归测试用),
+/// open/detach/claim 调用序与写出帧全记录(断言金样本)。
+struct FakeBus {
+    log: Arc<BusLog>,
+    dinput: AtomicBool,
+    xinput: AtomicBool,
+    /// 第 k 次 present(DINPUT) 起返回真(0 = 恒按 dinput 标志)。
+    dinput_from_present_call: AtomicU32,
+    dinput_present_calls: AtomicU32,
+    /// open 一律失败(权限/占用分支)。
+    fail_open: bool,
+}
+
+impl FakeBus {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            log: Arc::new(BusLog::default()),
+            dinput: AtomicBool::new(false),
+            xinput: AtomicBool::new(false),
+            dinput_from_present_call: AtomicU32::new(0),
+            dinput_present_calls: AtomicU32::new(0),
+            fail_open: false,
+        })
+    }
+}
+
+/// 假总线上打开的一个句柄(记录写回共享日志)。
+struct FakeUsbDevice {
+    log: Arc<BusLog>,
+}
+
+impl UsbDevice for FakeUsbDevice {
+    fn detach_kernel_driver(&mut self) -> io::Result<()> {
+        self.log.record("detach");
+        Ok(())
+    }
+    fn claim_interface(&mut self) -> io::Result<()> {
+        self.log.record("claim");
+        Ok(())
+    }
+    fn write_urb(&mut self, data: &[u8]) -> io::Result<()> {
+        self.log.record("write");
+        self.log.writes.lock().unwrap().push(data.to_vec());
+        Ok(())
+    }
+    fn read_urb(&mut self, _timeout: Duration) -> io::Result<Vec<u8>> {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "假总线:模式切换不等应答",
+        ))
+    }
+}
+
+impl UsbFs for FakeBus {
+    fn present(&self, vid: u16, pid: u16) -> bool {
+        if (vid, pid) == (DINPUT_VID, DINPUT_PID) {
+            let from = self.dinput_from_present_call.load(Ordering::Relaxed);
+            if from != 0 {
+                // 从第 from 次调用起恒真(回归测试只关心"会出现")
+                let n = self.dinput_present_calls.fetch_add(1, Ordering::Relaxed) + 1;
+                return n >= from;
+            }
+            return self.dinput.load(Ordering::Relaxed);
+        }
+        if (vid, pid) == (XINPUT_VID, XINPUT_PID) {
+            return self.xinput.load(Ordering::Relaxed);
+        }
+        false
+    }
+
+    fn open(&self, vid: u16, pid: u16) -> io::Result<Box<dyn UsbDevice>> {
+        if self.fail_open {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "假总线:打开被拒",
+            ));
+        }
+        if (vid, pid) == (XINPUT_VID, XINPUT_PID) && self.xinput.load(Ordering::Relaxed) {
+            self.log.record("open");
+            return Ok(Box::new(FakeUsbDevice {
+                log: Arc::clone(&self.log),
+            }));
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "假总线:该 VID:PID 不在位",
+        ))
+    }
+}
+
+/// `mode` 无参:手柄在 DInput(04b4:2412)——显示本套件全功能模式。
+#[test]
+fn mode_show_reports_dinput_as_full_featured() {
+    let bus = FakeBus::new();
+    bus.dinput.store(true, Ordering::Relaxed);
+
+    let output = run_mode_show(&*bus);
+
+    assert!(
+        output.contains("DInput") && output.contains("04b4:2412"),
+        "输出必须点名 DInput 与 VID:PID:\n{output}"
+    );
+    assert!(
+        output.contains("本套件全功能"),
+        "DInput 的人话语义 = 本套件全功能:\n{output}"
+    );
+}

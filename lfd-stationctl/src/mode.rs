@@ -1,0 +1,51 @@
+//! `lfd-stationctl mode` 子命令(M4-mode 工单 01):USB 模式双向切换。
+//!
+//! 手柄有两种 USB 形态,决定**别的机器**怎么看到它:
+//!
+//! - **DInput**(`04b4:2412`,四 HID 接口):本套件全功能形态——陀螺仪
+//!   中继、背键、配置档/灯效/宏管理都在它上面;但只有装有本套件的
+//!   机器认识它(他机无软件时不可见,即"他机不可见"场景的根源)。
+//! - **XInput**(`045e:028e`,Xbox 360 pad 仿真):任何机器即插即用的
+//!   通用手柄;无陀螺仪/背键/配置档,本套件功能全部不可用。
+//!
+//! 模式切换**不是屏幕上传**:不涉 `05 A5 D0` 砖路形态(那是 DInput 版
+//! 屏幕 start,会锁固件;见 lcd_upload 模块文档),无砖路风险。
+//!
+//! 测试接缝:探测走 `UsbFs` 假件(tests/mode.rs);**测试绝不向真设备
+//! 发模式切换帧**。
+
+use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, XINPUT_PID, XINPUT_VID, UsbFs};
+
+/// 手柄当前的 USB 模式(sysfs VID:PID 探测的三种结果)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadMode {
+    /// DInput(04b4:2412):本套件全功能形态。
+    DInput,
+    /// XInput(045e:028e):通用 Xbox 360 手柄。
+    XInput,
+    /// 两种 VID:PID 都不在总线:手柄未插或已拔出。
+    Absent,
+}
+
+/// 枚举 sysfs 总线(`bus/usb/devices` 的 idVendor/idProduct)探测当前模式:
+/// `04b4:2412` = DInput、`045e:028e` = XInput,都没有 = 不在位。
+pub fn detect_mode(usb: &dyn UsbFs) -> PadMode {
+    if usb.present(DINPUT_VID, DINPUT_PID) {
+        PadMode::DInput
+    } else if usb.present(XINPUT_VID, XINPUT_PID) {
+        PadMode::XInput
+    } else {
+        PadMode::Absent
+    }
+}
+
+/// `mode` 无参:当前模式一句话(人话语义 + 下一步提示)。
+pub fn run_mode_show(usb: &dyn UsbFs) -> String {
+    match detect_mode(usb) {
+        PadMode::DInput => format!(
+            "当前模式:DInput(04b4:2412)——本套件全功能:陀螺仪中继、背键、配置档/灯效/宏管理。\n要变成任何机器都认识的 Xbox 手柄:lfd-stationctl mode xinput"
+        ),
+        PadMode::XInput => "当前模式:XInput(045e:028e)".to_string(),
+        PadMode::Absent => "手柄不在位".to_string(),
+    }
+}
