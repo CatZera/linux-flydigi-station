@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
-use lfd_stationctl::mode::{run_mode_dinput, run_mode_show, run_mode_xinput, xinput_precheck};
+use lfd_stationctl::mode::{
+    ModeWait, run_mode_dinput, run_mode_show, run_mode_xinput, xinput_precheck,
+};
 use lfd_stationctl::transport::FakeTransport;
 
 // ---------------------------------------------------------------------------
@@ -315,5 +317,53 @@ fn mode_dinput_errors_in_plain_language_when_pad_absent() {
         bus.calls().is_empty(),
         "不在位分支不得碰 usbfs(实际 {:?})",
         bus.calls()
+    );
+}
+
+/// `mode dinput --wait`:DInput 在轮询中途回归(第 2 次探测起出现)——
+/// 输出确认回归;帧仍只发一条(等待只是探测,不重发)。
+#[test]
+fn mode_dinput_wait_confirms_when_dinput_returns_mid_polling() {
+    let bus = FakeBus::new();
+    bus.xinput.store(true, Ordering::Relaxed);
+    // 重枚举脚本:第 2 次 present(DINPUT) 起才在位
+    bus.dinput_from_present_call.store(2, Ordering::Relaxed);
+
+    let output = run_mode_dinput(
+        &*bus,
+        Some(ModeWait {
+            polls: 5,
+            poll_interval: Duration::ZERO,
+        }),
+    )
+    .expect("等待成功必须 Ok");
+
+    assert!(
+        output.contains("已确认手柄回归 DInput"),
+        "等待等到回归要如实确认:\n{output}"
+    );
+    assert_eq!(bus.writes().len(), 1, "等待是纯探测,A5 17 只发一条");
+}
+
+/// `mode dinput --wait`:期限内始终不见 04b4:2412——不报错、不阻塞
+/// 卡死,如实说明守护进程会在出现时自动接管。
+#[test]
+fn mode_dinput_wait_reports_honestly_when_dinput_never_returns() {
+    let bus = FakeBus::new();
+    bus.xinput.store(true, Ordering::Relaxed);
+    bus.dinput.store(false, Ordering::Relaxed);
+
+    let output = run_mode_dinput(
+        &*bus,
+        Some(ModeWait {
+            polls: 3,
+            poll_interval: Duration::ZERO,
+        }),
+    )
+    .expect("等不到回归也不是错误(切换帧已发出)");
+
+    assert!(
+        output.contains("未见 04b4:2412 回归") && output.contains("自动接管"),
+        "超时要如实说明并交代自动接管:\n{output}"
     );
 }
