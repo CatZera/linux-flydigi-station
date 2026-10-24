@@ -279,3 +279,41 @@ fn mode_dinput_sends_single_a5_17_frame_via_usbfs_takeover() {
         "提示:已发送切换、手柄将重枚举、守护进程自动接管:\n{output}"
     );
 }
+
+/// `mode dinput` 前置分支:手柄已是 DInput——幂等提示"无需切换",
+/// 不碰 usbfs(调用记录为空,一帧不发)。
+#[test]
+fn mode_dinput_is_a_noop_when_already_dinput() {
+    let bus = FakeBus::new();
+    bus.dinput.store(true, Ordering::Relaxed);
+
+    let output = run_mode_dinput(&*bus, None).expect("已是 DInput 是幂等成功,不是错误");
+
+    assert!(
+        output.contains("已是 DInput") && output.contains("无需切换"),
+        "已是 DInput 的人话提示:\n{output}"
+    );
+    assert!(
+        bus.calls().is_empty() && bus.writes().is_empty(),
+        "幂等分支不得碰 usbfs、不得发帧(实际 {:?})",
+        bus.calls()
+    );
+}
+
+/// `mode dinput` 前置分支:手柄不在位——人话错误,不碰 usbfs。
+#[test]
+fn mode_dinput_errors_in_plain_language_when_pad_absent() {
+    let bus = FakeBus::new();
+
+    let err = run_mode_dinput(&*bus, None).expect_err("不在位必须报人话错误");
+
+    assert!(
+        err.to_string().contains("不在位") && err.to_string().contains("USB"),
+        "不在位错误要人话并提示查连接:\n{err}"
+    );
+    assert!(
+        bus.calls().is_empty(),
+        "不在位分支不得碰 usbfs(实际 {:?})",
+        bus.calls()
+    );
+}

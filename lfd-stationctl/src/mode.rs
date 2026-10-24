@@ -122,7 +122,20 @@ impl ModeWait {
 /// 句柄即弃(release + close)。**发完即返回**,不阻塞等重枚举——
 /// 守护进程监督者会在 04b4:2412 出现时自动接管;`wait` 给定时最多
 /// 轮询等回归并如实汇报结果。
+///
+/// 前置分支:已是 DInput = 幂等提示;不在位 = 人话错误(都不发帧)。
 pub fn run_mode_dinput(usb: &dyn UsbFs, wait: Option<ModeWait>) -> io::Result<String> {
+    match detect_mode(usb) {
+        PadMode::DInput => return Ok("手柄已是 DInput 模式(本套件全功能),无需切换".to_string()),
+        PadMode::Absent => {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "手柄不在位:未发现 XInput(045e:028e)也未发现 DInput(04b4:2412),请检查 USB 连接",
+            ));
+        }
+        PadMode::XInput => {}
+    }
+
     let mut device = usb
         .open(XINPUT_VID, XINPUT_PID)
         .map_err(|err| io::Error::other(format!("打开 045e:028e 失败(手柄可能已拔出):{err}")))?;
