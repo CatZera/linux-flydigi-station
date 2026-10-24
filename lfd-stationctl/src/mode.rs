@@ -59,6 +59,26 @@ pub fn run_mode_show(usb: &dyn UsbFs) -> String {
     }
 }
 
+/// `mode xinput` 的前置探测:已是 XInput / 不在位时给一句人话,调用方
+/// 就不必申请属主、不必打开命令通道(两种分支都不发任何帧)。
+///
+/// - `Ok(Some(提示))`:手柄已是 XInput,无需切换(幂等成功,非错误);
+/// - `Err(人话)`:手柄不在位;
+/// - `Ok(None)`:在 DInput,继续走 [`run_mode_xinput`] 的发送路径。
+pub fn xinput_precheck(usb: &dyn UsbFs) -> Result<Option<String>, String> {
+    match detect_mode(usb) {
+        PadMode::XInput => Ok(Some(
+            "手柄已是 XInput 模式(通用 Xbox 360 手柄),无需切换;要切回本套件全功能:lfd-stationctl mode dinput"
+                .to_string(),
+        )),
+        PadMode::Absent => Err(
+            "手柄不在位:未发现 DInput(04b4:2412)也未发现 XInput(045e:028e),请检查 USB 连接"
+                .to_string(),
+        ),
+        PadMode::DInput => Ok(None),
+    }
+}
+
 /// `mode xinput`:DInput 命令通道发一条 `05 ED`(fire-and-forget)。
 ///
 /// 走 [`CommandTransport::send`] 只写不等回显——0xED 不在回显集合,

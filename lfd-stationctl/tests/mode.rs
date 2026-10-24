@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
-use lfd_stationctl::mode::{run_mode_show, run_mode_xinput};
+use lfd_stationctl::mode::{run_mode_show, run_mode_xinput, xinput_precheck};
 use lfd_stationctl::transport::FakeTransport;
 
 // ---------------------------------------------------------------------------
@@ -207,5 +207,33 @@ fn mode_xinput_sends_the_05_ed_switch_frame_and_tells_about_reenumeration() {
     assert!(
         output.contains("lfd-stationctl mode dinput"),
         "提示必须给出本机切回命令:\n{output}"
+    );
+}
+
+/// `mode xinput` 前置探测:手柄已是 XInput——不必申请属主、不发帧,
+/// 一句"无需切换"人话(Ok 提示,非错误)。
+#[test]
+fn mode_xinput_precheck_says_noop_when_already_xinput() {
+    let bus = FakeBus::new();
+    bus.xinput.store(true, Ordering::Relaxed);
+
+    match xinput_precheck(&*bus) {
+        Ok(Some(note)) => assert!(
+            note.contains("已是 XInput") && note.contains("无需切换"),
+            "已是 XInput 的人话提示:\n{note}"
+        ),
+        other => panic!("已是 XInput 应返回 Ok(Some(提示)),实际 {other:?}"),
+    }
+}
+
+/// `mode xinput` 前置探测:手柄不在位——人话错误,不碰命令通道。
+#[test]
+fn mode_xinput_precheck_errors_when_pad_absent() {
+    let bus = FakeBus::new();
+
+    let err = xinput_precheck(&*bus).expect_err("不在位必须报人话错误");
+    assert!(
+        err.contains("不在位") && err.contains("USB"),
+        "不在位错误要人话并提示查连接:\n{err}"
     );
 }
