@@ -15,8 +15,11 @@
 //! 发模式切换帧**。
 
 use std::io;
+use std::thread;
+use std::time::Duration;
 
 use lfd_station_protocol::command::{CMD_SWITCH_MODE, encode_command_frame};
+use lfd_station_protocol::xinput_screen::{CMD_SWITCH_TO_DINPUT, encode_xinput_command};
 use lfd_stationd::transport::CommandTransport;
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbFs, XINPUT_PID, XINPUT_VID};
 
@@ -46,12 +49,12 @@ pub fn detect_mode(usb: &dyn UsbFs) -> PadMode {
 /// `mode` 无参:当前模式一句话(人话语义 + 下一步提示)。
 pub fn run_mode_show(usb: &dyn UsbFs) -> String {
     match detect_mode(usb) {
-        PadMode::DInput => format!(
+        PadMode::DInput =>
             "当前模式:DInput(04b4:2412)——本套件全功能:陀螺仪中继、背键、配置档/灯效/宏管理。\n要变成任何机器都认识的 Xbox 手柄:lfd-stationctl mode xinput"
-        ),
-        PadMode::XInput => format!(
+                .to_string(),
+        PadMode::XInput =>
             "当前模式:XInput(045e:028e)——通用 Xbox 手柄:任何机器即插即用,\n但无陀螺仪/背键/配置档(本套件功能不可用)。\n本机切回全功能:lfd-stationctl mode dinput"
-        ),
+                .to_string(),
         PadMode::Absent => {
             "手柄不在位:未发现 DInput(04b4:2412)也未发现 XInput(045e:028e),请检查 USB 连接"
                 .to_string()
@@ -87,7 +90,83 @@ pub fn xinput_precheck(usb: &dyn UsbFs) -> Result<Option<String>, String> {
 pub fn run_mode_xinput(transport: &mut dyn CommandTransport) -> io::Result<String> {
     let frame = encode_command_frame(CMD_SWITCH_MODE, &[]);
     transport.send(&frame)?;
-    Ok(format!(
+    Ok(
         "已发送切换命令(05 ED):手柄将重新枚举为 Xbox 360 手柄(通用手柄模式,他机即插即用)。\n本机切回:lfd-stationctl mode dinput(在其他机器上使用时,切回需插到装有本套件的机器)"
-    ))
+            .to_string(),
+    )
+}
+
+/// `--wait <秒>` 换算的回归轮询参数(测试注入小轮数 + 零间隔,全确定性)。
+#[derive(Debug, Clone)]
+pub struct ModeWait {
+    /// 等 DInput(04b4:2412)回归的轮询次数。
+    pub polls: u32,
+    /// 两次轮询之间的睡眠时长。
+    pub poll_interval: Duration,
+}
+
+impl ModeWait {
+    /// 按秒数换算生产档参数(200 ms 一拍;至少一轮)。
+    pub fn from_seconds(seconds: u64) -> Self {
+        Self {
+            polls: u64::max(seconds * 1000 / 200, 1) as u32,
+            poll_interval: Duration::from_millis(200),
+        }
+    }
+}
+
+/// `mode dinput`:对 `045e:028e` 经 usbfs 发一帧 `A5 17` 切回 DInput。
+///
+/// 路径与 LCD 上传收尾同源(实机验证过的 `switch-to-dinput.py`):
+/// open → detach xpad → claim interface 0 → 写 15 字节 `A5 17` 帧 →
+/// 句柄即弃(release + close)。**发完即返回**,不阻塞等重枚举——
+/// 守护进程监督者会在 04b4:2412 出现时自动接管;`wait` 给定时最多
+/// 轮询等回归并如实汇报结果。
+pub fn run_mode_dinput(usb: &dyn UsbFs, wait: Option<ModeWait>) -> io::Result<String> {
+    let mut device = usb
+        .open(XINPUT_VID, XINPUT_PID)
+        .map_err(|err| io::Error::other(format!("打开 045e:028e 失败(手柄可能已拔出):{err}")))?;
+    device.detach_kernel_driver().map_err(|err| {
+        io::Error::other(format!(
+            "detach 内核驱动 xpad 失败(需要 root/udev 权限):{err}"
+        ))
+    })?;
+    device.claim_interface().map_err(|err| {
+        io::Error::other(format!("声明 interface 0 失败(可能被其他程序占用):{err}"))
+    })?;
+
+    let frame = encode_xinput_command(CMD_SWITCH_TO_DINPUT, &[]);
+    device.write_urb(&frame).map_err(|err| {
+        io::Error::other(format!("发送切换命令 A5 17 失败(手柄可能已拔出):{err}"))
+    })?;
+    drop(device); // release + close(设备重枚举中,失败无声)
+
+    let base = "已发送切换命令(A5 17):手柄将重枚举为本套件全功能形态(DInput 04b4:2412),守护进程会自动接管。";
+    let Some(wait) = wait else {
+        return Ok(base.to_string());
+    };
+    if poll_dinput_back(usb, &wait) {
+        Ok(format!("{base}\n已确认手柄回归 DInput(04b4:2412)。"))
+    } else {
+        Ok(format!(
+            "{base}\n{} 秒内未见 04b4:2412 回归:重枚举可能仍在进行,lfd-stationd 会在手柄出现时自动接管。",
+            wait_seconds(&wait)
+        ))
+    }
+}
+
+/// 每轮先探测后睡眠,`polls` 轮内等 DInput 回归。
+fn poll_dinput_back(usb: &dyn UsbFs, wait: &ModeWait) -> bool {
+    for _ in 0..wait.polls {
+        if usb.present(DINPUT_VID, DINPUT_PID) {
+            return true;
+        }
+        thread::sleep(wait.poll_interval);
+    }
+    usb.present(DINPUT_VID, DINPUT_PID)
+}
+
+/// 等待总秒数(提示文案用,按轮数 × 间隔折算)。
+fn wait_seconds(wait: &ModeWait) -> u64 {
+    (wait.polls as u64 * wait.poll_interval.as_millis() as u64) / 1000
 }

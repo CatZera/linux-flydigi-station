@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
-use lfd_stationctl::mode::{run_mode_show, run_mode_xinput, xinput_precheck};
+use lfd_stationctl::mode::{run_mode_dinput, run_mode_show, run_mode_xinput, xinput_precheck};
 use lfd_stationctl::transport::FakeTransport;
 
 // ---------------------------------------------------------------------------
@@ -52,6 +52,14 @@ struct FakeBus {
 }
 
 impl FakeBus {
+    fn calls(&self) -> Vec<&'static str> {
+        self.log.calls()
+    }
+
+    fn writes(&self) -> Vec<Vec<u8>> {
+        self.log.writes()
+    }
+
     fn new() -> Arc<Self> {
         Arc::new(Self {
             log: Arc::new(BusLog::default()),
@@ -235,5 +243,39 @@ fn mode_xinput_precheck_errors_when_pad_absent() {
     assert!(
         err.contains("不在位") && err.contains("USB"),
         "不在位错误要人话并提示查连接:\n{err}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// mode dinput:usbfs A5 17(open → detach xpad → claim → 写一帧)
+// ---------------------------------------------------------------------------
+
+/// `mode dinput`:XInput 在位时,usbfs 调用序必须是
+/// open → detach → claim → write,写出唯一一帧 `A5 17` 零填充 15 字节
+/// (协议金样本,crc = A5+17 = BC),不等应答、不阻塞等回归。
+#[test]
+fn mode_dinput_sends_single_a5_17_frame_via_usbfs_takeover() {
+    let bus = FakeBus::new();
+    bus.xinput.store(true, Ordering::Relaxed);
+
+    let output = run_mode_dinput(&*bus, None).expect("假总线上切换必须成功");
+
+    assert_eq!(
+        bus.calls(),
+        ["open", "detach", "claim", "write"],
+        "usbfs 调用序:open → detach xpad → claim interface 0 → 写一帧"
+    );
+    assert_eq!(
+        bus.writes(),
+        [vec![
+            0xA5, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 零填充 args
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, //
+            0xBC, // crc = sum(bytes[0..13]) & 0xFF
+        ]],
+        "出帧必须是 A5 17 零填充 15 字节(协议金样本)"
+    );
+    assert!(
+        output.contains("已发送切换") && output.contains("重枚举") && output.contains("自动接管"),
+        "提示:已发送切换、手柄将重枚举、守护进程自动接管:\n{output}"
     );
 }
