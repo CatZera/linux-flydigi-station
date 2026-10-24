@@ -14,6 +14,10 @@
 //! 测试接缝:探测走 `UsbFs` 假件(tests/mode.rs);**测试绝不向真设备
 //! 发模式切换帧**。
 
+use std::io;
+
+use lfd_station_protocol::command::{CMD_SWITCH_MODE, encode_command_frame};
+use lfd_stationd::transport::CommandTransport;
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbFs, XINPUT_PID, XINPUT_VID};
 
 /// 手柄当前的 USB 模式(sysfs VID:PID 探测的三种结果)。
@@ -53,4 +57,17 @@ pub fn run_mode_show(usb: &dyn UsbFs) -> String {
                 .to_string()
         }
     }
+}
+
+/// `mode xinput`:DInput 命令通道发一条 `05 ED`(fire-and-forget)。
+///
+/// 走 [`CommandTransport::send`] 只写不等回显——0xED 不在回显集合,
+/// `transact` 只会白等超时(与 lcd_upload 的 05 ED 同一条纪律)。
+/// 发出后设备 USB 重枚举为 Xbox 360 手柄,本命令随即退出。
+pub fn run_mode_xinput(transport: &mut dyn CommandTransport) -> io::Result<String> {
+    let frame = encode_command_frame(CMD_SWITCH_MODE, &[]);
+    transport.send(&frame)?;
+    Ok(format!(
+        "已发送切换命令(05 ED):手柄将重新枚举为 Xbox 360 手柄(通用手柄模式,他机即插即用)。\n本机切回:lfd-stationctl mode dinput(在其他机器上使用时,切回需插到装有本套件的机器)"
+    ))
 }

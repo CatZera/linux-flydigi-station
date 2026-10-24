@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
-use lfd_stationctl::mode::run_mode_show;
+use lfd_stationctl::mode::{run_mode_show, run_mode_xinput};
+use lfd_stationctl::transport::FakeTransport;
 
 // ---------------------------------------------------------------------------
 // 假 USB 总线:present 脚本化、usbfs 调用序与 OUT 帧全部记录
@@ -178,5 +179,33 @@ fn mode_show_reports_absent_when_no_vid_pid_matches() {
     assert!(
         output.contains("不在位") && output.contains("USB"),
         "不在位要说人话并提示检查连接:\n{output}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// mode xinput:DInput 命令通道 05 ED(fire-and-forget)
+// ---------------------------------------------------------------------------
+
+/// `mode xinput`:必须发出一条 `05 ED` 零填充 12 字节命令帧(协议
+/// 金样本,CMD_SWITCH_MODE=237),且**不等应答**(send 路径——0xED
+/// 不在回显集合)。
+#[test]
+fn mode_xinput_sends_the_05_ed_switch_frame_and_tells_about_reenumeration() {
+    let mut fake = FakeTransport::new();
+    // 不注入任何应答:写路径 fire-and-forget,照样必须成功
+    let output = run_mode_xinput(&mut fake).expect("05 ED 发送必须成功");
+
+    assert_eq!(
+        fake.sent(),
+        [vec![0x05, 0xED, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        "出帧必须是 05 ED 零填充 12 字节(协议金样本)"
+    );
+    assert!(
+        output.contains("重新枚举") && output.contains("Xbox 360 手柄"),
+        "提示必须说明手柄将重枚举为 Xbox 360 手柄:\n{output}"
+    );
+    assert!(
+        output.contains("lfd-stationctl mode dinput"),
+        "提示必须给出本机切回命令:\n{output}"
     );
 }
