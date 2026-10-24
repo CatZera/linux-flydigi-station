@@ -14,7 +14,7 @@
 //! 测试接缝:探测走 `UsbFs` 假件(tests/mode.rs);**测试绝不向真设备
 //! 发模式切换帧**。
 
-use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, XINPUT_PID, XINPUT_VID, UsbFs};
+use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbFs, XINPUT_PID, XINPUT_VID};
 
 /// 手柄当前的 USB 模式(sysfs VID:PID 探测的三种结果)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +45,12 @@ pub fn run_mode_show(usb: &dyn UsbFs) -> String {
         PadMode::DInput => format!(
             "当前模式:DInput(04b4:2412)——本套件全功能:陀螺仪中继、背键、配置档/灯效/宏管理。\n要变成任何机器都认识的 Xbox 手柄:lfd-stationctl mode xinput"
         ),
-        PadMode::XInput => "当前模式:XInput(045e:028e)".to_string(),
-        PadMode::Absent => "手柄不在位".to_string(),
+        PadMode::XInput => format!(
+            "当前模式:XInput(045e:028e)——通用 Xbox 手柄:任何机器即插即用,\n但无陀螺仪/背键/配置档(本套件功能不可用)。\n本机切回全功能:lfd-stationctl mode dinput"
+        ),
+        PadMode::Absent => {
+            "手柄不在位:未发现 DInput(04b4:2412)也未发现 XInput(045e:028e),请检查 USB 连接"
+                .to_string()
+        }
     }
 }

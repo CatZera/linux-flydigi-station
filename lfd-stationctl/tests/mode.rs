@@ -8,9 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lfd_stationd::usbfs::{
-    DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID,
-};
+use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
 use lfd_stationctl::mode::run_mode_show;
 
@@ -144,5 +142,41 @@ fn mode_show_reports_dinput_as_full_featured() {
     assert!(
         output.contains("本套件全功能"),
         "DInput 的人话语义 = 本套件全功能:\n{output}"
+    );
+}
+
+/// `mode` 无参:手柄在 XInput(045e:028e)——通用 Xbox 手柄语义 +
+/// 本机切回提示(这是"他机不可见"场景的反向出口)。
+#[test]
+fn mode_show_reports_xinput_as_generic_xbox_pad() {
+    let bus = FakeBus::new();
+    bus.xinput.store(true, Ordering::Relaxed);
+
+    let output = run_mode_show(&*bus);
+
+    assert!(
+        output.contains("XInput") && output.contains("045e:028e"),
+        "输出必须点名 XInput 与 VID:PID:\n{output}"
+    );
+    assert!(
+        output.contains("Xbox") && output.contains("即插即用"),
+        "XInput 的人话语义 = 通用 Xbox 手柄、他机即插即用:\n{output}"
+    );
+    assert!(
+        output.contains("mode dinput"),
+        "必须给出本机切回全功能的命令:\n{output}"
+    );
+}
+
+/// `mode` 无参:两种 VID:PID 都不在总线——不在位人话(不报错、不堆栈)。
+#[test]
+fn mode_show_reports_absent_when_no_vid_pid_matches() {
+    let bus = FakeBus::new();
+
+    let output = run_mode_show(&*bus);
+
+    assert!(
+        output.contains("不在位") && output.contains("USB"),
+        "不在位要说人话并提示检查连接:\n{output}"
     );
 }
