@@ -11,7 +11,7 @@ use std::time::Duration;
 use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
 use lfd_stationctl::mode::{
-    ModeWait, run_mode_dinput, run_mode_show, run_mode_xinput, xinput_precheck,
+    ModeWait, mode_usage, run_mode_dinput, run_mode_show, run_mode_xinput, xinput_precheck,
 };
 use lfd_stationctl::transport::FakeTransport;
 
@@ -365,5 +365,56 @@ fn mode_dinput_wait_reports_honestly_when_dinput_never_returns() {
     assert!(
         output.contains("未见 04b4:2412 回归") && output.contains("自动接管"),
         "超时要如实说明并交代自动接管:\n{output}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 参数解析与帮助文本
+// ---------------------------------------------------------------------------
+
+/// `mode dinput` 参数:无参 = 不等待;`--wait <秒>` = 等回归;其余人话拒绝。
+#[test]
+fn dinput_args_parse_wait_seconds() {
+    use lfd_stationctl::mode::parse_mode_dinput_args;
+
+    assert_eq!(parse_mode_dinput_args(&[]), Ok(None));
+    let five = "5".to_string();
+    let flag = "--wait".to_string();
+    assert_eq!(
+        parse_mode_dinput_args(&[flag.clone(), five.clone()]),
+        Ok(Some(5))
+    );
+
+    for bad in [
+        vec![flag.clone()],                                               // --wait 缺秒数
+        vec![flag, "x".to_string()],                                      // 秒数不是数字
+        vec!["5".to_string()],                                            // 不收位置参数
+        vec!["--wait".to_string(), "5".to_string(), "extra".to_string()], // 多余参数
+    ] {
+        assert!(
+            parse_mode_dinput_args(&bad).is_err(),
+            "参数不对必须人话拒绝(实际 {bad:?})"
+        );
+    }
+}
+
+/// `mode --help`:双模式语义、他机可见性、与砖路无关都要说清。
+#[test]
+fn mode_usage_documents_both_modes_visibility_and_no_brick_path() {
+    let usage = mode_usage();
+
+    for expected in [
+        "xinput",
+        "dinput",
+        "Xbox 360", // XInput = 通用 Xbox 手柄
+        "即插即用", // 他机可见性:XInput 他机即插即用
+        "他机",     // DInput 他机不可见的根源要说破
+        "砖路",     // 模式切换不是屏幕上传,无砖路
+    ] {
+        assert!(usage.contains(expected), "帮助缺少 {expected:?}:\n{usage}");
+    }
+    assert!(
+        usage.contains("--wait"),
+        "帮助要给出 --wait 可选参数:\n{usage}"
     );
 }

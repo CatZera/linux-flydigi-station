@@ -183,3 +183,48 @@ fn poll_dinput_back(usb: &dyn UsbFs, wait: &ModeWait) -> bool {
 fn wait_seconds(wait: &ModeWait) -> u64 {
     (wait.polls as u64 * wait.poll_interval.as_millis() as u64) / 1000
 }
+
+/// `mode dinput` 的参数解析:`[]` = 不等待,`--wait <秒>` = 等回归,
+/// 其余形态人话拒绝。返回等待秒数。
+pub fn parse_mode_dinput_args(args: &[String]) -> Result<Option<u64>, String> {
+    match args {
+        [] => Ok(None),
+        [flag, seconds] if flag == "--wait" => match seconds.parse::<u64>() {
+            Ok(seconds) => Ok(Some(seconds)),
+            Err(_) => Err(format!(
+                "--wait 的秒数必须是正整数,实际 {seconds:?}(可用:--wait <秒>)"
+            )),
+        },
+        [flag] if flag == "--wait" => {
+            Err("--wait 需要一个秒数:--wait <秒>(如 --wait 10)".to_string())
+        }
+        other => Err(format!(
+            "参数不对:{other:?}(可用:--wait <秒>,或不带参数直接切换)"
+        )),
+    }
+}
+
+/// `lfd-stationctl mode --help`:双模式语义、他机可见性、砖路无关。
+pub fn mode_usage() -> String {
+    "用法:lfd-stationctl mode [xinput|dinput [--wait 秒]]
+
+USB 模式切换:手柄有两种 USB 形态,决定别的机器怎么看到它。
+
+  mode             显示当前模式(只读 sysfs,不连设备)[安全]
+  mode xinput      切成通用 Xbox 360 手柄(045e:028e):任何机器即插即用,
+                   但无陀螺仪/背键/配置档——本套件功能全部不可用;
+                   发出后手柄 USB 重枚举,期间短暂\"消失\"属正常 [安全]
+  mode dinput [--wait 秒]
+                   切回本套件全功能形态(04b4:2412):经 usbfs 发一帧
+                   A5 17(detach xpad 需要 root/udev 权限,同 LCD 上传);
+                   发完即退出,lfd-stationd 会在手柄回归时自动接管;
+                   --wait 秒 = 轮询等回归并如实汇报(可选) [安全]
+
+双模式语义:
+  - DInput:陀螺仪中继、背键、配置档/灯效/宏管理全在本形态;但只有
+    装有本套件的机器认识它——插到没有软件的他机不可见;
+  - XInput:标准 Xbox 360 手柄,他机(Windows/游戏主机)即插即用;
+  - 两方向切换都触发 USB 重枚举,手柄会断开重连一次,属正常现象;
+  - 模式切换不是屏幕上传,不涉 05 A5 D0 砖路形态,无砖路风险。"
+        .to_string()
+}
