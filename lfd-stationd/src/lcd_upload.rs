@@ -26,6 +26,7 @@
 //! `lcd_status` 拉取(简单可靠,无需事件订阅)。
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -152,10 +153,12 @@ impl Default for UploadSnapshot {
     }
 }
 
-/// 进度宿主:上传线程写,socket 读(lcd_status)。
+/// 进度宿主:上传线程写,socket 读(lcd_status);取消旗标由 socket 线程
+/// 置位、上传线程在应答等待循环里逐条报文检查(工单 03 W2 的 lcd_cancel)。
 #[derive(Default)]
 pub struct UploadCell {
     state: Mutex<UploadSnapshot>,
+    cancel: AtomicBool,
 }
 
 impl UploadCell {
@@ -171,6 +174,17 @@ impl UploadCell {
             .clone()
     }
 
+    /// 请求取消进行中的上传(幂等):置位后上传线程在下一个检查点中止
+    /// 并走既有退回;无上传在跑时置位无害(旗标随下次 begin 清零)。
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// 取消旗标是否置位(上传线程的检查点读)。
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
     fn update(&self, mutate: impl FnOnce(&mut UploadSnapshot)) {
         let mut state = self
             .state
@@ -179,8 +193,9 @@ impl UploadCell {
         mutate(&mut state);
     }
 
-    /// 上传开始(进入 Switching)。
+    /// 上传开始(进入 Switching):进度归零、清掉上次上传残留的取消旗标。
     fn begin(&self, frames_total: u32) {
+        self.cancel.store(false, Ordering::Relaxed);
         self.update(|s| {
             *s = UploadSnapshot {
                 phase: UploadPhase::Switching,
@@ -463,6 +478,7 @@ fn upload_frames(
             &start,
             SCREEN_CMD_START,
             config,
+            progress,
             ep1_dump,
             &format!("第 {num}/{total} 帧 start"),
         )?;
@@ -479,6 +495,7 @@ fn upload_frames(
                 &data,
                 SCREEN_CMD_DATA,
                 config,
+                progress,
                 ep1_dump,
                 &format!("数据包 {packet}/{PACKETS_PER_FRAME}(offset {offset})"),
             )?;
@@ -493,6 +510,7 @@ fn upload_frames(
             &end_frame,
             SCREEN_CMD_END,
             config,
+            progress,
             ep1_dump,
             &format!("第 {num}/{total} 帧 end"),
         )?;
@@ -501,7 +519,15 @@ fn upload_frames(
     // EndAll:固件以 **D2** 应答(§6 quirk)——按 SCREEN_CMD_END 对齐等
     let end_all = encode_screen_end_all(total);
     progress.step("end_all");
-    write_and_wait(device, &end_all, SCREEN_CMD_END, config, ep1_dump, "EndAll")
+    write_and_wait(
+        device,
+        &end_all,
+        SCREEN_CMD_END,
+        config,
+        progress,
+        ep1_dump,
+        "EndAll",
+    )
 }
 
 /// 发一帧、按 `expect` 等应答;ret=1 重发同一帧(≤ resend_limit 次)。
@@ -511,22 +537,30 @@ fn upload_frames(
 /// 期限——2026-11-04 实机首测曾挂在 packet 0 超 50 s,根因正是 ep1
 /// 持续推输入报文而 start 应答不至,逐次 read 都成功返回数据、单次
 /// read 的期限永远不触发(工单 03 W2)。到点上抛人话错误,点名步骤
-/// 并指路 ep1 抓取开关。
+/// 并指路 ep1 抓取开关。等待循环逐条报文检查取消旗标(`progress`),
+/// 置位即中止上抛(错误由调用方走既有退回路径)。
 fn write_and_wait(
     device: &mut dyn UsbDevice,
     frame: &[u8],
     expect: u8,
     config: &UploadConfig,
+    progress: &UploadCell,
     ep1_dump: &mut Ep1Dump,
     what: &str,
 ) -> Result<(), String> {
     let mut resends = 0u32;
     loop {
+        if progress.cancel_requested() {
+            return Err(format!("{what}:已按用户请求取消"));
+        }
         device
             .write_urb(frame)
             .map_err(|err| format!("{what} 写失败:{err}"))?;
         let deadline = Instant::now() + config.reply_timeout;
         loop {
+            if progress.cancel_requested() {
+                return Err(format!("{what}:已按用户请求取消"));
+            }
             // 总期限每圈核对:ep1 一直有数据(输入流)时单次 read 永不
             // 超时,期限只能在这里收敛
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -667,6 +701,11 @@ pub trait UploadLauncher: Send + Sync {
     /// 启动一次上传;已在进行中、前置校验失败返回人话 `Err`。
     fn launch(&self, shared: Arc<SharedVendor>, animation: Animation) -> Result<(), String>;
 
+    /// 请求取消进行中的上传(工单 03 W2 的 `lcd_cancel`):置旗标后
+    /// 异步生效,上传线程在应答等待的检查点中止并走既有退回/复位
+    /// 语义;无进行中上传返回人话 `Err`。
+    fn cancel(&self) -> Result<(), String>;
+
     /// 当前进度(lcd_status 的负载来源)。
     fn snapshot(&self) -> UploadSnapshot;
 }
@@ -711,6 +750,14 @@ impl UploadLauncher for ThreadedUploadLauncher {
                 let _ = run_upload(send_switch, &*usb, &animation, &config, &cell);
             });
         spawned.map_err(|err| format!("上传线程无法启动:{err}"))?;
+        Ok(())
+    }
+
+    fn cancel(&self) -> Result<(), String> {
+        if !self.cell.snapshot().phase.is_active() {
+            return Err("当前没有进行中的 LCD 上传".to_string());
+        }
+        self.cell.request_cancel();
         Ok(())
     }
 

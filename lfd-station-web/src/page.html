@@ -99,6 +99,7 @@
   <div class="row">
     <label>图像文件 <input type="file" id="lcd-file" accept="image/png,image/gif,image/jpeg,image/bmp,image/webp"></label>
     <button id="lcd-start">上传到屏幕</button>
+    <button id="lcd-cancel" disabled>取消上传</button>
   </div>
   <div class="row">
     <progress id="lcd-progress" max="1" value="0"></progress>
@@ -263,6 +264,8 @@ function renderLcd(payload) {
     clearInterval(lcdFastPoll);
     lcdFastPoll = null;
   }
+  // 取消按钮只在有上传进行时可用(空闲时点了也只会得到 daemon 的人话)
+  $("lcd-cancel").disabled = !active;
 
   bar.value = state === "done" ? 1 : lcdProgressFraction(data);
   const totals = {
@@ -322,6 +325,28 @@ $("lcd-start").addEventListener("click", async () => {
     } else {
       status.classList.add("error");
       status.textContent = payload.error || "上传启动失败";
+    }
+  } catch (err) {
+    status.classList.add("error");
+    status.textContent = "请求失败:" + err;
+  }
+  pollLcd();
+});
+
+// 取消上传(工单 03 W2):卡住/想中止时请求 daemon 取消,终态仍走 lcd_status
+$("lcd-cancel").addEventListener("click", async () => {
+  const status = $("lcd-status");
+  status.classList.remove("error");
+  status.textContent = "正在请求取消…";
+  try {
+    const response = await fetch("/api/lcd_cancel", { method: "POST" });
+    const payload = await response.json();
+    if (payload.ok === true) {
+      status.textContent = payload.data && payload.data.message
+        ? payload.data.message : "已请求取消";
+    } else {
+      status.classList.add("error");
+      status.textContent = payload.error || "取消失败";
     }
   } catch (err) {
     status.classList.add("error");

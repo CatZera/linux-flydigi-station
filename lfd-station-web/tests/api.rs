@@ -200,6 +200,26 @@ async fn lcd_status_proxies_the_snapshot_verbatim() {
     assert_eq!(fake.sent(), vec![r#"{"type":"lcd_status"}"#.to_string()]);
 }
 
+/// lcd_cancel(面板首测工单 03 W2):POST 无请求体,转发标准
+/// lcd_cancel 请求,应答原样透传。
+#[tokio::test]
+async fn lcd_cancel_posts_the_cancel_request_verbatim() {
+    let fake = FakeSocket::up(
+        r#"{"ok":true,"data":{"message":"已请求取消:上传将中止并自动切回 DInput,用 lcd_status 轮询终态"}}"#,
+    );
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app, post_bytes("/api/lcd_cancel", b"")).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], serde_json::json!(true), "{body}");
+    assert_eq!(
+        fake.sent(),
+        vec![r#"{"type":"lcd_cancel"}"#.to_string()],
+        "面板只发标准 lcd_cancel 请求"
+    );
+}
+
 #[tokio::test]
 async fn command_errors_from_the_daemon_are_forwarded_as_is() {
     // 手柄不在位:daemon 回 ok:false 人话;面板 200 原样转给页面显示"等待设备"
