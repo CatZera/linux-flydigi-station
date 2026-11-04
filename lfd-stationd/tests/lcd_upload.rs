@@ -728,10 +728,12 @@ fn start_reply_drowned_in_input_stream_times_out_with_position() {
         "失败后必须尽力切回 DInput"
     );
 
-    // 状态如实停在卡住位置:第 1 帧、0 包送达(等的是 start)
+    // 状态如实停在卡住位置:第 1 帧、0 包送达、卡在 start 步(工单 W2
+    // "如实反映到哪一帧哪一包"——step 补齐帧内步骤这半边)
     let snapshot = outcome.progress.snapshot();
     assert_eq!(snapshot.phase, UploadPhase::Failed);
     assert_eq!((snapshot.frame, snapshot.packet), (1, 0));
+    assert_eq!(snapshot.step, "start", "卡住的帧内步骤要如实:{snapshot:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -774,6 +776,31 @@ fn ep1_dump_env_budget_parses_or_defaults_to_off() {
     assert_eq!(parse_ep1_dump_budget(Some("abc")), 0, "非法值=关闭");
     assert_eq!(parse_ep1_dump_budget(Some("-1")), 0, "负数=关闭");
     assert_eq!(parse_ep1_dump_budget(Some("")), 0, "空串=关闭");
+}
+
+// ---------------------------------------------------------------------------
+// 逐包进度如实上报(工单 03 W2):step 字段补齐"帧内当前步骤"
+// ---------------------------------------------------------------------------
+
+/// 快乐路径全程走完后,step 保留最后成功的步骤(EndAll);逐包循环
+/// 期间 step 为 "data"(packet 字段逐包推进,由快乐路径金样本覆盖)。
+#[test]
+fn progress_step_tracks_the_in_frame_phase_of_the_upload() {
+    let outcome = run(&one_frame_animation());
+    outcome.result.expect("快乐路径必须成功");
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.step, "end_all", "终态保留最后成功步骤:{snapshot:?}");
+
+    // 逐包推进中途的 step:让上传在第 4 包处失败(silent),终态快照
+    // 的 step 停在 data、packet 停在最后送达的 3——帧内位置 + 帧内步骤
+    // 两半都如实
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _b, _t| {
+        fw.silent_from_write.store(5, Ordering::Relaxed);
+    });
+    outcome.result.expect_err("静默必须失败");
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.step, "data", "{snapshot:?}");
+    assert_eq!(snapshot.packet, 3, "packet 停在最后送达包:{snapshot:?}");
 }
 
 // ---------------------------------------------------------------------------

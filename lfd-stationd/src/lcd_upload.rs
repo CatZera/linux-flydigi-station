@@ -129,6 +129,10 @@ pub struct UploadSnapshot {
     pub packet: u32,
     /// 每帧数据包数(985;0 = idle)。
     pub packets_total: u32,
+    /// 帧内当前正在等待应答的步骤(工单 03 W2:卡住时连同帧/包如实
+    /// 上报)——`start`/`data`/`end`/`end_all`;帧循环外为 `idle`。
+    /// 终态保留最后一步(失败即卡住的那步)。
+    pub step: &'static str,
     /// 终态错误(人话;Done/Idle 为 `None`)。
     pub error: Option<String>,
 }
@@ -142,6 +146,7 @@ impl Default for UploadSnapshot {
             frames_total: 0,
             packet: 0,
             packets_total: 0,
+            step: "idle",
             error: None,
         }
     }
@@ -183,18 +188,25 @@ impl UploadCell {
                 frames_total,
                 packet: 0,
                 packets_total: PACKETS_PER_FRAME,
+                step: "idle",
                 error: None,
             };
         });
     }
 
-    /// 进入帧循环的第 `frame` 帧。
+    /// 进入帧循环的第 `frame` 帧(接下来等该帧的 start 应答)。
     fn frame_started(&self, frame: u32) {
         self.update(|s| {
             s.phase = UploadPhase::Uploading;
             s.frame = frame;
             s.packet = 0;
+            s.step = "start";
         });
+    }
+
+    /// 帧内等待的步骤推进(data/end/end_all;工单 03 W2 的逐包如实上报)。
+    fn step(&self, step: &'static str) {
+        self.update(|s| s.step = step);
     }
 
     /// 第 `packet` 包已送达。
@@ -457,6 +469,7 @@ fn upload_frames(
 
         let mut offset = 0usize;
         let mut packet = 0u32;
+        progress.step("data");
         while offset < frame.len() {
             let end = (offset + DATA_CHUNK_LEN).min(frame.len());
             let data = encode_screen_data(offset as u16, &frame[offset..end]);
@@ -474,6 +487,7 @@ fn upload_frames(
         }
 
         let end_frame = encode_screen_end(num, FRAME_LEN as u16);
+        progress.step("end");
         write_and_wait(
             device,
             &end_frame,
@@ -486,6 +500,7 @@ fn upload_frames(
 
     // EndAll:固件以 **D2** 应答(§6 quirk)——按 SCREEN_CMD_END 对齐等
     let end_all = encode_screen_end_all(total);
+    progress.step("end_all");
     write_and_wait(device, &end_all, SCREEN_CMD_END, config, ep1_dump, "EndAll")
 }
 
@@ -634,6 +649,7 @@ impl UploadSnapshot {
             ("frames_total", Json::Num(self.frames_total as f64)),
             ("packet", Json::Num(self.packet as f64)),
             ("packets_total", Json::Num(self.packets_total as f64)),
+            ("step", Json::str(self.step)),
             (
                 "error",
                 match &self.error {

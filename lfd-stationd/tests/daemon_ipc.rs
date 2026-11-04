@@ -464,7 +464,7 @@ fn lcd_status_serves_the_idle_snapshot_golden() {
     assert_eq!(
         ok_data(w.ipc.handle(Request::LcdStatus)).dump(),
         "{\"active\":false,\"state\":\"idle\",\"frame\":0,\"frames_total\":0,\
-         \"packet\":0,\"packets_total\":0,\"error\":null}"
+         \"packet\":0,\"packets_total\":0,\"step\":\"idle\",\"error\":null}"
     );
 }
 
@@ -477,6 +477,7 @@ fn lcd_status_reports_mid_upload_progress() {
         frames_total: 35,
         packet: 100,
         packets_total: 985,
+        step: "data",
         error: None,
     });
     let (w, _launcher) = lcd_world(launcher);
@@ -484,7 +485,7 @@ fn lcd_status_reports_mid_upload_progress() {
     assert_eq!(
         dumped,
         "{\"active\":true,\"state\":\"uploading\",\"frame\":2,\"frames_total\":35,\
-         \"packet\":100,\"packets_total\":985,\"error\":null}"
+         \"packet\":100,\"packets_total\":985,\"step\":\"data\",\"error\":null}"
     );
 }
 
@@ -510,6 +511,7 @@ fn lcd_upload_rejects_while_another_upload_is_active() {
         frames_total: 35,
         packet: 1,
         packets_total: 985,
+        step: "data",
         error: None,
     });
     let (w, launcher) = lcd_world(Arc::clone(&launcher));
