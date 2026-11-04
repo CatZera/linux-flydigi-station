@@ -64,6 +64,20 @@ async fn index_serves_the_panel_with_all_controls_inline() {
     // 电量哨兵 6 的人话
     assert!(page.contains("充电"), "电量 6 哨兵要转人话");
 
+    // "为什么不在位"(工单 03 W3):device_present=false 时状态卡不再只有
+    // "等待设备"——mode 查询给出原因(XInput/上传中断/真不在)与一键切回
+    assert!(page.contains("id=\"mode-reason\""), "状态卡缺原因行");
+    assert!(
+        page.contains("id=\"mode-switch-back\""),
+        "状态卡缺一键切回按钮"
+    );
+    assert!(page.contains("切回 DInput"), "按钮文案要点明动作");
+    assert!(page.contains("/api/mode"), "原因数据走 /api/mode");
+    assert!(
+        page.contains("/api/mode/dinput"),
+        "一键切回走 /api/mode/dinput"
+    );
+
     // 灯效控制:预设下拉(六个预设全在场)+ 颜色 + 滑条 + 应用
     for preset in ["on", "breath", "gradient", "rainbow", "off", "default"] {
         assert!(

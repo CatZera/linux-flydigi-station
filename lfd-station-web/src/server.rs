@@ -56,6 +56,8 @@ pub fn router(socket: Arc<dyn DaemonSocket>) -> Router {
         .route("/api/status", get(api_status))
         .route("/api/lcd_status", get(api_lcd_status))
         .route("/api/lcd_cancel", post(api_lcd_cancel))
+        .route("/api/mode", get(api_mode_query))
+        .route("/api/mode/dinput", post(api_mode_dinput))
         .route("/api/led", post(api_command_led))
         .route("/api/rumble", post(api_command_rumble))
         .route("/api/sleep", post(api_command_sleep))
@@ -105,6 +107,30 @@ async fn api_lcd_cancel(State(state): State<PanelState>) -> (StatusCode, Json<Va
     let socket = state.socket;
     let (code, body) = tokio::task::spawn_blocking(move || {
         proxy(&*socket, r#"{"type":"lcd_cancel"}"#.to_string())
+    })
+    .await
+    .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+/// USB 模式查询(工单 03 W3):状态卡在 device_present=false 时的
+/// "为什么不在位"数据源(三态 + 原因 + 一键切回可用性),标准 mode
+/// 请求原样代理。
+async fn api_mode_query(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || proxy(&*socket, r#"{"type":"mode"}"#.to_string()))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+/// 一键切回 DInput(工单 03 W3):无请求体,转发标准 mode dinput 请求,
+/// 应答原样透传(与 lcd_cancel 同款)。
+async fn api_mode_dinput(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) = tokio::task::spawn_blocking(move || {
+        proxy(&*socket, r#"{"type":"mode","target":"dinput"}"#.to_string())
     })
     .await
     .expect("代理线程不 panic");
