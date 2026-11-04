@@ -284,6 +284,7 @@ usage):
 | `lfd-stationctl status` | One-line daemon status: present / connection / battery / firmware / relay rate / IMU (via the daemon socket — no direct device access, works while the daemon runs) | safe |
 | `lfd-stationctl rumble <left> <right>` | Rumble test: both motors pulse once at the given 0–255 intensities | safe |
 | `lfd-stationctl sleep [minutes]` | Query / set the auto-sleep timer (0–255 minutes; omit to query). The docs label this same command both "controller sleep" and "screen sleep" (the whole pad sleeps, screen included) — treated as one setting (see `docs/verified.md` U6) | safe |
+| `lfd-stationctl mode [xinput\|dinput]` | USB mode switch (full semantics in `mode --help`): no args = show current mode from sysfs (DInput `04b4:2412` = full suite — gyro/back keys/profiles, only visible to machines running this suite; XInput `045e:028e` = generic Xbox 360 pad, plug-and-play anywhere but none of the suite features); `xinput` sends `05 ED` and the pad re-enumerates (brief disconnect is normal); `dinput [--wait s]` sends `A5 17` via usbfs (root/udev needed, like the LCD upload) and the daemon auto-takes-over on re-enumeration — `--wait s` polls for the return of `04b4:2412` | safe |
 | `lfd-stationctl led <preset> [colors…] [--speed 0-100] [--brightness 0-100] [--slot 0-3]` | LED effects: on/breath/gradient/rainbow/off/default, effective immediately; surviving power-off requires the separate flash save | safe |
 | `lfd-stationctl config dump [slot] [file]` | Export a profile backup: 790-byte config blob + 500-byte LED blob + metadata (`docs/dump-format.md`); slots 0–3 = pad profiles, 4–7 = NS mode, default 0. **Dump a factory baseline first on a new pad** | read-only |
 | `lfd-stationctl config restore [--factory] <file> [--slot 0-7] [--yes]` | Restore: diffs current vs backup first, writes only with `--yes`; `--factory` = baseline re-write (k2 has no on-device factory-reset command; bring your own baseline) | confirmation |
@@ -322,7 +323,8 @@ See the troubleshooting section below; the acceptance runbook is
   start self-heals the hint).
 - **Pad not discovered (nothing happens when plugged in)**: make sure the
   pad is in **DInput mode** (`lsusb` should show `04b4:2412`; XInput
-  `045e:028e` is not used by this project — switch back to DInput).
+  `045e:028e` is not used by this project — switch back with
+  `lfd-stationctl mode dinput`).
   Discovery does not use names (all four interfaces share the VID:PID and
   product strings differ between wired/dock); it matches the report
   descriptor prefix `06 a0 ff` — follow

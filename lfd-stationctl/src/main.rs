@@ -26,6 +26,7 @@ use lfd_stationctl::transport::HidrawTransport;
 use lfd_stationd::arbitration::DeviceClaim;
 use lfd_stationd::install as pkg;
 use lfd_stationd::sysfs::SysfsHidrawSource;
+use lfd_stationd::usbfs::SysfsUsbFs;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
         Some("led") => cmd_led(&args[1..]),
         Some("keymap") => cmd_keymap(&args[1..]),
         Some("macro") => cmd_macro(&args[1..]),
+        Some("mode") => cmd_mode(&args[1..]),
         Some("forceadapt") => cmd_forceadapt(&args[1..]),
         Some("config") => cmd_config(&args[1..]),
         Some("install") => cmd_install(&args[1..]),
@@ -143,6 +145,68 @@ fn cmd_sleep(args: &[String]) -> ExitCode {
         },
         _ => {
             eprintln!("lfd-stationctl: sleep 至多一个参数:<分钟>(无参 = 查询),实际 {args:?}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `lfd-stationctl mode [xinput|dinput [--wait 秒]]`(M4-mode 工单 01):
+/// USB 模式双向切换。无参 = 只读 sysfs 显示当前模式;xinput 走
+/// with_transport(属主仲裁 → DInput 通道 05 ED);dinput 走 usbfs
+/// (A5 17,前置分支在碰 usbfs 之前判定)。逻辑在库里面向假件测试。
+fn cmd_mode(args: &[String]) -> ExitCode {
+    use lfd_stationctl::mode::{
+        ModeWait, mode_usage, parse_mode_dinput_args, run_mode_dinput, run_mode_show,
+        run_mode_xinput, xinput_precheck,
+    };
+    match args.first().map(String::as_str) {
+        None => {
+            println!("{}", run_mode_show(&SysfsUsbFs::new()));
+            ExitCode::SUCCESS
+        }
+        Some("xinput") if args.len() == 1 => {
+            // 前置探测在申请属主之前:已是 XInput/不在位时不争锁、不发帧
+            match xinput_precheck(&SysfsUsbFs::new()) {
+                Ok(Some(note)) => {
+                    println!("{note}");
+                    ExitCode::SUCCESS
+                }
+                Ok(None) => with_transport(|t| run_mode_xinput(t)),
+                Err(message) => {
+                    eprintln!("lfd-stationctl mode xinput: {message}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("dinput") => {
+            let wait_seconds = match parse_mode_dinput_args(&args[1..]) {
+                Ok(wait) => wait,
+                Err(message) => {
+                    eprintln!("lfd-stationctl mode dinput: {message}\n\n{}", mode_usage());
+                    return ExitCode::FAILURE;
+                }
+            };
+            let wait = wait_seconds.map(ModeWait::from_seconds);
+            match run_mode_dinput(&SysfsUsbFs::new(), wait) {
+                Ok(text) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("lfd-stationctl mode dinput: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("help") | Some("--help") | Some("-h") => {
+            println!("{}", mode_usage());
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!(
+                "lfd-stationctl mode: 需要 xinput、dinput 或无参(显示当前模式),实际 {other:?}\n\n{}",
+                mode_usage()
+            );
             ExitCode::FAILURE
         }
     }
@@ -666,6 +730,10 @@ fn print_usage() {
   sleep [分钟]      查询/设置自动睡眠时间(分钟,0–255;省略参数 = 查询)。同一命令
                    在文档里兼称「手柄睡眠/屏幕睡眠」(手柄整体休眠、屏幕随之),按
                    同一设置处理,不另设 screen 子命令(裁决见 docs/verified.md U6)[安全]
+  mode [xinput|dinput]
+                   USB 模式切换:无参显示当前模式;xinput 切成通用 Xbox 360 手柄
+                   (他机即插即用,无陀螺仪/背键/配置档);dinput 切回本套件全功能
+                   形态(守护进程自动接管)(详见 mode --help)[安全,切换触发重枚举]
   led <预设>        灯效设置:on/breath/gradient/rainbow/off/default,立即生效、断电不保持(详见 led --help)[安全]
   keymap show [槽]
                    按键映射查看:32 键逐行渲染 target(本体/重映射到 X/宏/键鼠)

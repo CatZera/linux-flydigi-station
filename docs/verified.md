@@ -80,6 +80,8 @@
 | U5 | root/udev 权限:usbfs detach xpad + claim interface 0 在服务用户下可行(与 hidraw ACL 同源问题;不可行则上传前提示) | 非 root 服务内触发 lcd_upload,看接管错误文案 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 | <a id="acc10"></a>U6 | 屏幕睡眠与手柄睡眠同族裁决:读 `05 F2 03`、写 `05 F2 02 <t>` 这对字节文档双称——空间站 General›Controller›Sleep UI 写它(MP L54,set verified);SS4 L138 与 MP L60 把 XInput `A5 30 04/05` 屏幕睡眠行映射到同一对 DInput 字节。一对字节承载不了两个设置,按**同一设置**实现(手柄整体休眠、屏幕随之):CLI 保留 `sleep` 不另设 screen sleep,面板经 socket `sleep_set` 同一执行核;实机确认设置后手柄休眠与屏幕熄灭同刻、唤醒恢复 | `lfd-stationctl sleep <分钟>` 或面板屏幕设置卡;等待观测休眠时刻与屏幕熄灭是否一致 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
 | U7 | 状态栏开关 DInput 语义(**未实现**,待裁决):SS4 L139 称状态栏写 `05 F2 03 <0/1>`、读 `05 F2 02`,与已双源确认的睡眠语义(写 02/读 03)同字节反向——按任一方向实发都有实害(把读帧当写可能改写睡眠时间、把写帧当读则发无参写帧),不猜字节、不实装;XInput 形态双源一致(读 `A5 30 02`、写 `A5 30 03`,0=on 1=off)可作裁决基准,裁决后按结论实现 `screen status-bar` | 实机:空间站 UI 开关状态栏并抓 DInput 帧,或经 XInput `A5 30 02/03` 对照 | — | — | 待验证 | [M4-4](#sec-m4-lcd) |
+| <a id="acc11"></a>M1 | 双向切换:`mode xinput` 后手柄重枚举为 045e:028e、作为通用 Xbox 360 手柄工作;`mode dinput`(必要时 `--wait 秒`)后 04b4:2412 回归、lfd-stationd 自动接管;`mode` 无参探测与两种幂等/不在位分支如实 | `lfd-stationctl mode xinput` / `mode dinput --wait 10`;`lsusb` 与 `mode` 无参对照;journal 看重接接管 | — | — | 待验证 | [M4-mode](#sec-m4-mode) |
+| M2 | 跨机即插即用与不可见性:XInput 形态插他机(Windows/游戏主机)即插即用;DInput 形态插他机(无本套件)不可见;他机上切回 = 插回装有本套件的机器跑 `mode dinput`(或手柄物理切换,组合键待补录) | `mode xinput` 后插他机目视;对照 DInput 形态插他机 | — | — | 待验证 | [M4-mode](#sec-m4-mode) |
 
 以下详节保持各工单累积的原样(离线覆盖的证据与推导),只在需要处
 补对账发现的漏项。
@@ -396,3 +398,25 @@ claim 0 → 逐帧 start/985×data/end → EndAll(以 D2 应答 quirk)→ A5 17 
   快轮询、空闲 2s)、状态文案覆盖"上传中手柄暂时离线"与 needs_replug
   拔插提示;web 接缝全部假 socket 测试覆盖(api.rs/page.rs),属离线
   覆盖,不替代 U1–U5 的实机验证。
+
+<a id="sec-m4-mode"></a>
+## M4-mode USB 模式切换(工单 01 `mode` 子命令)
+
+全部逻辑离线覆盖(lfd-stationctl/tests/mode.rs,假 USB 总线记录
+open/detach/claim 调用序与出帧,DInput 命令通道用 FakeTransport):
+无参 sysfs VID:PID 探测三态、xinput 前置分支(已是 XInput 幂等/
+不在位人话)与 `05 ED` 出帧(fire-and-forget,零填充 12 字节)、
+dinput 前置分支与 usbfs `A5 17` 出帧(open→detach xpad→claim 0→
+一帧,15 字节含 crc BC;与 LCD 上传收尾同源的 switch-to-dinput.py
+路径)、`--wait` 回归轮询(等到确认/超时如实汇报,等待是纯探测不
+重发)。**测试绝不向真设备发模式切换帧。**
+
+实机待验项见总览 M1/M2;要点:
+
+- 两方向切换都触发 USB 重枚举,手柄断开重连一次属正常;模式切换
+  不涉 `05 A5 D0` 砖路形态(那是 DInput 版屏幕 start),无砖路风险。
+- 2026-10-24 实机数据(工单 Comments):手柄可**物理手动切换** USB
+  模式(具体组合键待问,将补录)——`mode` 命令是便利品而非必需品;
+  pad 插到其他机器/主机时的模式归属由用户手动控制,无自动回退。
+- godlike 前面板 usb 8-2 口枚举 error -71(该口的问题,与本仓无关;
+  实机验证换口)。
