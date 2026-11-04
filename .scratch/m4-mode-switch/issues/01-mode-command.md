@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] mode 无参显示当前模式(枚举 hidraw/sysfs 判断)
 - [ ] mode xinput:05 ED 帧 + 重枚举提示
@@ -14,3 +14,7 @@
 ## Comments
 
 - 2026-10-24 实机数据:用户确认手柄可**物理手动切换 USB 模式**(具体组合键待问,将补录)。即 mode 命令为便利品而非必需品;另注意 pad 插到其他机器/主机变化时模式行为由用户手动控制,无自动回退。godlike(另一台本机机)前面板 usb 8-2 口枚举失败 error -71(口的问题,与本仓无关)。
+
+## Comments
+
+- 2026-11-04:两段实现(8 片+续作接线收尾)合入 3d13be4;473 测试。M1/M2 实机待验。
