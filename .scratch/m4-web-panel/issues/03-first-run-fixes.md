@@ -1,0 +1,15 @@
+# 03: 面板首测修复包(2026-11-04 实机首测发现)
+
+**What to build:** 三个问题的修复 + 前端整体打磨(用户将在新对话主导前端修改,本票记录事实与最小修复项)。
+
+**Blocked by:** None
+
+**Status:** ready-for-agent
+
+## 首测事实(2026-11-04,面板在线,固件 6.8.3.6)
+
+- [x] 灯效/震动经 socket 控制 ✅(免停服架构实战通过;中继 497-499Hz 全程不受扰)
+- [ ] **W1 udev XInput 权限(根因已定位,已打系统绷带待正式修复)**:LCD 上传切 XInput 后 daemon 打开 /dev/bus/usb/ 节点 EACCES——72-lfd-stationd.rules 只授权 hidraw/uhid/DInput,未覆盖 045e:028e 的 usb 设备节点。绷带:/etc/udev/rules.d/72-lfd-stationd-xinput.rules(SUBSYSTEM=="usb", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="028e", ATTRS{manufacturer}=="Flydigi", TAG+="uaccess")。**正式修复**:把该行并入 assets/72-lfd-stationd.rules 资产与金样本测试;注意 udev 只认 *.rules 不认 *.conf(踩过的坑)
+- [ ] **W2 LCD 上传卡死在 packet 0(真 bug,假固件未暴露)**:权限修复后上传走到 uploading/frame1/packet0 后无限挂起(>50s 无超时、无报错、lcd_status 不再推进)。之前进 needs_replug 的报错路径正常。嫌疑:①IN ep1(0x81)URB 读未收到/未解析出 start 应答(5A A5 D0 在 64B 输入报文 r[14])——**首次真实读取 ep1**(switch 脚本只写过 OUT);②真实报文布局与金样本偏移不符;③pad 是否需要先收 LED 激活才推输入流(xpad 会发激活序列)。修复建议:先做 usbfs 原始抓取(dump ep1 前 N 个 64B 报文 hex,对照 §2 框架)再对状态机加:start 应答超时上抛、逐包进度如实上报、卡死可取消(socket 加 lcd_cancel)
+- [ ] **W3 状态卡不显示"为什么不在位"**:device_present=false 时只有"等待设备"——应同时查 lcd_status(needs_replug)与 USB 是否存在 045e:028e,提示"手柄在 XInput 模式/上传中断需重置"并给一键切回(socket 需增 mode 命令,daemon 侧复用 CLI 的 mode 机器)
+- [ ] 前端样式/交互打磨(用户新对话主导:具体诉求待收集)
