@@ -3,128 +3,347 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lfd-station 面板</title>
+<title>Apex 4 控制台</title>
 <style>
-  :root { color-scheme: light dark; }
+  /* true-black-flat(seed 481086533)× 飞智空间站品牌:亮度分层、无边框卡、
+     唯一品牌蓝只上数据与状态;主操作 = 反白白胶囊。零外链,系统 CJK 无衬线。 */
+  :root {
+    color-scheme: dark;
+    --ground: #0b0c10;   /* 冷近黑(呼应空间站 #080828 系) */
+    --surface: #16181d;  /* 卡面:比地面亮一阶 */
+    --raised: #20232b;   /* 卡内嵌套面板 */
+    --rule: #23262e;     /* 结构线/分隔线 */
+    --control: #3d424d;  /* 控件描边(比结构线亮一阶) */
+    --hover: #1d2027;    /* 悬停/激活底 */
+    --text: #f2f3f5;     /* 主文字 */
+    --muted: #b6bac1;    /* 次文字 */
+    --faint: #969ba4;    /* 弱文字(两档灰,32 阶差) */
+    --accent: #3890f8;   /* 飞智蓝:只上数据与状态,不上导航/按钮 */
+    --negative: #e5566f; /* 失败/错误 */
+    --radius-card: 14px; --radius-ctl: 8px;
+    --h-ctl: 36px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
   body {
-    font-family: system-ui, "Segoe UI", "Noto Sans CJK SC", sans-serif;
-    max-width: 40rem; margin: 1rem auto; padding: 0 1rem;
-    line-height: 1.6;
+    background: var(--ground); color: var(--text);
+    font-family: "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC",
+                 "WenQuanYi Micro Hei", system-ui, sans-serif;
+    font-size: 14px; line-height: 22px;
+    -webkit-font-smoothing: antialiased;
   }
-  h1 { font-size: 1.3rem; }
-  h1 small { font-weight: normal; opacity: .6; font-size: .85rem; }
-  section {
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-    border-radius: .6rem; padding: .9rem 1.1rem; margin: 1rem 0;
+  .num, input, select { font-variant-numeric: tabular-nums; }
+
+  /* ── 顶栏:品牌杠(48px,产品名+标志) ─────────────────────── */
+  .topbar {
+    height: 48px; display: flex; align-items: center;
+    border-bottom: 1px solid var(--rule);
   }
-  section h2 { font-size: 1rem; margin: 0 0 .6rem; }
-  .state { font-size: 1.05rem; font-weight: 600; margin-bottom: .4rem; }
-  .state.waiting { opacity: .75; }
-  dl.status { display: grid; grid-template-columns: auto 1fr; gap: .15rem 1rem; margin: 0; }
-  dl.status dt { opacity: .7; }
-  dl.status dd { margin: 0; font-variant-numeric: tabular-nums; }
-  .row { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; margin: .35rem 0; }
-  label { display: inline-flex; align-items: center; gap: .35rem; }
+  .bar-inner { max-width: 1120px; margin: 0 auto; width: 100%; padding: 0 24px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand svg { display: block; color: var(--accent); }
+  .brand b { font-size: 14px; font-weight: 600; letter-spacing: .01em; }
+  .brand span { color: var(--faint); font-size: 12px; margin-left: 2px; }
+
+  /* ── 画布:居中 1120,栅格 420+32+668 ────────────────────── */
+  .canvas { max-width: 1120px; margin: 0 auto; padding: 28px 24px 64px; }
+  h1 { font-size: 24px; line-height: 32px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+  .subtitle { color: var(--muted); margin: 4px 0 0; }
+  .title-row { margin-bottom: 24px; }
+
+  /* 卡:亮度分层,无边框无阴影 */
+  .card {
+    background: var(--surface); border-radius: var(--radius-card);
+    padding: 20px; margin-bottom: 16px;
+  }
+  .card > h2 {
+    font-size: 16px; font-weight: 600; margin: 0;
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  }
+
+  /* ── 状态卡:中继链路条(签名元素) ────────────────────────
+     网格三行:Hz 数字行 / 图标+连线行 / 标签行——两段线恒与图标同高。 */
+  .state { font-size: 14px; font-weight: 600; }
+  .state.waiting { color: var(--muted); font-weight: 400; }
+  .chain {
+    display: grid; margin: 18px 0 20px;
+    grid-template-columns: 132px 1fr 132px 1fr 132px;
+    grid-template-rows: 36px 28px auto;
+    justify-items: center; align-items: center;
+  }
+  .node { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .node:nth-of-type(1) { grid-column: 1; grid-row: 2 / 4; }
+  .node:nth-of-type(2) { grid-column: 3; grid-row: 2 / 4; }
+  .node:nth-of-type(3) { grid-column: 5; grid-row: 2 / 4; }
+  .node svg { color: var(--muted); }
+  .node em { font-style: normal; font-size: 12px; color: var(--faint); line-height: 16px; text-align: center; }
+  .link { display: grid; grid-template-rows: 36px 28px; justify-items: center; align-items: center; width: 100%; }
+  .link:nth-of-type(2) { grid-column: 2; grid-row: 1 / 3; }
+  .link:nth-of-type(4) { grid-column: 4; grid-row: 2; }
+  .link i { display: block; width: 100%; height: 2px; background: var(--rule); border-radius: 1px; }
+  .link .hz { font-size: 26px; line-height: 32px; font-weight: 600; color: var(--faint); grid-row: 1; }
+  .card:has(.state:not(.waiting)) .node svg { color: var(--text); }
+  .card:has(.state:not(.waiting)) .link i { background: var(--accent); }
+  .card:has(.state:not(.waiting)) .link .hz { color: var(--accent); }
+  @media (prefers-reduced-motion: no-preference) {
+    .card:has(.state:not(.waiting)) .link.hot i { position: relative; overflow: hidden; }
+    .card:has(.state:not(.waiting)) .link.hot i::after {
+      content: ""; position: absolute; top: 0; left: 0;
+      width: 25%; height: 2px; background: #9cc6ff; border-radius: 1px;
+      animation: flow 1.4s linear infinite;
+    }
+    @keyframes flow { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+  }
+
+  /* 事实行:一容器 1px 分隔的五格 KPI */
+  .facts { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--rule); }
+  .facts div { padding: 12px 14px 2px; }
+  .facts div + div { border-left: 1px solid #2c303a; }
+  .facts dt { font-size: 12px; color: var(--faint); margin: 0 0 2px; }
+  .facts dd { margin: 0; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  #mode-reason { color: var(--muted); margin: 14px 0 0; }
+  #mode-result { margin: 10px 0 0; }
+
+  /* ── 设置行:300 标签列 + 面板(1120 = 300+32+788) ──────── */
+  .setting { display: grid; grid-template-columns: 300px 1fr; gap: 32px; margin-bottom: 16px; }
+  .setting .label h2 { font-size: 16px; font-weight: 600; margin: 2px 0 6px; }
+  .setting .label p { color: var(--muted); margin: 0; }
+  .panel { background: var(--surface); border-radius: var(--radius-card); padding: 20px; min-width: 0; }
+
+  /* 控件 */
+  .row { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 0 0 14px; }
+  .row:last-child { margin-bottom: 0; }
+  label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+  select, input[type="number"] {
+    height: var(--h-ctl); background: var(--ground); color: var(--text);
+    border: 1px solid var(--control); border-radius: var(--radius-ctl);
+    padding: 0 10px; font: inherit;
+  }
+  select:focus-visible, input:focus-visible, button:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 1px;
+  }
+  input[type="color"] {
+    width: 40px; height: var(--h-ctl); padding: 3px;
+    background: var(--ground); border: 1px solid var(--control); border-radius: var(--radius-ctl);
+  }
+  input[type="range"] { width: 9.5rem; accent-color: var(--accent); height: var(--h-ctl); }
+  input[type="number"] { width: 6rem; }
+  input[type="file"] { color: var(--muted); max-width: 100%; }
+  input[type="file"]::file-selector-button {
+    appearance: none; -webkit-appearance: none;
+    font: inherit; height: var(--h-ctl); padding: 0 16px; margin-right: 12px;
+    border-radius: 999px; border: 1px solid var(--control);
+    background: transparent; color: var(--text); cursor: pointer;
+  }
+  input[type="file"]::-webkit-file-selector-button {
+    appearance: none; -webkit-appearance: none;
+    font: inherit; height: var(--h-ctl); padding: 0 16px; margin-right: 12px;
+    border-radius: 999px; border: 1px solid var(--control);
+    background: transparent; color: var(--text); cursor: pointer;
+  }
   button {
-    font: inherit; padding: .35rem 1rem; border-radius: .4rem;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-    background: color-mix(in srgb, currentColor 8%, transparent); cursor: pointer;
+    font: inherit; height: var(--h-ctl); padding: 0 20px; cursor: pointer;
+    border-radius: 999px; border: 1px solid var(--control);
+    background: transparent; color: var(--text);
   }
-  button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
-  input[type="range"] { width: 9rem; }
-  input[type="number"] { width: 5.5rem; }
-  .result { min-height: 1.4rem; margin: .3rem 0 0; opacity: .85; font-size: .92rem; }
-  .result.error { color: #d05a5a; }
-  .muted { opacity: .6; font-size: .85rem; }
+  button:hover:not(:disabled) { background: var(--hover); }
+  button:disabled { color: var(--faint); cursor: not-allowed; }
+  /* 空闲态不摆死按钮:取消上传只在真的有上传时出现 */
+  #lcd-cancel:disabled { display: none; }
+  /* 主操作:反白白胶囊(风格的 move) */
+  button.primary { background: var(--text); color: var(--ground); border-color: var(--text); font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #fff; }
+
+  .result { min-height: 20px; margin: 12px 0 0; color: var(--muted); }
+  .result:empty { display: none; }
+  .result.error { color: var(--negative); }
+  .muted { color: var(--faint); font-size: 12px; line-height: 18px; }
+
+  /* LCD 进度 */
+  progress { width: 100%; height: 6px; appearance: none; -webkit-appearance: none; }
+  progress::-webkit-progress-bar { background: #2c303a; border-radius: 3px; }
+  progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+  progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
+  .lcd-progress-row { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; }
+  .lcd-progress-row span { color: var(--muted); flex: none; }
+
+  /* 面板内分段(上传 / 睡眠两题共用一面板,1px 线分) */
+  .divide { border-top: 1px solid var(--rule); margin: 16px 0; }
+
+  /* ── 窄屏(平板到手机):设置行堆叠,KPI 两列,链路纵排 ───── */
+  @media (max-width: 859px) {
+    .setting { grid-template-columns: 1fr; gap: 12px; }
+  }
+  @media (max-width: 719px) {
+    .topbar { padding: 0 16px; }
+    .canvas { padding: 20px 16px 48px; }
+    .facts { grid-template-columns: 1fr 1fr; }
+    .facts div:nth-child(odd) { border-left: 0; }
+    .facts div:nth-child(5) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid #2c303a; }
+    /* 链路纵排:三节点横排换行,Hz 顶排居中,连线隐藏 */
+    .chain {
+      grid-template-columns: 1fr 1fr 1fr; grid-template-rows: auto auto;
+      gap: 10px 4px;
+    }
+    .chain .link { display: none; }
+    .chain .link.hot { display: block; grid-column: 1 / -1; grid-row: 1; }
+    .chain .link.hot i { display: none; }
+    .chain .link .hz { line-height: 32px; }
+    .node:nth-of-type(1) { grid-column: 1; grid-row: 2; }
+    .node:nth-of-type(2) { grid-column: 2; grid-row: 2; }
+    .node:nth-of-type(3) { grid-column: 3; grid-row: 2; }
+    .row { gap: 10px 12px; }
+  }
 </style>
 </head>
 <body>
-<h1>lfd-station 面板 <small>Apex 4 本地控制台</small></h1>
 
-<section>
-  <h2>手柄状态</h2>
-  <div class="state waiting" id="state">等待守护进程…</div>
-  <dl class="status">
-    <dt>在位</dt><dd id="device">—</dd>
-    <dt>连接</dt><dd id="connection">—</dd>
-    <dt>电量</dt><dd id="battery">—</dd>
-    <dt>固件</dt><dd id="firmware">—</dd>
-    <dt>报文率</dt><dd id="relay-hz">—</dd>
-    <dt>IMU 流</dt><dd id="imu">—</dd>
-  </dl>
-  <p class="muted" id="mode-reason" hidden></p>
-  <button id="mode-switch-back" hidden>切回 DInput</button>
-  <p class="result" id="mode-result" hidden></p>
-  <p class="muted">每 2 秒自动刷新;命令走守护进程,中继不被打断。</p>
-</section>
+<header class="topbar">
+  <div class="bar-inner">
+    <div class="brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7 5h10a5 5 0 0 1 5 5v3a4 4 0 0 1-7 2.5L13.5 14h-3L9 15.5A4 4 0 0 1 2 13v-3a5 5 0 0 1 5-5Z"/>
+        <circle cx="8" cy="10.5" r="1.2" fill="currentColor" stroke="none"/>
+        <circle cx="16" cy="10.5" r="1.2" fill="currentColor" stroke="none"/>
+      </svg>
+      <b>lfd-station</b><span>Apex 4 本地控制台</span>
+    </div>
+  </div>
+</header>
 
-<section>
-  <h2>灯效控制</h2>
-  <div class="row">
-    <label>预设
-      <select id="led-preset">
-        <option value="on">on(常亮)</option>
-        <option value="breath">breath(呼吸)</option>
-        <option value="gradient">gradient(渐变)</option>
-        <option value="rainbow">rainbow(彩虹)</option>
-        <option value="off">off(熄灭)</option>
-        <option value="default">default(默认)</option>
-      </select>
-    </label>
-    <label>颜色 1 <input type="color" id="led-color-1" value="#ff0033"></label>
-    <label>颜色 2 <input type="color" id="led-color-2" value="#3300ff"></label>
-  </div>
-  <div class="row">
-    <label>速度 <input type="range" id="led-speed" min="0" max="100" value="50">
-      <span id="led-speed-value">50</span></label>
-    <label>亮度 <input type="range" id="led-brightness" min="0" max="100" value="50">
-      <span id="led-brightness-value">50</span></label>
-    <button id="led-apply">应用灯效</button>
-  </div>
-  <p class="result" id="led-result"></p>
-</section>
+<main class="canvas">
 
-<section>
-  <h2>震动测试</h2>
-  <div class="row">
-    <label>左强度 <input type="range" id="rumble-left" min="0" max="255" value="180">
-      <span id="rumble-left-value">180</span></label>
-    <label>右强度 <input type="range" id="rumble-right" min="0" max="255" value="180">
-      <span id="rumble-right-value">180</span></label>
-    <label>时长(ms) <input type="number" id="rumble-duration" min="0" max="10000" value="500" step="50"></label>
-    <button id="rumble-btn">测试震动</button>
+  <div class="title-row">
+    <h1>Apex 4 控制台</h1>
+    <p class="subtitle">手柄状态、灯效、屏幕与震动:命令经守护进程下发,中继不被打断。</p>
   </div>
-  <p class="result" id="rumble-result"></p>
-</section>
 
-<section>
-  <h2>屏幕壁纸/动画(LCD)</h2>
-  <div class="row">
-    <label>图像文件 <input type="file" id="lcd-file" accept="image/png,image/gif,image/jpeg,image/bmp,image/webp"></label>
-    <button id="lcd-start">上传到屏幕</button>
-    <button id="lcd-cancel" disabled>取消上传</button>
-  </div>
-  <div class="row">
-    <progress id="lcd-progress" max="1" value="0"></progress>
-    <span id="lcd-progress-text">—</span>
-  </div>
-  <p class="result" id="lcd-status"></p>
-  <p class="muted">PNG/静态图 = 单帧壁纸;GIF(≤35 帧)= 循环动画,帧率按 GIF 延时。
-  上传期间手柄暂时离线(游戏输入暂停),每帧约 4.5 秒;失败会自动切回
-  DInput 可直接重试,提示需要拔插时重新插拔一次手柄即可(无需断电)。</p>
-</section>
+  <section class="card" aria-label="手柄状态">
+    <h2>手柄状态 <span class="state waiting" id="state">等待守护进程…</span></h2>
 
-<section>
-  <h2>屏幕设置</h2>
-  <div class="row">
-    <label>睡眠时间(分钟) <input type="number" id="sleep-minutes" min="0" max="255" value="15"></label>
-    <button id="sleep-set">设置睡眠</button>
-  </div>
-  <p class="result" id="sleep-result"></p>
-  <p class="muted">手柄整体休眠时间,屏幕随之熄灭。同一命令在文档里兼称"手柄睡眠/
-  屏幕睡眠",按同一设置处理——与 lfd-stationctl sleep 等价(见
-  docs/verified.md U6 的实机裁决项)。</p>
-</section>
+    <div class="chain" aria-label="中继链路">
+      <div class="node">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 5h10a5 5 0 0 1 5 5v3a4 4 0 0 1-7 2.5L13.5 14h-3L9 15.5A4 4 0 0 1 2 13v-3a5 5 0 0 1 5-5Z"/>
+        </svg>
+        <em>物理手柄<br>Apex 4</em>
+      </div>
+      <div class="link hot">
+        <span class="hz num" id="relay-hz">0 Hz</span>
+        <i aria-hidden="true"></i>
+      </div>
+      <div class="node">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2 20.5 7v10L12 22 3.5 17V7L12 2Z"/>
+          <circle cx="12" cy="12" r="2.6"/>
+        </svg>
+        <em>lfd-stationd<br>守护进程</em>
+      </div>
+      <div class="link" aria-hidden="true"><i></i></div>
+      <div class="node">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 8h16a3 3 0 0 1 3 3v2.5a3.5 3.5 0 0 1-6.3 2.1L15.5 14h-7L7.3 15.6A3.5 3.5 0 0 1 1 13.5V11a3 3 0 0 1 3-3Z"/>
+          <path d="M6 11h3M7.5 9.5v3" stroke-linecap="round"/>
+          <circle cx="16.5" cy="10.8" r="1" fill="currentColor" stroke="none"/>
+          <circle cx="18.7" cy="12.4" r="1" fill="currentColor" stroke="none"/>
+        </svg>
+        <em>虚拟 DualSense Edge<br>游戏看到的手柄</em>
+      </div>
+    </div>
+
+    <dl class="facts">
+      <div><dt>在位</dt><dd class="num" id="device">—</dd></div>
+      <div><dt>连接</dt><dd id="connection">—</dd></div>
+      <div><dt>电量</dt><dd class="num" id="battery">—</dd></div>
+      <div><dt>固件</dt><dd class="num" id="firmware">—</dd></div>
+      <div><dt>IMU 流</dt><dd id="imu">—</dd></div>
+    </dl>
+
+    <p class="muted" id="mode-reason" hidden></p>
+    <button id="mode-switch-back" class="primary" hidden>切回 DInput</button>
+    <p class="result" id="mode-result" hidden></p>
+  </section>
+
+  <section class="setting" aria-label="灯效控制">
+    <div class="label">
+      <h2>灯效</h2>
+      <p>预设与双色调速调亮,立即经守护进程下发到手柄环灯。</p>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <label>预设
+          <select id="led-preset">
+            <option value="on">on(常亮)</option>
+            <option value="breath">breath(呼吸)</option>
+            <option value="gradient">gradient(渐变)</option>
+            <option value="rainbow">rainbow(彩虹)</option>
+            <option value="off">off(熄灭)</option>
+            <option value="default">default(默认)</option>
+          </select>
+        </label>
+        <label>颜色 1 <input type="color" id="led-color-1" value="#ff0033"></label>
+        <label>颜色 2 <input type="color" id="led-color-2" value="#3300ff"></label>
+      </div>
+      <div class="row">
+        <label>速度 <input type="range" id="led-speed" min="0" max="100" value="50">
+          <span id="led-speed-value" class="num">50</span></label>
+        <label>亮度 <input type="range" id="led-brightness" min="0" max="100" value="50">
+          <span id="led-brightness-value" class="num">50</span></label>
+        <button id="led-apply" class="primary">应用灯效</button>
+      </div>
+      <p class="result" id="led-result"></p>
+    </div>
+  </section>
+
+  <section class="setting" aria-label="屏幕壁纸与睡眠">
+    <div class="label">
+      <h2>屏幕与睡眠</h2>
+      <p>PNG = 单帧壁纸;GIF(≤35 帧)= 循环动画。上传期间手柄暂时离线
+      (游戏输入暂停),每帧约 4.5 秒;失败自动切回 DInput 可直接重试,
+      提示拔插时重新插拔一次即可(无需断电)。睡眠为手柄整体休眠,
+      屏幕随之熄灭。</p>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <label>图像文件 <input type="file" id="lcd-file" accept="image/png,image/gif,image/jpeg,image/bmp,image/webp"></label>
+        <button id="lcd-start" class="primary">上传到屏幕</button>
+        <button id="lcd-cancel" disabled>取消上传</button>
+      </div>
+      <div class="lcd-progress-row">
+        <progress id="lcd-progress" max="1" value="0"></progress>
+        <span id="lcd-progress-text" class="num">—</span>
+      </div>
+      <p class="result" id="lcd-status"></p>
+      <div class="divide" role="presentation"></div>
+      <div class="row">
+        <label>睡眠时间(分钟) <input type="number" id="sleep-minutes" min="0" max="255" value="15"></label>
+        <button id="sleep-set">设置睡眠</button>
+      </div>
+      <p class="result" id="sleep-result"></p>
+      <p class="muted">与 lfd-stationctl sleep 同一设置(docs/verified.md U6)。</p>
+    </div>
+  </section>
+
+  <section class="setting" aria-label="震动测试">
+    <div class="label">
+      <h2>震动测试</h2>
+      <p>左右马达各自强度,按设定时长试震一下。</p>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <label>左强度 <input type="range" id="rumble-left" min="0" max="255" value="180">
+          <span id="rumble-left-value" class="num">180</span></label>
+        <label>右强度 <input type="range" id="rumble-right" min="0" max="255" value="180">
+          <span id="rumble-right-value" class="num">180</span></label>
+        <label>时长(ms) <input type="number" id="rumble-duration" min="0" max="10000" value="500" step="50"></label>
+        <button id="rumble-btn" class="primary">测试震动</button>
+      </div>
+      <p class="result" id="rumble-result"></p>
+    </div>
+  </section>
+
+</main>
 
 <script>
 "use strict";
