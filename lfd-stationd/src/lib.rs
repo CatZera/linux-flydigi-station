@@ -13,6 +13,7 @@ pub mod json;
 pub mod lcd_upload;
 pub mod led;
 pub mod lifecycle;
+pub mod mode;
 pub mod monitor;
 pub mod rate;
 pub mod relay;

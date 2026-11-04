@@ -630,7 +630,7 @@ fn lcd_upload_reads_converts_and_launches_exactly_once() {
 #[test]
 fn lcd_upload_rejects_undecodable_files_with_a_friendly_error() {
     let launcher = Arc::new(FakeLauncher::new());
-    let (w, launcher) = lcd_world(Arc::clone(&launcher));
+    let (w, launcher) = lcd_world(launcher);
     let _script = w.plug([]);
     let path =
         std::env::temp_dir().join(format!("lfd-stationd-lcd-ipc-bad-{}", std::process::id()));
@@ -644,4 +644,364 @@ fn lcd_upload_rejects_undecodable_files_with_a_friendly_error() {
     }
     assert!(launcher.launched_frames().is_empty());
     let _ = std::fs::remove_file(path);
+}
+
+// ---------------------------------------------------------------------------
+// mode 命令族(工单 03 W3):三态查询 + "为什么不在位"原因 + 一键切回。
+// mode 机器(detect_mode/run_mode_dinput)自 CLI 下沉到 lfd_stationd::mode,
+// CLI 测试继续经 re-export 覆盖;这里的假 usbfs 断言派发面与 A5 17 金样本。
+// ---------------------------------------------------------------------------
+
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+
+use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
+
+/// 假 usbfs 总线:两个 VID:PID 的在位状态可脚本,open/detach/claim 调用
+/// 序与 OUT 帧全记录(mode 命令的接缝假件,同 CLI tests/mode.rs 纪律)。
+struct ModeBus {
+    log: Arc<ModeBusLog>,
+    dinput: AtomicBool,
+    xinput: AtomicBool,
+}
+
+/// 总线与句柄共享的调用记录。
+#[derive(Default)]
+struct ModeBusLog {
+    calls: Mutex<Vec<&'static str>>,
+    writes: Mutex<Vec<Vec<u8>>>,
+}
+
+impl ModeBusLog {
+    fn record(&self, call: &'static str) {
+        self.calls.lock().unwrap().push(call);
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn writes(&self) -> Vec<Vec<u8>> {
+        self.writes.lock().unwrap().clone()
+    }
+}
+
+impl ModeBus {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            log: Arc::new(ModeBusLog::default()),
+            dinput: AtomicBool::new(false),
+            xinput: AtomicBool::new(false),
+        })
+    }
+
+    fn set_present(&self, dinput: bool, xinput: bool) {
+        self.dinput.store(dinput, AtomicOrdering::Relaxed);
+        self.xinput.store(xinput, AtomicOrdering::Relaxed);
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.log.calls()
+    }
+}
+
+/// 假总线上打开的句柄:detach/claim/write 记回共享日志。
+struct ModeBusHandle {
+    log: Arc<ModeBusLog>,
+}
+
+impl UsbDevice for ModeBusHandle {
+    fn detach_kernel_driver(&mut self) -> io::Result<()> {
+        self.log.record("detach");
+        Ok(())
+    }
+    fn claim_interface(&mut self) -> io::Result<()> {
+        self.log.record("claim");
+        Ok(())
+    }
+    fn write_urb(&mut self, data: &[u8]) -> io::Result<()> {
+        self.log.record("write");
+        self.log.writes.lock().unwrap().push(data.to_vec());
+        Ok(())
+    }
+    fn read_urb(&mut self, _timeout: Duration) -> io::Result<Vec<u8>> {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "假总线:模式切换不等应答",
+        ))
+    }
+}
+
+impl UsbFs for ModeBus {
+    fn present(&self, vid: u16, pid: u16) -> bool {
+        if (vid, pid) == (DINPUT_VID, DINPUT_PID) {
+            self.dinput.load(AtomicOrdering::Relaxed)
+        } else {
+            self.xinput.load(AtomicOrdering::Relaxed)
+        }
+    }
+
+    fn open(&self, vid: u16, pid: u16) -> io::Result<Box<dyn UsbDevice>> {
+        if (vid, pid) == (XINPUT_VID, XINPUT_PID) && self.xinput.load(AtomicOrdering::Relaxed) {
+            self.log.record("open");
+            return Ok(Box::new(ModeBusHandle {
+                log: Arc::clone(&self.log),
+            }));
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "假总线:该 VID:PID 不在位",
+        ))
+    }
+}
+
+/// mode 命令的世界:假 usbfs 总线 + 可脚本 lcd 快照的假启动器。
+fn mode_world(bus: Arc<ModeBus>, snapshot: Option<UploadSnapshot>) -> World {
+    let launcher = Arc::new(FakeLauncher::new());
+    if let Some(snapshot) = snapshot {
+        *launcher.serve.lock().unwrap() = Some(snapshot);
+    }
+    let clock = FakeClock::default();
+    let core = StatusCore::new(Box::new(clock.clone()));
+    let ipc = DaemonIpc::with_parts(
+        Arc::clone(&core),
+        Arc::new(lfd_stationd::ipc::DeviceSlot::new()),
+        Arc::clone(&launcher) as Arc<dyn UploadLauncher>,
+        bus as Arc<dyn UsbFs>,
+    );
+    World { core, clock, ipc }
+}
+
+/// 上传进行中的快照(mode 查询的"别打断上传"分支)。
+fn uploading_snapshot() -> UploadSnapshot {
+    UploadSnapshot {
+        phase: UploadPhase::Uploading,
+        frame: 1,
+        frames_total: 1,
+        packet: 3,
+        packets_total: 985,
+        step: "data",
+        error: None,
+    }
+}
+
+/// needs_replug 终态快照(mode 查询的"上传中断需重置"分支)。
+fn needs_replug_snapshot() -> UploadSnapshot {
+    UploadSnapshot {
+        phase: UploadPhase::NeedsReplug,
+        frame: 1,
+        frames_total: 1,
+        packet: 0,
+        packets_total: 985,
+        step: "data",
+        error: Some("上传已完成,但手柄未切回 DInput 模式".to_string()),
+    }
+}
+
+/// 解析金样本:mode 查询无 target;target=dinput 切回;target=xinput 人话
+/// 拒绝并指路 CLI;其它 target 人话拒绝。
+#[test]
+fn mode_requests_parse_with_query_default_and_dinput_target() {
+    assert_eq!(
+        Request::parse(r#"{"type":"mode"}"#).unwrap(),
+        Request::ModeQuery
+    );
+    assert_eq!(
+        Request::parse(r#"{"type":"mode","target":"dinput"}"#).unwrap(),
+        Request::ModeDinput
+    );
+    let err = Request::parse(r#"{"type":"mode","target":"xinput"}"#).unwrap_err();
+    assert!(
+        err.contains("lfd-stationctl mode xinput"),
+        "切走是 CLI 场景,错误要指路 CLI:{err}"
+    );
+    assert!(
+        Request::parse(r#"{"type":"mode","target":"disco"}"#)
+            .unwrap_err()
+            .contains("dinput")
+    );
+}
+
+/// 查询:DInput 在位 → mode=dinput/reason=present,不给切回(金样本)。
+#[test]
+fn mode_query_reports_dinput_present() {
+    let bus = ModeBus::new();
+    bus.set_present(true, false);
+    let w = mode_world(Arc::clone(&bus), None);
+
+    assert_eq!(
+        ok_data(w.ipc.handle(Request::ModeQuery)).dump(),
+        "{\"mode\":\"dinput\",\"reason\":\"present\",\"hint\":\"手柄在 DInput 模式(04b4:2412,本套件全功能形态)\",\"can_switch_back\":false}"
+    );
+    assert!(bus.calls().is_empty(), "查询不得碰 usbfs 设备半边");
+}
+
+/// 查询:XInput 在位、无上传 → reason=xinput_mode + can_switch_back=true
+/// (面板"一键切回"按钮的数据源)。
+#[test]
+fn mode_query_reports_xinput_mode_with_switch_back_available() {
+    let bus = ModeBus::new();
+    bus.set_present(false, true);
+    let w = mode_world(Arc::clone(&bus), None);
+
+    let data = ok_data(w.ipc.handle(Request::ModeQuery));
+    assert!(
+        data.dump().contains("\"mode\":\"xinput\""),
+        "{}",
+        data.dump()
+    );
+    assert!(
+        data.dump().contains("\"reason\":\"xinput_mode\""),
+        "{}",
+        data.dump()
+    );
+    assert!(
+        data.dump().contains("\"can_switch_back\":true"),
+        "{}",
+        data.dump()
+    );
+    assert!(
+        data.dump().contains("XInput"),
+        "hint 要点名模式与后果:{}",
+        data.dump()
+    );
+}
+
+/// 查询:上传进行中(XInput 在位)→ reason=uploading,不给切回(上传线程
+/// 占着 XInput 通道,面板不得显示按钮)。
+#[test]
+fn mode_query_reports_uploading_while_lcd_active() {
+    let bus = ModeBus::new();
+    bus.set_present(false, true);
+    let w = mode_world(Arc::clone(&bus), Some(uploading_snapshot()));
+
+    let data = ok_data(w.ipc.handle(Request::ModeQuery));
+    assert!(
+        data.dump().contains("\"reason\":\"uploading\"")
+            && data.dump().contains("\"can_switch_back\":false"),
+        "{}",
+        data.dump()
+    );
+    assert!(
+        data.dump().contains("上传"),
+        "hint 要说明上传进行中、手柄暂时离线:{}",
+        data.dump()
+    );
+}
+
+/// 查询:lcd_status 终态 needs_replug(XInput 仍在位)→ reason=needs_replug,
+/// 不给切回(daemon 的 A5 17 退回已失败过,提示拔插)。
+#[test]
+fn mode_query_reports_needs_replug_from_lcd_terminal_state() {
+    let bus = ModeBus::new();
+    bus.set_present(false, true);
+    let w = mode_world(Arc::clone(&bus), Some(needs_replug_snapshot()));
+
+    let data = ok_data(w.ipc.handle(Request::ModeQuery));
+    assert!(
+        data.dump().contains("\"reason\":\"needs_replug\"")
+            && data.dump().contains("\"can_switch_back\":false"),
+        "{}",
+        data.dump()
+    );
+    assert!(
+        data.dump().contains("拔插"),
+        "needs_replug 的 hint 要提示拔插:{}",
+        data.dump()
+    );
+}
+
+/// 查询:两种 VID:PID 都不在、无上传 → mode=absent(真不在位)。
+#[test]
+fn mode_query_reports_absent_when_nothing_on_the_bus() {
+    let bus = ModeBus::new();
+    let w = mode_world(Arc::clone(&bus), None);
+
+    let data = ok_data(w.ipc.handle(Request::ModeQuery));
+    assert!(
+        data.dump().contains("\"mode\":\"absent\"")
+            && data.dump().contains("\"reason\":\"absent\""),
+        "{}",
+        data.dump()
+    );
+}
+
+/// 切回:XInput 在位 → usbfs 调用序 open → detach → claim → write,唯一
+/// 一帧 A5 17 零填充 15 字节(协议金样本,crc=BC;与 CLI 等价的下沉机器)。
+#[test]
+fn mode_dinput_sends_the_a5_17_frame_golden_via_the_sunken_machine() {
+    let bus = ModeBus::new();
+    bus.set_present(false, true);
+    let w = mode_world(Arc::clone(&bus), None);
+
+    let data = ok_data(w.ipc.handle(Request::ModeDinput));
+
+    let log = &bus.log;
+    assert_eq!(
+        log.calls(),
+        ["open", "detach", "claim", "write"],
+        "usbfs 调用序:open → detach xpad → claim interface 0 → 写一帧"
+    );
+    assert_eq!(
+        log.writes(),
+        [vec![
+            0xA5, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 零填充 args
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, //
+            0xBC, // crc = sum(bytes[0..13]) & 0xFF
+        ]],
+        "出帧必须是 A5 17 零填充 15 字节(协议金样本)"
+    );
+    assert!(
+        data.dump().contains("已发送切换") && data.dump().contains("自动接管"),
+        "应答与 CLI 等价(已发送 + 守护进程自动接管):{}",
+        data.dump()
+    );
+}
+
+/// 切回:已是 DInput → 幂等 Ok 提示,不碰 usbfs。
+#[test]
+fn mode_dinput_is_a_noop_when_already_dinput() {
+    let bus = ModeBus::new();
+    bus.set_present(true, false);
+    let w = mode_world(Arc::clone(&bus), None);
+
+    let data = ok_data(w.ipc.handle(Request::ModeDinput));
+    assert!(
+        data.dump().contains("已是 DInput") && data.dump().contains("无需切换"),
+        "{}",
+        data.dump()
+    );
+    assert!(bus.log.calls().is_empty());
+}
+
+/// 切回:不在位 → 人话错误,不碰 usbfs。
+#[test]
+fn mode_dinput_errors_in_plain_language_when_pad_absent() {
+    let bus = ModeBus::new();
+    let w = mode_world(Arc::clone(&bus), None);
+
+    match w.ipc.handle(Request::ModeDinput) {
+        Response::Err(message) => {
+            assert!(
+                message.contains("不在位") && message.contains("USB"),
+                "{message}"
+            )
+        }
+        Response::Ok(_) => panic!("不在位必须报错"),
+    }
+    assert!(bus.log.calls().is_empty());
+}
+
+/// 切回:上传进行中 → 人话拒绝,不碰 usbfs(XInput 通道被上传线程占用,
+/// 此时切回会与上传线程抢设备)。
+#[test]
+fn mode_dinput_is_rejected_while_an_lcd_upload_is_active() {
+    let bus = ModeBus::new();
+    bus.set_present(false, true);
+    let w = mode_world(Arc::clone(&bus), Some(uploading_snapshot()));
+
+    match w.ipc.handle(Request::ModeDinput) {
+        Response::Err(message) => assert!(message.contains("上传"), "{message}"),
+        Response::Ok(_) => panic!("上传进行中必须拒绝切回"),
+    }
+    assert!(bus.log.calls().is_empty(), "拒绝分支不得碰 usbfs");
 }
