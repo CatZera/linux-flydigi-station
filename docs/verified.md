@@ -52,6 +52,7 @@
 | C9 | `05 50 02` 查随机 id 应答形状(payload `[80,2,hi,lo,cfg]` 在 r[3..]) | save 执行时的 id 查询观测(日志/抓包) | — | — | 待验证 | [`05 50 02` 行](#cmd-table) |
 | C10 | 恢复出厂(基线回写)后再 dump 与基线一致(k2 无设备端恢复出厂命令) | `lfd-stationctl config restore --factory <基线>` → `dump` → `cmp` | — | — | 待验证 | [工单 12](#sec-12) |
 | C11 | **spec 内部矛盾裁决**:用户故事 19 要求"LED 断电重启保持",但 spec 对 flash 保存(`05 50 03`)只挂在 config blob 上——实现取保守口径(led 写不落 flash,需 `config save --yes` 才持久)。裁决:led 写后**不** save 断电重启看灯效:保持 → 故事 19 原生成立、C8"不保存即丢"对 LED 不成立(需改口径与文案);丢失 → 保守口径正确,故事 19 需经 save 满足 | `lfd-stationctl led breath #00ffff` 后不 save,手柄关机再开机(或拔线重插)看灯效 | 有线 | 6.8.3.6 | ✅ 已验证(前半):led 写后不 save,手柄关机再开机灯效回退——出厂状态=不亮(本机槽 0),"不保存即丢"成立;save 后保持待 C8 后半 | [工单 10](#sec-10) |
+| W1 | 面板首测:灯效/震动经 socket 免停服控制;状态卡如实反映在位;LCD 上传(权限根因已修+绷带)卡 packet 0 待修 | 面板浏览器操作 + socket 轮询 | 有线 | 6.8.3.6 | ◐ 部分验证:灯效/震动✓、socket 架构✓;LCD 上传失败两回(EACCES→已修,packet 0 挂起→待 W2);上传中断后 pad 停留上传模式,A5 17 无效,需 pad 关机重启恢复 | [面板首测工单](#master) |
 | <a id="acc5"></a>L1 | 睡眠→唤醒后中继自动恢复:陀螺仪/背键/震动继续工作 | `systemctl suspend`;唤醒后 evtest/游戏 | — | — | 待验证 | [工单 07](#sec-07) |
 | L2 | USB 拔插 ≥5 次:每次自动恢复、无人工干预、`ls /dev/hidraw*` 与 evdev 无残留失效虚拟设备 | 拔插循环 | — | — | 待验证 | [工单 07](#sec-07) |
 | L3 | 手柄开关机 ≥5 次:每次自动恢复、无残留 | 开关机循环 | 有线 | 6.8.3.6 | ◐ 部分验证:1 次开关机循环——00:23:00 会话 EIO 干净拆台、00:23:06 自动重接重建;≥5 次循环待做(另注意:旧虚拟 input 节点残留,Steam 重启后消失) | [工单 07](#sec-07) |
@@ -420,3 +421,5 @@ dinput 前置分支与 usbfs `A5 17` 出帧(open→detach xpad→claim 0→
   pad 插到其他机器/主机时的模式归属由用户手动控制,无自动回退。
 - godlike 前面板 usb 8-2 口枚举 error -71(该口的问题,与本仓无关;
   实机验证换口)。
+
+- 2026-11-04 面板首测:socket 免停服改灯实战通过(中继 497Hz 不受扰);LCD 上传两败:①EACCES(udev 未覆盖 XInput usb 节点,已加 72-lfd-stationd-xinput.rules 绷带并生效)②packet 0 挂起(待修,W2);恢复路径:pad 停留上传模式时 A5 17 无效,pad 关机重启+switch 脚本恢复。by lfd-station 会话
