@@ -52,6 +52,9 @@
     <dt>报文率</dt><dd id="relay-hz">—</dd>
     <dt>IMU 流</dt><dd id="imu">—</dd>
   </dl>
+  <p class="muted" id="mode-reason" hidden></p>
+  <button id="mode-switch-back" hidden>切回 DInput</button>
+  <p class="result" id="mode-result" hidden></p>
   <p class="muted">每 2 秒自动刷新;命令走守护进程,中继不被打断。</p>
 </section>
 
@@ -141,6 +144,7 @@ function renderStatus(payload) {
     // daemon 不在或应答坏:显示人话,等下一轮轮询,不报错刷屏
     const message = payload && payload.error ? payload.error : "等待守护进程…";
     renderState(message.includes("等待守护进程") ? message : "等待守护进程:" + message, true);
+    hideModeExtras();
     return;
   }
   const data = payload.data || {};
@@ -148,9 +152,12 @@ function renderStatus(payload) {
     renderState("等待设备(插上后自动恢复)", true);
     $("device").textContent = "不在位";
     for (const id of ["connection", "battery", "firmware"]) $(id).textContent = "—";
+    // "为什么不在位"(工单 03 W3):mode 查询补原因(XInput/上传中断/真不在)
+    pollModeReason();
     return;
   }
   renderState("手柄在线", false);
+  hideModeExtras();
   $("device").textContent = "在位";
   $("connection").textContent = wording(data.connection, { 0: "底座", 1: "有线" });
   $("battery").textContent = batteryWording(data.battery_level, data.battery_charging);
@@ -158,6 +165,65 @@ function renderStatus(payload) {
   $("relay-hz").textContent = (data.relay_hz || 0) + " Hz";
   $("imu").textContent = data.imu_streaming ? "推流中" : "停";
 }
+
+// "为什么不在位"(工单 03 W3)----------------------------------------------
+
+function hideModeExtras() {
+  $("mode-reason").hidden = true;
+  $("mode-switch-back").hidden = true;
+}
+
+async function pollModeReason() {
+  try {
+    const response = await fetch("/api/mode");
+    renderModeReason(await response.json());
+  } catch {
+    renderModeReason(null);
+  }
+}
+
+function renderModeReason(payload) {
+  const reason = $("mode-reason");
+  const button = $("mode-switch-back");
+  if (payload === null || payload.ok !== true) {
+    // 查不到原因(daemon 不在等):安静隐藏,等下一轮
+    reason.hidden = true;
+    button.hidden = true;
+    return;
+  }
+  const data = payload.data || {};
+  reason.hidden = false;
+  reason.textContent = data.hint || "";
+  // 一键切回只在 XInput 模式且无上传时给(上传中/需拔插都不给)
+  button.hidden = data.can_switch_back !== true;
+}
+
+// 一键切回 DInput:进行中禁用,结果人话展示;切回后手柄重枚举,
+// 状态卡下一轮轮询自动变"手柄在线"
+$("mode-switch-back").addEventListener("click", async () => {
+  const button = $("mode-switch-back");
+  const result = $("mode-result");
+  button.disabled = true;
+  result.hidden = false;
+  result.classList.remove("error");
+  result.textContent = "正在切回 DInput…";
+  try {
+    const response = await fetch("/api/mode/dinput", { method: "POST" });
+    const payload = await response.json();
+    if (payload.ok === true) {
+      result.textContent = payload.data && payload.data.message
+        ? payload.data.message : "已发送切换命令";
+    } else {
+      result.classList.add("error");
+      result.textContent = payload.error || "切回失败";
+    }
+  } catch (err) {
+    result.classList.add("error");
+    result.textContent = "请求失败:" + err;
+  }
+  button.disabled = false;
+  pollStatus();
+});
 
 function wording(value, table) {
   if (value === null || value === undefined) return "—";

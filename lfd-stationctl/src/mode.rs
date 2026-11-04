@@ -11,40 +11,23 @@
 //! 模式切换**不是屏幕上传**:不涉 `05 A5 D0` 砖路形态(那是 DInput 版
 //! 屏幕 start,会锁固件;见 lcd_upload 模块文档),无砖路风险。
 //!
+//! 工单 03 W3:探测与切回机器(`PadMode`/`detect_mode`/`ModeWait`/
+//! `run_mode_dinput`)下沉到 `lfd_stationd::mode`(daemon 的 socket
+//! `mode` 命令族与 CLI 共用同一实现),这里按原路径再导出——既有
+//! 调用方与测试不迁移。
+//!
 //! 测试接缝:探测走 `UsbFs` 假件(tests/mode.rs);**测试绝不向真设备
 //! 发模式切换帧**。
 
 use std::io;
-use std::thread;
-use std::time::Duration;
 
 use lfd_station_protocol::command::{CMD_SWITCH_MODE, encode_command_frame};
-use lfd_station_protocol::xinput_screen::{CMD_SWITCH_TO_DINPUT, encode_xinput_command};
 use lfd_stationd::transport::CommandTransport;
-use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, UsbFs, XINPUT_PID, XINPUT_VID};
+use lfd_stationd::usbfs::UsbFs;
 
-/// 手柄当前的 USB 模式(sysfs VID:PID 探测的三种结果)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PadMode {
-    /// DInput(04b4:2412):本套件全功能形态。
-    DInput,
-    /// XInput(045e:028e):通用 Xbox 360 手柄。
-    XInput,
-    /// 两种 VID:PID 都不在总线:手柄未插或已拔出。
-    Absent,
-}
-
-/// 枚举 sysfs 总线(`bus/usb/devices` 的 idVendor/idProduct)探测当前模式:
-/// `04b4:2412` = DInput、`045e:028e` = XInput,都没有 = 不在位。
-pub fn detect_mode(usb: &dyn UsbFs) -> PadMode {
-    if usb.present(DINPUT_VID, DINPUT_PID) {
-        PadMode::DInput
-    } else if usb.present(XINPUT_VID, XINPUT_PID) {
-        PadMode::XInput
-    } else {
-        PadMode::Absent
-    }
-}
+// 下沉的机器本体(daemon socket 的 mode 命令族共用);CLI 既有 import
+// 路径(lfd_stationctl::mode::*)原样可用
+pub use lfd_stationd::mode::{ModeWait, PadMode, detect_mode, run_mode_dinput};
 
 /// `mode` 无参:当前模式一句话(人话语义 + 下一步提示)。
 pub fn run_mode_show(usb: &dyn UsbFs) -> String {
@@ -94,94 +77,6 @@ pub fn run_mode_xinput(transport: &mut dyn CommandTransport) -> io::Result<Strin
         "已发送切换命令(05 ED):手柄将重新枚举为 Xbox 360 手柄(通用手柄模式,他机即插即用)。\n本机切回:lfd-stationctl mode dinput(在其他机器上使用时,切回需插到装有本套件的机器)"
             .to_string(),
     )
-}
-
-/// `--wait <秒>` 换算的回归轮询参数(测试注入小轮数 + 零间隔,全确定性)。
-#[derive(Debug, Clone)]
-pub struct ModeWait {
-    /// 等 DInput(04b4:2412)回归的轮询次数。
-    pub polls: u32,
-    /// 两次轮询之间的睡眠时长。
-    pub poll_interval: Duration,
-}
-
-impl ModeWait {
-    /// 按秒数换算生产档参数(200 ms 一拍;至少一轮)。
-    pub fn from_seconds(seconds: u64) -> Self {
-        Self {
-            polls: u64::max(seconds * 1000 / 200, 1) as u32,
-            poll_interval: Duration::from_millis(200),
-        }
-    }
-}
-
-/// `mode dinput`:对 `045e:028e` 经 usbfs 发一帧 `A5 17` 切回 DInput。
-///
-/// 路径与 LCD 上传收尾同源(实机验证过的 `switch-to-dinput.py`):
-/// open → detach xpad → claim interface 0 → 写 15 字节 `A5 17` 帧 →
-/// 句柄即弃(release + close)。**发完即返回**,不阻塞等重枚举——
-/// 守护进程监督者会在 04b4:2412 出现时自动接管;`wait` 给定时最多
-/// 轮询等回归并如实汇报结果。
-///
-/// 前置分支:已是 DInput = 幂等提示;不在位 = 人话错误(都不发帧)。
-pub fn run_mode_dinput(usb: &dyn UsbFs, wait: Option<ModeWait>) -> io::Result<String> {
-    match detect_mode(usb) {
-        PadMode::DInput => return Ok("手柄已是 DInput 模式(本套件全功能),无需切换".to_string()),
-        PadMode::Absent => {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "手柄不在位:未发现 XInput(045e:028e)也未发现 DInput(04b4:2412),请检查 USB 连接",
-            ));
-        }
-        PadMode::XInput => {}
-    }
-
-    let mut device = usb
-        .open(XINPUT_VID, XINPUT_PID)
-        .map_err(|err| io::Error::other(format!("打开 045e:028e 失败(手柄可能已拔出):{err}")))?;
-    device.detach_kernel_driver().map_err(|err| {
-        io::Error::other(format!(
-            "detach 内核驱动 xpad 失败(需要 root/udev 权限):{err}"
-        ))
-    })?;
-    device.claim_interface().map_err(|err| {
-        io::Error::other(format!("声明 interface 0 失败(可能被其他程序占用):{err}"))
-    })?;
-
-    let frame = encode_xinput_command(CMD_SWITCH_TO_DINPUT, &[]);
-    device.write_urb(&frame).map_err(|err| {
-        io::Error::other(format!("发送切换命令 A5 17 失败(手柄可能已拔出):{err}"))
-    })?;
-    drop(device); // release + close(设备重枚举中,失败无声)
-
-    let base = "已发送切换命令(A5 17):手柄将重枚举为本套件全功能形态(DInput 04b4:2412),守护进程会自动接管。";
-    let Some(wait) = wait else {
-        return Ok(base.to_string());
-    };
-    if poll_dinput_back(usb, &wait) {
-        Ok(format!("{base}\n已确认手柄回归 DInput(04b4:2412)。"))
-    } else {
-        Ok(format!(
-            "{base}\n{} 秒内未见 04b4:2412 回归:重枚举可能仍在进行,lfd-stationd 会在手柄出现时自动接管。",
-            wait_seconds(&wait)
-        ))
-    }
-}
-
-/// 每轮先探测后睡眠,`polls` 轮内等 DInput 回归。
-fn poll_dinput_back(usb: &dyn UsbFs, wait: &ModeWait) -> bool {
-    for _ in 0..wait.polls {
-        if usb.present(DINPUT_VID, DINPUT_PID) {
-            return true;
-        }
-        thread::sleep(wait.poll_interval);
-    }
-    usb.present(DINPUT_VID, DINPUT_PID)
-}
-
-/// 等待总秒数(提示文案用,按轮数 × 间隔折算)。
-fn wait_seconds(wait: &ModeWait) -> u64 {
-    (wait.polls as u64 * wait.poll_interval.as_millis() as u64) / 1000
 }
 
 /// `mode dinput` 的参数解析:`[]` = 不等待,`--wait <秒>` = 等回归,

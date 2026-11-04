@@ -220,6 +220,47 @@ async fn lcd_cancel_posts_the_cancel_request_verbatim() {
     );
 }
 
+/// 金样本:mode 查询应答(XInput 在位、可一键切回;工单 03 W3 状态卡
+/// device_present=false 时的数据源)。
+const MODE_XINPUT: &str = r#"{"ok":true,"data":{"mode":"xinput","reason":"xinput_mode","hint":"手柄在 XInput 模式(045e:028e,通用 Xbox 手柄,本套件功能不可用):可切回 DInput 恢复全功能","can_switch_back":true}}"#;
+
+/// mode 查询(工单 03 W3):GET 转发标准 mode 请求,应答原样透传。
+#[tokio::test]
+async fn mode_get_proxies_the_query_verbatim() {
+    let fake = FakeSocket::up(MODE_XINPUT);
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app, get("/api/mode")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::from_str::<Value>(MODE_XINPUT).unwrap());
+    assert_eq!(
+        fake.sent(),
+        vec![r#"{"type":"mode"}"#.to_string()],
+        "面板只发标准 mode 请求,不改写协议"
+    );
+}
+
+/// 一键切回(工单 03 W3):POST 无请求体,转发标准 mode dinput 请求,
+/// 应答原样透传(与 lcd_cancel 同款)。
+#[tokio::test]
+async fn mode_dinput_posts_the_switch_request_verbatim() {
+    let fake = FakeSocket::up(
+        r#"{"ok":true,"data":{"message":"已发送切换命令(A5 17):手柄将重枚举为本套件全功能形态(DInput 04b4:2412),守护进程会自动接管。"}}"#,
+    );
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app, post_bytes("/api/mode/dinput", b"")).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], serde_json::json!(true), "{body}");
+    assert_eq!(
+        fake.sent(),
+        vec![r#"{"type":"mode","target":"dinput"}"#.to_string()],
+        "面板只发标准 mode dinput 请求"
+    );
+}
+
 #[tokio::test]
 async fn command_errors_from_the_daemon_are_forwarded_as_is() {
     // 手柄不在位:daemon 回 ok:false 人话;面板 200 原样转给页面显示"等待设备"

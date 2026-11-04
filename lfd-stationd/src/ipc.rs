@@ -73,6 +73,12 @@ pub enum Request {
     /// 请求取消进行中的 LCD 上传(工单 03 W2:卡死可取消;上传线程在
     /// 应答等待的检查点中止并走既有退回/needs_replug 语义)。
     LcdCancel,
+    /// 查询 USB 模式三态与"为什么不在位"的原因(工单 03 W3:面板状态卡
+    /// 在 device_present=false 时的数据源)。
+    ModeQuery,
+    /// 切回 DInput(工单 03 W3 一键切回:XInput 在位时经 usbfs 发
+    /// `A5 17`;机器与 CLI `mode dinput` 共用,见 `lfd_stationd::mode`)。
+    ModeDinput,
 }
 
 impl Request {
@@ -94,6 +100,17 @@ impl Request {
             }),
             "lcd_status" => Ok(Request::LcdStatus),
             "lcd_cancel" => Ok(Request::LcdCancel),
+            "mode" => match value.get("target").and_then(Json::as_str) {
+                None => Ok(Request::ModeQuery),
+                Some("dinput") => Ok(Request::ModeDinput),
+                // 切走是 CLI 场景:daemon 常驻手柄旁,面板只需要查询与切回
+                Some("xinput") => Err("mode xinput 不走守护进程:守护进程常驻手柄旁、不提供切走;\
+                     要变成任何机器都认识的 Xbox 手柄,请用 lfd-stationctl mode xinput"
+                    .to_string()),
+                Some(other) => Err(format!(
+                    "mode 的 target 只认 dinput(切回)或省略(查询),实际 {other:?}"
+                )),
+            },
             "lcd_upload" => Ok(Request::LcdUpload {
                 path: field_str(&value, "lcd_upload", "path")?,
             }),
@@ -130,7 +147,7 @@ impl Request {
             }),
             other => Err(format!(
                 "未知请求类型 {other:?}\
-                 (可选 status/led/rumble/info/sleep_set/lcd_upload/lcd_status/lcd_cancel)"
+                 (可选 status/led/rumble/info/sleep_set/lcd_upload/lcd_status/lcd_cancel/mode)"
             )),
         }
     }
@@ -343,7 +360,7 @@ use crate::rumble::run_rumble;
 use crate::shared_device::{DEFAULT_REPLY_TIMEOUT, SharedVendor};
 use crate::status::StatusCore;
 use crate::transport::CommandTransport;
-use crate::usbfs::SysfsUsbFs;
+use crate::usbfs::{SysfsUsbFs, UsbFs};
 
 /// 当前中继会话句柄的登记处:监督者接入时登记、拆台时取走;命令路径
 /// 从这里拿共享句柄执行(拔插竞态下拿到的是残留 Arc——事务自然报错,
@@ -395,24 +412,28 @@ pub struct DaemonIpc {
     core: Arc<StatusCore>,
     devices: Arc<DeviceSlot>,
     uploads: Arc<dyn UploadLauncher>,
+    /// USB 总线视图(mode 命令族的探测与切回;测试注入假件)。
+    usb: Arc<dyn UsbFs>,
 }
 
 impl DaemonIpc {
     pub fn new(core: Arc<StatusCore>) -> Self {
-        Self {
+        Self::with_parts(
             core,
-            devices: Arc::new(DeviceSlot::new()),
-            uploads: default_upload_launcher(),
-        }
+            Arc::new(DeviceSlot::new()),
+            default_upload_launcher(),
+            Arc::new(SysfsUsbFs::new()),
+        )
     }
 
     /// 按共享登记处构造(main 接线:监督者与命令路径取同一个登记处)。
     pub fn with_devices(core: Arc<StatusCore>, devices: Arc<DeviceSlot>) -> Self {
-        Self {
+        Self::with_parts(
             core,
             devices,
-            uploads: default_upload_launcher(),
-        }
+            default_upload_launcher(),
+            Arc::new(SysfsUsbFs::new()),
+        )
     }
 
     /// 按注入的上传启动器构造(测试用假件;真实实现后台线程跑
@@ -422,10 +443,22 @@ impl DaemonIpc {
         devices: Arc<DeviceSlot>,
         uploads: Arc<dyn UploadLauncher>,
     ) -> Self {
+        Self::with_parts(core, devices, uploads, Arc::new(SysfsUsbFs::new()))
+    }
+
+    /// 全注入构造(mode 命令族的 usbfs 假件从这里进;其余构造器都
+    /// 收敛到这里)。
+    pub fn with_parts(
+        core: Arc<StatusCore>,
+        devices: Arc<DeviceSlot>,
+        uploads: Arc<dyn UploadLauncher>,
+        usb: Arc<dyn UsbFs>,
+    ) -> Self {
         Self {
             core,
             devices,
             uploads,
+            usb,
         }
     }
 
@@ -519,6 +552,27 @@ impl IpcHandler for DaemonIpc {
                 )),
                 Err(message) => Response::Err(message),
             },
+            Request::ModeQuery => Response::Ok(crate::mode::mode_report(
+                &*self.usb,
+                &self.uploads.snapshot(),
+            )),
+            Request::ModeDinput => {
+                // 上传占着 XInput 通道时不得切回(会与上传线程抢设备);
+                // 检查先于机器的 USB 探测,不碰总线
+                if self.uploads.snapshot().phase.is_active() {
+                    return Response::Err(
+                        "LCD 上传进行中:XInput 通道被上传占用,结束后再切回;\
+                         用 lcd_status 查询进度"
+                            .to_string(),
+                    );
+                }
+                // 机器与 CLI mode dinput 共用(发完即返回,不阻塞 socket
+                // 线程;04b4:2412 回归由监督者自动接管,面板轮询可见)
+                match crate::mode::run_mode_dinput(&*self.usb, None) {
+                    Ok(text) => Response::Ok(message_json(text)),
+                    Err(err) => Response::Err(err.to_string()),
+                }
+            }
             Request::LcdUpload { path } => {
                 // 忙检查在设备/文件检查之前:正在进行的上传本身就占着
                 // XInput 通道,新请求最先知道的事实是"忙着"
