@@ -70,6 +70,9 @@ pub enum Request {
     },
     /// 查询 LCD 上传进度(帧 x/N、包 y/985 与终态错误)。
     LcdStatus,
+    /// 请求取消进行中的 LCD 上传(工单 03 W2:卡死可取消;上传线程在
+    /// 应答等待的检查点中止并走既有退回/needs_replug 语义)。
+    LcdCancel,
 }
 
 impl Request {
@@ -90,6 +93,7 @@ impl Request {
                 minutes: field_u8(&value, "sleep_set", "minutes")?,
             }),
             "lcd_status" => Ok(Request::LcdStatus),
+            "lcd_cancel" => Ok(Request::LcdCancel),
             "lcd_upload" => Ok(Request::LcdUpload {
                 path: field_str(&value, "lcd_upload", "path")?,
             }),
@@ -125,7 +129,8 @@ impl Request {
                 },
             }),
             other => Err(format!(
-                "未知请求类型 {other:?}(可选 status/led/rumble/info/sleep_set/lcd_upload/lcd_status)"
+                "未知请求类型 {other:?}\
+                 (可选 status/led/rumble/info/sleep_set/lcd_upload/lcd_status/lcd_cancel)"
             )),
         }
     }
@@ -506,6 +511,14 @@ impl IpcHandler for DaemonIpc {
                 }
             }
             Request::LcdStatus => Response::Ok(self.uploads.snapshot().to_json()),
+            Request::LcdCancel => match self.uploads.cancel() {
+                Ok(()) => Response::Ok(message_json(
+                    "已请求取消:上传将中止并自动切回 DInput,\
+                     用 lcd_status 轮询终态(退不回时按提示拔插)"
+                        .to_string(),
+                )),
+                Err(message) => Response::Err(message),
+            },
             Request::LcdUpload { path } => {
                 // 忙检查在设备/文件检查之前:正在进行的上传本身就占着
                 // XInput 通道,新请求最先知道的事实是"忙着"

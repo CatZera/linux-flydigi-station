@@ -17,3 +17,4 @@
 ## Comments
 
 - 2026-11-04 W1:规则并入 assets/72-lfd-stationd.rules + 金样本测试(分支 ticket/m4web-03-w1-udev-xinput,测试 474 个通过);实机绷带可删除
+- 2026-11-04 W2 加固:超时上抛/逐包进度/lcd_cancel/ep1 dump 已 landed(分支 ticket/m4web-03-w2-lcd-upload,测试 474→483);根因待实机 LFD_LCD_DUMP_EP1 抓取后第二轮。代码侧佐证:write_and_wait 旧实现按报文逐条跳过无关帧、单次 read 期限只覆盖一次读——>50s 无超时无报错 ⇒ ep1 必有数据流且 parse_screen_reply 从未命中,嫌疑③"pad 完全静默不推流"基本排除(静默会在 2s 触发 read_urb 超时报错);是"应答没来"(①)还是"应答在但偏移不符"(②)待 dump 判定

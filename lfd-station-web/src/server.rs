@@ -55,6 +55,7 @@ pub fn router(socket: Arc<dyn DaemonSocket>) -> Router {
         .route("/", get(index))
         .route("/api/status", get(api_status))
         .route("/api/lcd_status", get(api_lcd_status))
+        .route("/api/lcd_cancel", post(api_lcd_cancel))
         .route("/api/led", post(api_command_led))
         .route("/api/rumble", post(api_command_rumble))
         .route("/api/sleep", post(api_command_sleep))
@@ -92,6 +93,18 @@ async fn api_lcd_status(State(state): State<PanelState>) -> (StatusCode, Json<Va
     let socket = state.socket;
     let (code, body) = tokio::task::spawn_blocking(move || {
         proxy(&*socket, r#"{"type":"lcd_status"}"#.to_string())
+    })
+    .await
+    .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+/// 请求取消进行中的 LCD 上传(面板首测工单 03 W2):无请求体,转发
+/// 标准 lcd_cancel 请求,应答原样透传。
+async fn api_lcd_cancel(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) = tokio::task::spawn_blocking(move || {
+        proxy(&*socket, r#"{"type":"lcd_cancel"}"#.to_string())
     })
     .await
     .expect("代理线程不 panic");

@@ -26,9 +26,10 @@
 //! `lcd_status` 拉取(简单可靠,无需事件订阅)。
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lfd_station_protocol::command::{CMD_SWITCH_MODE, encode_command_frame};
 use lfd_station_protocol::xinput_screen::{
@@ -55,7 +56,9 @@ pub struct UploadConfig {
     pub xinput_wait_polls: u32,
     /// `A5 17` 后等 `04b4:2412` 回归的轮询次数。
     pub dinput_wait_polls: u32,
-    /// 单包应答等待期限(传给 `read_urb`)。
+    /// 单条命令的应答**总**期限(写出起计,重发重置):期间跳过无关
+    /// 输入报文继续等,到期上抛人话错误(工单 03 W2:修复 ep1 输入流
+    /// 淹没应答时的无限等待)。
     pub reply_timeout: Duration,
     /// 同一包连续 ret=1 重发的上限(超过判设备异常,防固件死循环)。
     pub resend_limit: u32,
@@ -127,6 +130,10 @@ pub struct UploadSnapshot {
     pub packet: u32,
     /// 每帧数据包数(985;0 = idle)。
     pub packets_total: u32,
+    /// 帧内当前正在等待应答的步骤(工单 03 W2:卡住时连同帧/包如实
+    /// 上报)——`start`/`data`/`end`/`end_all`;帧循环外为 `idle`。
+    /// 终态保留最后一步(失败即卡住的那步)。
+    pub step: &'static str,
     /// 终态错误(人话;Done/Idle 为 `None`)。
     pub error: Option<String>,
 }
@@ -140,15 +147,18 @@ impl Default for UploadSnapshot {
             frames_total: 0,
             packet: 0,
             packets_total: 0,
+            step: "idle",
             error: None,
         }
     }
 }
 
-/// 进度宿主:上传线程写,socket 读(lcd_status)。
+/// 进度宿主:上传线程写,socket 读(lcd_status);取消旗标由 socket 线程
+/// 置位、上传线程在应答等待循环里逐条报文检查(工单 03 W2 的 lcd_cancel)。
 #[derive(Default)]
 pub struct UploadCell {
     state: Mutex<UploadSnapshot>,
+    cancel: AtomicBool,
 }
 
 impl UploadCell {
@@ -164,6 +174,17 @@ impl UploadCell {
             .clone()
     }
 
+    /// 请求取消进行中的上传(幂等):置位后上传线程在下一个检查点中止
+    /// 并走既有退回;无上传在跑时置位无害(旗标随下次 begin 清零)。
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// 取消旗标是否置位(上传线程的检查点读)。
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
     fn update(&self, mutate: impl FnOnce(&mut UploadSnapshot)) {
         let mut state = self
             .state
@@ -172,8 +193,9 @@ impl UploadCell {
         mutate(&mut state);
     }
 
-    /// 上传开始(进入 Switching)。
+    /// 上传开始(进入 Switching):进度归零、清掉上次上传残留的取消旗标。
     fn begin(&self, frames_total: u32) {
+        self.cancel.store(false, Ordering::Relaxed);
         self.update(|s| {
             *s = UploadSnapshot {
                 phase: UploadPhase::Switching,
@@ -181,18 +203,25 @@ impl UploadCell {
                 frames_total,
                 packet: 0,
                 packets_total: PACKETS_PER_FRAME,
+                step: "idle",
                 error: None,
             };
         });
     }
 
-    /// 进入帧循环的第 `frame` 帧。
+    /// 进入帧循环的第 `frame` 帧(接下来等该帧的 start 应答)。
     fn frame_started(&self, frame: u32) {
         self.update(|s| {
             s.phase = UploadPhase::Uploading;
             s.frame = frame;
             s.packet = 0;
+            s.step = "start";
         });
+    }
+
+    /// 帧内等待的步骤推进(data/end/end_all;工单 03 W2 的逐包如实上报)。
+    fn step(&self, step: &'static str) {
+        self.update(|s| s.step = step);
     }
 
     /// 第 `packet` 包已送达。
@@ -220,6 +249,74 @@ pub struct LcdUploadError {
     pub message: String,
     /// true = 退回失败,设备留在 XInput 模式,请拔插后重试。
     pub needs_replug: bool,
+}
+
+/// ep1 原始报文的 hex dump 诊断开关(工单 03 W2):环境变量
+/// `LFD_LCD_DUMP_EP1=<N>` 开启,把一次上传从 ep1 读到的**前 N 条**报文
+/// 逐条格式化后交调用方打日志(stderr),供实机对照 §2 框架
+/// (64B 输入报文,r[14]=5A r[15]=A5 才是 screen 应答)。
+///
+/// 默认(未设/非法值)额度为 0:[`Ep1Dump::record`] 一次整数比较即返
+/// 回,无格式化开销。
+#[derive(Debug)]
+pub struct Ep1Dump {
+    remaining: usize,
+    seq: usize,
+}
+
+impl Ep1Dump {
+    /// 生产构造:读环境变量 `LFD_LCD_DUMP_EP1`(解析见
+    /// [`parse_ep1_dump_budget`])。
+    pub fn from_env() -> Self {
+        Self::with_budget(parse_ep1_dump_budget(
+            std::env::var("LFD_LCD_DUMP_EP1").ok().as_deref(),
+        ))
+    }
+
+    /// 注入额度(测试与显式构造用;0 = 关闭)。
+    pub fn with_budget(budget: usize) -> Self {
+        Self {
+            remaining: budget,
+            seq: 0,
+        }
+    }
+
+    /// 记一条 ep1 报文:额度内返回格式化行(序号、长度、小写 hex;
+    /// `r[14..16]` 命中 5A A5 时行尾追加 `<5a a5>` 标注),额度用尽
+    /// 返回 `None`。
+    pub fn record(&mut self, data: &[u8]) -> Option<String> {
+        if self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        let line = format_ep1_line(self.seq, data);
+        self.seq += 1;
+        Some(line)
+    }
+}
+
+/// 解析 `LFD_LCD_DUMP_EP1` 的取值:合法非负整数原样返回,缺省、非法、
+/// 负数一律 0(关闭)。
+pub fn parse_ep1_dump_budget(value: Option<&str>) -> usize {
+    value
+        .and_then(|raw| raw.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
+/// 一条 dump 行:`[lcd-ep1 #<序号> <长度>B] <hex…>`(小写、空格分隔),
+/// 报文 `r[14..16]` 为 5A A5 时行尾追加 `<5a a5>`(screen 应答标签)。
+fn format_ep1_line(seq: usize, data: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut line = format!("[lcd-ep1 #{seq} {}B]", data.len());
+    for byte in data {
+        line.push(' ');
+        line.push(HEX[(byte >> 4) as usize] as char);
+        line.push(HEX[(byte & 0x0F) as usize] as char);
+    }
+    if data.len() >= 16 && data[14] == 0x5A && data[15] == 0xA5 {
+        line.push_str(" <5a a5>");
+    }
+    line
 }
 
 /// 跑一次完整上传(阻塞;daemon 侧在后台线程里调用,进度写 `progress`)。
@@ -288,8 +385,9 @@ pub fn run_upload(
         }
     };
 
-    // 4) 逐帧上传
-    if let Err(err) = upload_frames(&mut *device, anim, config, progress) {
+    // 4) 逐帧上传(ep1 诊断开关按环境变量一次性开局,贯穿整个上传)
+    let mut ep1_dump = Ep1Dump::from_env();
+    if let Err(err) = upload_frames(&mut *device, anim, config, progress, &mut ep1_dump) {
         let message = format!("屏幕上传失败:{err}");
         return Err(recover_after_failure(
             Some(device),
@@ -360,12 +458,14 @@ fn takeover(usb: &dyn UsbFs) -> io::Result<Box<dyn UsbDevice>> {
     Ok(device)
 }
 
-/// 逐帧上传 + EndAll。进度按帧/包写 `progress`。
+/// 逐帧上传 + EndAll。进度按帧/包写 `progress`;ep1 读到的报文经
+/// `ep1_dump` 记录(诊断开关,默认零开销)。
 fn upload_frames(
     device: &mut dyn UsbDevice,
     anim: &Animation,
     config: &UploadConfig,
     progress: &UploadCell,
+    ep1_dump: &mut Ep1Dump,
 ) -> Result<(), String> {
     let total = anim.frames.len() as u8;
     for (index, frame) in anim.frames.iter().enumerate() {
@@ -378,11 +478,14 @@ fn upload_frames(
             &start,
             SCREEN_CMD_START,
             config,
+            progress,
+            ep1_dump,
             &format!("第 {num}/{total} 帧 start"),
         )?;
 
         let mut offset = 0usize;
         let mut packet = 0u32;
+        progress.step("data");
         while offset < frame.len() {
             let end = (offset + DATA_CHUNK_LEN).min(frame.len());
             let data = encode_screen_data(offset as u16, &frame[offset..end]);
@@ -392,6 +495,8 @@ fn upload_frames(
                 &data,
                 SCREEN_CMD_DATA,
                 config,
+                progress,
+                ep1_dump,
                 &format!("数据包 {packet}/{PACKETS_PER_FRAME}(offset {offset})"),
             )?;
             progress.packet_done(packet);
@@ -399,38 +504,85 @@ fn upload_frames(
         }
 
         let end_frame = encode_screen_end(num, FRAME_LEN as u16);
+        progress.step("end");
         write_and_wait(
             device,
             &end_frame,
             SCREEN_CMD_END,
             config,
+            progress,
+            ep1_dump,
             &format!("第 {num}/{total} 帧 end"),
         )?;
     }
 
     // EndAll:固件以 **D2** 应答(§6 quirk)——按 SCREEN_CMD_END 对齐等
     let end_all = encode_screen_end_all(total);
-    write_and_wait(device, &end_all, SCREEN_CMD_END, config, "EndAll")
+    progress.step("end_all");
+    write_and_wait(
+        device,
+        &end_all,
+        SCREEN_CMD_END,
+        config,
+        progress,
+        ep1_dump,
+        "EndAll",
+    )
 }
 
 /// 发一帧、按 `expect` 等应答;ret=1 重发同一帧(≤ resend_limit 次)。
-/// 迟到的旧应答(cmd 不符)与普通输入报文跳过,静默到期限报人话。
+///
+/// 等待有**总期限**(写出起 `reply_timeout`,每次重发重置):期间读到
+/// 的无关报文(普通输入报文、迟到的旧应答)跳过继续等,但绝不超过
+/// 期限——2026-11-04 实机首测曾挂在 packet 0 超 50 s,根因正是 ep1
+/// 持续推输入报文而 start 应答不至,逐次 read 都成功返回数据、单次
+/// read 的期限永远不触发(工单 03 W2)。到点上抛人话错误,点名步骤
+/// 并指路 ep1 抓取开关。等待循环逐条报文检查取消旗标(`progress`),
+/// 置位即中止上抛(错误由调用方走既有退回路径)。
 fn write_and_wait(
     device: &mut dyn UsbDevice,
     frame: &[u8],
     expect: u8,
     config: &UploadConfig,
+    progress: &UploadCell,
+    ep1_dump: &mut Ep1Dump,
     what: &str,
 ) -> Result<(), String> {
     let mut resends = 0u32;
     loop {
+        if progress.cancel_requested() {
+            return Err(format!("{what}:已按用户请求取消"));
+        }
         device
             .write_urb(frame)
             .map_err(|err| format!("{what} 写失败:{err}"))?;
+        let deadline = Instant::now() + config.reply_timeout;
         loop {
-            let report = device
-                .read_urb(config.reply_timeout)
-                .map_err(|err| format!("{what} 无应答({err})"))?;
+            if progress.cancel_requested() {
+                return Err(format!("{what}:已按用户请求取消"));
+            }
+            // 总期限每圈核对:ep1 一直有数据(输入流)时单次 read 永不
+            // 超时,期限只能在这里收敛
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "{what} 无应答:在 {} ms 内未等到(设备可能在推输入流\
+                     但应答缺失;可设 LFD_LCD_DUMP_EP1=64 抓取 ep1 报文对照)",
+                    config.reply_timeout.as_millis()
+                ));
+            }
+            let report = match device.read_urb(remaining) {
+                Ok(report) => report,
+                Err(err) if err.kind() == io::ErrorKind::TimedOut => {
+                    // 假件零延迟报超时:退一拍让总期限推进,防忙转
+                    thread::sleep(remaining.min(Duration::from_millis(1)));
+                    continue;
+                }
+                Err(err) => return Err(format!("{what} 无应答({err})")),
+            };
+            if let Some(line) = ep1_dump.record(&report) {
+                eprintln!("{line}");
+            }
             let Some(reply) = parse_screen_reply(&report) else {
                 continue; // 普通输入报文:跳过
             };
@@ -442,7 +594,7 @@ fn write_and_wait(
                 if resends > config.resend_limit {
                     return Err(format!("{what}:设备连续 {resends} 次要求重发,判异常中止"));
                 }
-                break; // 重发同一帧
+                break; // 重发同一帧(期限随重写重置)
             }
             return Ok(());
         }
@@ -531,6 +683,7 @@ impl UploadSnapshot {
             ("frames_total", Json::Num(self.frames_total as f64)),
             ("packet", Json::Num(self.packet as f64)),
             ("packets_total", Json::Num(self.packets_total as f64)),
+            ("step", Json::str(self.step)),
             (
                 "error",
                 match &self.error {
@@ -547,6 +700,11 @@ impl UploadSnapshot {
 pub trait UploadLauncher: Send + Sync {
     /// 启动一次上传;已在进行中、前置校验失败返回人话 `Err`。
     fn launch(&self, shared: Arc<SharedVendor>, animation: Animation) -> Result<(), String>;
+
+    /// 请求取消进行中的上传(工单 03 W2 的 `lcd_cancel`):置旗标后
+    /// 异步生效,上传线程在应答等待的检查点中止并走既有退回/复位
+    /// 语义;无进行中上传返回人话 `Err`。
+    fn cancel(&self) -> Result<(), String>;
 
     /// 当前进度(lcd_status 的负载来源)。
     fn snapshot(&self) -> UploadSnapshot;
@@ -592,6 +750,14 @@ impl UploadLauncher for ThreadedUploadLauncher {
                 let _ = run_upload(send_switch, &*usb, &animation, &config, &cell);
             });
         spawned.map_err(|err| format!("上传线程无法启动:{err}"))?;
+        Ok(())
+    }
+
+    fn cancel(&self) -> Result<(), String> {
+        if !self.cell.snapshot().phase.is_active() {
+            return Err("当前没有进行中的 LCD 上传".to_string());
+        }
+        self.cell.request_cancel();
         Ok(())
     }
 

@@ -67,7 +67,8 @@ fn one_frame_animation() -> Animation {
 /// 假固件:记录全部 OUT 帧、按 §6 语义生成应答;故障注入旋钮:
 /// `resend_once_offset`/`resend_forever_offset`(数据包 offset:先吃一次
 /// ret=1 / 永远 ret=1)、`dead_from_write`/`silent_from_write`(第 k 次
-/// 写起失联)。
+/// 写起失联)、`chatter`(ep1 持续推无关输入报文、应答永不出现——
+/// 2026-11-04 实机首测 packet 0 挂起的形态,工单 03 W2)。
 struct Firmware {
     writes: Mutex<Vec<Vec<u8>>>,
     pending: Mutex<VecDeque<Vec<u8>>>,
@@ -78,6 +79,7 @@ struct Firmware {
     resend_forever_offset: AtomicU16,
     dead_from_write: AtomicU32, // 0 = 不注入;k = 第 k 次写起报设备消失
     silent_from_write: AtomicU32,
+    chatter: AtomicBool, // true = read 只回 64B 全零输入报文(r[14..16] 无标签)
     switch_back_seen: AtomicBool,
 }
 
@@ -93,6 +95,7 @@ impl Firmware {
             resend_forever_offset: AtomicU16::new(u16::MAX),
             dead_from_write: AtomicU32::new(0),
             silent_from_write: AtomicU32::new(0),
+            chatter: AtomicBool::new(false),
             switch_back_seen: AtomicBool::new(false),
         })
     }
@@ -170,6 +173,10 @@ impl Firmware {
                 io::ErrorKind::TimedOut,
                 "假固件:静默(不应答)",
             ));
+        }
+        if self.chatter.load(Ordering::Relaxed) {
+            // 无关输入报文:64B 全零(r[14..16] 无 5A A5 标签,parse 不认)
+            return Ok(vec![0u8; 64]);
         }
         self.pending
             .lock()
@@ -273,22 +280,27 @@ fn config() -> UploadConfig {
 }
 
 fn run(anim: &Animation) -> Outcome {
-    run_with(anim, &config(), |_, _, _| {})
+    run_with(anim, &config(), |_, _, _, _| {})
 }
 
-/// 带假件定制旋钮跑一次上传(firmware、bus、transport 在建好后、
-/// 运行前交给闭包注入故障)。
+/// 带假件定制旋钮跑一次上传(firmware、bus、transport、进度宿主在
+/// 建好后、运行前交给闭包注入故障/取消)。
 fn run_with(
     anim: &Animation,
     config: &UploadConfig,
-    tune: impl FnOnce(Arc<Firmware>, Arc<FakeBus>, &mut FakeTransport),
+    tune: impl FnOnce(Arc<Firmware>, Arc<FakeBus>, &mut FakeTransport, &Arc<UploadCell>),
 ) -> Outcome {
     let firmware = Firmware::new();
     let bus = FakeBus::with(Arc::clone(&firmware));
     let mut dinput = FakeTransport::new();
-    tune(Arc::clone(&firmware), Arc::clone(&bus), &mut dinput);
-
     let progress = UploadCell::new();
+    tune(
+        Arc::clone(&firmware),
+        Arc::clone(&bus),
+        &mut dinput,
+        &progress,
+    );
+
     let result = run_upload(|frame| dinput.send(frame), &*bus, anim, config, &progress);
     Outcome {
         result,
@@ -443,23 +455,23 @@ fn one_frame_upload_runs_the_full_documented_sequence() {
 #[test]
 fn dinput_screen_start_is_never_constructed_on_any_tested_path() {
     let happy = run(&one_frame_animation());
-    let resend = run_with(&one_frame_animation(), &config(), |fw, _, _| {
+    let resend = run_with(&one_frame_animation(), &config(), |fw, _, _, _| {
         fw.resend_once_offset.store(26 * 7, Ordering::Relaxed);
     });
     let mut low_limit = config();
     low_limit.resend_limit = 3;
-    let endless = run_with(&one_frame_animation(), &low_limit, |fw, _, _| {
+    let endless = run_with(&one_frame_animation(), &low_limit, |fw, _, _, _| {
         fw.resend_forever_offset.store(26 * 100, Ordering::Relaxed);
     });
-    let silent = run_with(&one_frame_animation(), &config(), |fw, _, _| {
+    let silent = run_with(&one_frame_animation(), &config(), |fw, _, _, _| {
         fw.silent_from_write.store(5, Ordering::Relaxed);
     });
-    let dead = run_with(&one_frame_animation(), &config(), |fw, _, _| {
+    let dead = run_with(&one_frame_animation(), &config(), |fw, _, _, _| {
         fw.dead_from_write.store(900, Ordering::Relaxed);
     });
     let mut no_return = config();
     no_return.resend_limit = 3;
-    let switchback_fail = run_with(&one_frame_animation(), &no_return, |_fw, bus, _| {
+    let switchback_fail = run_with(&one_frame_animation(), &no_return, |_fw, bus, _, _| {
         bus.dinput_returns.store(false, Ordering::Relaxed);
     });
     assert_brick_ban_on_all_paths(&[
@@ -480,7 +492,7 @@ fn dinput_screen_start_is_never_constructed_on_any_tested_path() {
 /// (同一 offset 写两次、字节逐位一致),随后按 ok 继续,总数 989+1。
 #[test]
 fn ret1_reply_resends_the_identical_packet_then_proceeds() {
-    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t| {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t, _| {
         fw.resend_once_offset.store(26 * 7, Ordering::Relaxed);
     });
     let usb = outcome.usb_frames;
@@ -516,7 +528,7 @@ fn ret1_reply_resends_the_identical_packet_then_proceeds() {
 fn endless_resend_requests_abort_with_a_friendly_error() {
     let mut cfg = config();
     cfg.resend_limit = 3;
-    let outcome = run_with(&one_frame_animation(), &cfg, |fw, _bus, _t| {
+    let outcome = run_with(&one_frame_animation(), &cfg, |fw, _bus, _t, _| {
         fw.resend_forever_offset.store(26 * 100, Ordering::Relaxed);
     });
 
@@ -545,7 +557,7 @@ fn endless_resend_requests_abort_with_a_friendly_error() {
 /// 不需要拔插。
 #[test]
 fn silent_device_mid_upload_recovers_back_to_dinput() {
-    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t| {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t, _| {
         fw.silent_from_write.store(5, Ordering::Relaxed); // start+3 包之后
     });
 
@@ -580,7 +592,7 @@ fn silent_device_mid_upload_recovers_back_to_dinput() {
 /// NeedsReplug,文案明说"拔插",且说明重新插拔即可恢复(非断电救砖)。
 #[test]
 fn dead_device_mid_upload_reports_needs_replug() {
-    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t| {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t, _| {
         fw.dead_from_write.store(900, Ordering::Relaxed);
     });
 
@@ -598,7 +610,7 @@ fn dead_device_mid_upload_reports_needs_replug() {
 /// 内容已上传,状态 = NeedsReplug,文案明说"上传已完成/已保存"。
 #[test]
 fn switchback_failure_after_endall_keeps_needs_replug_with_saved_hint() {
-    let outcome = run_with(&one_frame_animation(), &config(), |fw, bus, _t| {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, bus, _t, _| {
         let _ = fw;
         bus.dinput_returns.store(false, Ordering::Relaxed);
     });
@@ -624,7 +636,7 @@ fn switchback_failure_after_endall_keeps_needs_replug_with_saved_hint() {
 /// 不需要拔插。此时 DInput 会话还在,无需退回。
 #[test]
 fn xinput_never_enumerating_times_out_with_a_friendly_error() {
-    let outcome = run_with(&one_frame_animation(), &config(), |_fw, bus, _t| {
+    let outcome = run_with(&one_frame_animation(), &config(), |_fw, bus, _t, _| {
         bus.xinput_present_from_call
             .store(u32::MAX, Ordering::Relaxed); // 永不出现
     });
@@ -682,6 +694,198 @@ fn empty_animation_is_rejected_before_touching_any_channel() {
     assert!(outcome.result.is_err(), "256 帧必须拒绝");
     assert!(outcome.dinput_frames.is_empty());
     assert!(outcome.usb_frames.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// 应答总期限(工单 03 W2,2026-11-04 实机首测):packet 0 无限挂起的修复
+// ---------------------------------------------------------------------------
+
+/// 真机首测形态:ep1 持续推无关输入报文(64B、r[14..16] 无 5A A5 标签),
+/// start 应答永不出现。旧实现的内层读循环每次 read 都拿到数据,单次
+/// read 的期限永远不触发,于是无限跳过(>50s 挂在 packet 0)。修复后:
+/// 单条命令的应答等待有**总期限**,到点上抛人话错误(点名步骤、指路
+/// ep1 抓取开关)并退回,状态如实停在卡住的位置。
+#[test]
+fn start_reply_drowned_in_input_stream_times_out_with_position() {
+    let mut cfg = config();
+    cfg.reply_timeout = Duration::from_millis(30);
+    let outcome = run_with(&one_frame_animation(), &cfg, |fw, _bus, _transport, _| {
+        fw.chatter.store(true, Ordering::Relaxed);
+    });
+
+    let error = outcome.result.expect_err("应答被淹没必须按总期限失败");
+    assert!(
+        error.message.contains("start") && error.message.contains("无应答"),
+        "错误点名卡住的步骤:{message}",
+        message = error.message
+    );
+    assert!(
+        error.message.contains("LFD_LCD_DUMP_EP1"),
+        "错误指路诊断开关:{message}",
+        message = error.message
+    );
+    assert!(!error.needs_replug, "假件里 A5 17 通道在,能退回");
+
+    // 退回:最后一笔写是 A5 17
+    assert_eq!(
+        outcome.usb_frames.last().unwrap()[..2],
+        [0xA5, 0x17],
+        "失败后必须尽力切回 DInput"
+    );
+
+    // 状态如实停在卡住位置:第 1 帧、0 包送达、卡在 start 步(工单 W2
+    // "如实反映到哪一帧哪一包"——step 补齐帧内步骤这半边)
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.phase, UploadPhase::Failed);
+    assert_eq!((snapshot.frame, snapshot.packet), (1, 0));
+    assert_eq!(snapshot.step, "start", "卡住的帧内步骤要如实:{snapshot:?}");
+}
+
+// ---------------------------------------------------------------------------
+// ep1 原始抓取诊断开关(LFD_LCD_DUMP_EP1,工单 03 W2)
+// ---------------------------------------------------------------------------
+
+/// 额度内逐条格式化(小写 hex、序号、长度,screen 应答标签一眼可辨),
+/// 额度用尽不再产出——供实机对照 §2 框架(r[14]=5A r[15]=A5)。
+#[test]
+fn ep1_dump_formats_lines_and_respects_the_budget() {
+    use lfd_stationd::lcd_upload::Ep1Dump;
+
+    let mut dump = Ep1Dump::with_budget(2);
+    let screen_report = screen_reply_report(SCREEN_CMD_START, 0, 0x6404);
+    let first = dump.record(&screen_report).expect("第 1 条在额度内");
+    assert!(first.contains("#0"), "序号从 0 起:{first}");
+    assert!(first.contains("64B"), "报出长度:{first}");
+    assert!(first.contains("5a a5"), "hex 小写:{first}");
+    assert!(first.contains("<5a a5>"), "screen 应答标签标注:{first}");
+
+    let second = dump.record(&[0u8; 64]).expect("第 2 条在额度内");
+    assert!(second.contains("#1"), "序号推进:{second}");
+    assert!(!second.contains("<5a a5>"), "普通输入报文不加标注:{second}");
+
+    assert!(
+        dump.record(&screen_report).is_none(),
+        "额度尽后不再产出(默认 0 = 完全关闭)"
+    );
+}
+
+/// 环境变量解析:N 合法取 N,缺省/非法/负数一律 0(关闭)。
+#[test]
+fn ep1_dump_env_budget_parses_or_defaults_to_off() {
+    use lfd_stationd::lcd_upload::parse_ep1_dump_budget;
+
+    assert_eq!(parse_ep1_dump_budget(None), 0);
+    assert_eq!(parse_ep1_dump_budget(Some("0")), 0);
+    assert_eq!(parse_ep1_dump_budget(Some("64")), 64);
+    assert_eq!(parse_ep1_dump_budget(Some(" 8 ")), 8, "容忍首尾空白");
+    assert_eq!(parse_ep1_dump_budget(Some("abc")), 0, "非法值=关闭");
+    assert_eq!(parse_ep1_dump_budget(Some("-1")), 0, "负数=关闭");
+    assert_eq!(parse_ep1_dump_budget(Some("")), 0, "空串=关闭");
+}
+
+// ---------------------------------------------------------------------------
+// 逐包进度如实上报(工单 03 W2):step 字段补齐"帧内当前步骤"
+// ---------------------------------------------------------------------------
+
+/// 快乐路径全程走完后,step 保留最后成功的步骤(EndAll);逐包循环
+/// 期间 step 为 "data"(packet 字段逐包推进,由快乐路径金样本覆盖)。
+#[test]
+fn progress_step_tracks_the_in_frame_phase_of_the_upload() {
+    let outcome = run(&one_frame_animation());
+    outcome.result.expect("快乐路径必须成功");
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(
+        snapshot.step, "end_all",
+        "终态保留最后成功步骤:{snapshot:?}"
+    );
+
+    // 逐包推进中途的 step:让上传在第 4 包处失败(silent),终态快照
+    // 的 step 停在 data、packet 停在最后送达的 3——帧内位置 + 帧内步骤
+    // 两半都如实
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _bus, _t, _| {
+        fw.silent_from_write.store(5, Ordering::Relaxed);
+    });
+    outcome.result.expect_err("静默必须失败");
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.step, "data", "{snapshot:?}");
+    assert_eq!(snapshot.packet, 3, "packet 停在最后送达包:{snapshot:?}");
+}
+
+// ---------------------------------------------------------------------------
+// lcd_cancel(工单 03 W2):卡死可取消,安全释放/复位上传状态机
+// ---------------------------------------------------------------------------
+
+/// 上传卡在应答等待(输入流淹没,总期限 8 s 远未到)时置取消旗标:
+/// 等待循环逐条报文检查旗标,立即中止并走既有退回(尽力 A5 17 + 等
+/// DInput 回归),终态 Failed、文案点名取消;生效远快于总期限,证明
+/// 是取消打断而非超时。
+#[test]
+fn cancel_mid_wait_aborts_and_recovers_to_dinput() {
+    let mut cfg = config();
+    cfg.reply_timeout = Duration::from_secs(8);
+    let started = std::time::Instant::now();
+    let outcome = run_with(
+        &one_frame_animation(),
+        &cfg,
+        |fw, _bus, _transport, cell| {
+            fw.chatter.store(true, Ordering::Relaxed);
+            let cell = Arc::clone(cell);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(50));
+                cell.request_cancel();
+            });
+        },
+    );
+
+    let error = outcome.result.expect_err("取消必须中止上传");
+    assert!(
+        error.message.contains("取消"),
+        "文案点名取消:{message}",
+        message = error.message
+    );
+    assert!(!error.needs_replug, "A5 17 通道在,能退回");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "取消要远早于 8s 总期限生效(实际 {:?})",
+        started.elapsed()
+    );
+    assert_eq!(
+        outcome.usb_frames.last().unwrap()[..2],
+        [0xA5, 0x17],
+        "取消后必须尽力切回 DInput"
+    );
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.phase, UploadPhase::Failed);
+    assert!(
+        snapshot.error.as_deref().unwrap_or("").contains("取消"),
+        "进度错误同源:{snapshot:?}"
+    );
+    // 取消发生在 start 等待:进度如实停在第 1 帧 0 包 start 步
+    assert_eq!(
+        (snapshot.frame, snapshot.packet, snapshot.step),
+        (1, 0, "start"),
+        "{snapshot:?}"
+    );
+}
+
+/// 取消旗标属于一次上传的生命周期:begin 时清零,上次取消的残留
+/// 不得毒化下一次上传(socket 侧 lcd_cancel → 状态机复位的语义)。
+#[test]
+fn cancel_flag_is_cleared_when_a_new_upload_begins() {
+    let progress = UploadCell::new();
+    progress.request_cancel();
+    assert!(progress.cancel_requested(), "旗标置位可查询");
+
+    let bus = FakeBus::with(Firmware::new());
+    run_upload(
+        |_| Ok(()),
+        &*bus,
+        &one_frame_animation(),
+        &config(),
+        &progress,
+    )
+    .expect("残留的取消旗标不得中止新上传");
+    assert!(!progress.cancel_requested(), "begin 清旗标");
 }
 
 // ---------------------------------------------------------------------------

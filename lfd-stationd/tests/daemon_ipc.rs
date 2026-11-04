@@ -386,11 +386,13 @@ fn device_slot_hands_the_shared_handle_to_the_command_path() {
 
 use lfd_stationd::lcd_upload::{UploadLauncher, UploadPhase, UploadSnapshot};
 
-/// 假启动器:记录启动参数、可脚本化忙态/失败。
+/// 假启动器:记录启动参数、可脚本化忙态/失败;cancel 计数(工单 03
+/// W2 的 lcd_cancel 派发)。
 struct FakeLauncher {
     serve: Mutex<Option<UploadSnapshot>>,
     launched: Mutex<Vec<usize>>,
     fail_launch: Mutex<Option<String>>,
+    cancelled: std::sync::atomic::AtomicU32,
 }
 
 impl FakeLauncher {
@@ -399,11 +401,16 @@ impl FakeLauncher {
             serve: Mutex::new(None),
             launched: Mutex::new(Vec::new()),
             fail_launch: Mutex::new(None),
+            cancelled: std::sync::atomic::AtomicU32::new(0),
         }
     }
 
     fn launched_frames(&self) -> Vec<usize> {
         self.launched.lock().unwrap().clone()
+    }
+
+    fn cancel_count(&self) -> u32 {
+        self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -422,6 +429,22 @@ impl UploadLauncher for FakeLauncher {
 
     fn snapshot(&self) -> UploadSnapshot {
         self.serve.lock().unwrap().clone().unwrap_or_default()
+    }
+
+    fn cancel(&self) -> Result<(), String> {
+        let active = self
+            .serve
+            .lock()
+            .unwrap()
+            .clone()
+            .is_some_and(|snapshot| snapshot.phase.is_active());
+        if active {
+            self.cancelled
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        } else {
+            Err("当前没有进行中的 LCD 上传".to_string())
+        }
     }
 }
 
@@ -449,12 +472,56 @@ fn lcd_request_forms_parse_with_path_and_status() {
         Request::parse(r#"{"type":"lcd_status"}"#).unwrap(),
         Request::LcdStatus
     );
+    // lcd_cancel(工单 03 W2):卡死可取消
+    assert_eq!(
+        Request::parse(r#"{"type":"lcd_cancel"}"#).unwrap(),
+        Request::LcdCancel
+    );
     // lcd_upload 缺 path 报人话
     assert!(
         Request::parse(r#"{"type":"lcd_upload"}"#)
             .unwrap_err()
             .contains("path")
     );
+}
+
+/// lcd_cancel 派发:进行中 → 请求到达启动器,应答人话指路 lcd_status;
+/// 无进行中上传 → 人话报错。
+#[test]
+fn lcd_cancel_reaches_the_launcher_when_a_upload_is_active() {
+    let launcher = Arc::new(FakeLauncher::new());
+    *launcher.serve.lock().unwrap() = Some(UploadSnapshot {
+        phase: UploadPhase::Uploading,
+        frame: 1,
+        frames_total: 1,
+        packet: 3,
+        packets_total: 985,
+        step: "data",
+        error: None,
+    });
+    let (w, launcher) = lcd_world(Arc::clone(&launcher));
+
+    let data = ok_data(w.ipc.handle(Request::LcdCancel));
+
+    assert!(data.dump().contains("取消"), "{}", data.dump());
+    assert!(
+        data.dump().contains("lcd_status"),
+        "应答指路终态查询:{}",
+        data.dump()
+    );
+    assert_eq!(launcher.cancel_count(), 1, "取消必须到达启动器");
+}
+
+#[test]
+fn lcd_cancel_without_an_active_upload_gets_a_friendly_error() {
+    let launcher = Arc::new(FakeLauncher::new()); // idle 快照
+    let (w, launcher) = lcd_world(launcher);
+
+    match w.ipc.handle(Request::LcdCancel) {
+        Response::Err(message) => assert!(message.contains("没有"), "{message}"),
+        Response::Ok(_) => panic!("无进行中上传必须报错"),
+    }
+    assert_eq!(launcher.cancel_count(), 0);
 }
 
 #[test]
@@ -464,7 +531,7 @@ fn lcd_status_serves_the_idle_snapshot_golden() {
     assert_eq!(
         ok_data(w.ipc.handle(Request::LcdStatus)).dump(),
         "{\"active\":false,\"state\":\"idle\",\"frame\":0,\"frames_total\":0,\
-         \"packet\":0,\"packets_total\":0,\"error\":null}"
+         \"packet\":0,\"packets_total\":0,\"step\":\"idle\",\"error\":null}"
     );
 }
 
@@ -477,6 +544,7 @@ fn lcd_status_reports_mid_upload_progress() {
         frames_total: 35,
         packet: 100,
         packets_total: 985,
+        step: "data",
         error: None,
     });
     let (w, _launcher) = lcd_world(launcher);
@@ -484,7 +552,7 @@ fn lcd_status_reports_mid_upload_progress() {
     assert_eq!(
         dumped,
         "{\"active\":true,\"state\":\"uploading\",\"frame\":2,\"frames_total\":35,\
-         \"packet\":100,\"packets_total\":985,\"error\":null}"
+         \"packet\":100,\"packets_total\":985,\"step\":\"data\",\"error\":null}"
     );
 }
 
@@ -510,6 +578,7 @@ fn lcd_upload_rejects_while_another_upload_is_active() {
         frames_total: 35,
         packet: 1,
         packets_total: 985,
+        step: "data",
         error: None,
     });
     let (w, launcher) = lcd_world(Arc::clone(&launcher));
