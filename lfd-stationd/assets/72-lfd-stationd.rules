@@ -16,6 +16,12 @@
 # 四个接口共用同一对 VID:PID,这里对全部 hidraw 节点授权(多授无害)。
 KERNEL=="hidraw*", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="2412", TAG+="uaccess"
 
+# XInput 模式下的手柄——LCD 上传等直通命令走 /dev/bus/usb/ 设备节点而非
+# hidraw,上面的 hidraw 规则管不到 usb 子系统,缺这条则 daemon open() 报
+# EACCES(2026-11-04 实机首测)。manufacturer 匹配把授权收窄回 Flydigi:
+# 045e:028e 是通用 XInput 兼容 VID:PID,别家产品也用。
+SUBSYSTEM=="usb", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="028e", ATTRS{manufacturer}=="Flydigi", TAG+="uaccess"
+
 # /dev/uhid——创建虚拟 DualSense 本体的入口(部分发行版默认仅 root 可写)。
 KERNEL=="uhid", TAG+="uaccess"
 
