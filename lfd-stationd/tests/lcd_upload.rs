@@ -67,7 +67,8 @@ fn one_frame_animation() -> Animation {
 /// 假固件:记录全部 OUT 帧、按 §6 语义生成应答;故障注入旋钮:
 /// `resend_once_offset`/`resend_forever_offset`(数据包 offset:先吃一次
 /// ret=1 / 永远 ret=1)、`dead_from_write`/`silent_from_write`(第 k 次
-/// 写起失联)。
+/// 写起失联)、`chatter`(ep1 持续推无关输入报文、应答永不出现——
+/// 2026-11-04 实机首测 packet 0 挂起的形态,工单 03 W2)。
 struct Firmware {
     writes: Mutex<Vec<Vec<u8>>>,
     pending: Mutex<VecDeque<Vec<u8>>>,
@@ -78,6 +79,7 @@ struct Firmware {
     resend_forever_offset: AtomicU16,
     dead_from_write: AtomicU32, // 0 = 不注入;k = 第 k 次写起报设备消失
     silent_from_write: AtomicU32,
+    chatter: AtomicBool, // true = read 只回 64B 全零输入报文(r[14..16] 无标签)
     switch_back_seen: AtomicBool,
 }
 
@@ -93,6 +95,7 @@ impl Firmware {
             resend_forever_offset: AtomicU16::new(u16::MAX),
             dead_from_write: AtomicU32::new(0),
             silent_from_write: AtomicU32::new(0),
+            chatter: AtomicBool::new(false),
             switch_back_seen: AtomicBool::new(false),
         })
     }
@@ -170,6 +173,10 @@ impl Firmware {
                 io::ErrorKind::TimedOut,
                 "假固件:静默(不应答)",
             ));
+        }
+        if self.chatter.load(Ordering::Relaxed) {
+            // 无关输入报文:64B 全零(r[14..16] 无 5A A5 标签,parse 不认)
+            return Ok(vec![0u8; 64]);
         }
         self.pending
             .lock()
@@ -682,6 +689,49 @@ fn empty_animation_is_rejected_before_touching_any_channel() {
     assert!(outcome.result.is_err(), "256 帧必须拒绝");
     assert!(outcome.dinput_frames.is_empty());
     assert!(outcome.usb_frames.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// 应答总期限(工单 03 W2,2026-11-04 实机首测):packet 0 无限挂起的修复
+// ---------------------------------------------------------------------------
+
+/// 真机首测形态:ep1 持续推无关输入报文(64B、r[14..16] 无 5A A5 标签),
+/// start 应答永不出现。旧实现的内层读循环每次 read 都拿到数据,单次
+/// read 的期限永远不触发,于是无限跳过(>50s 挂在 packet 0)。修复后:
+/// 单条命令的应答等待有**总期限**,到点上抛人话错误(点名步骤、指路
+/// ep1 抓取开关)并退回,状态如实停在卡住的位置。
+#[test]
+fn start_reply_drowned_in_input_stream_times_out_with_position() {
+    let mut cfg = config();
+    cfg.reply_timeout = Duration::from_millis(30);
+    let outcome = run_with(&one_frame_animation(), &cfg, |fw, _bus, _transport| {
+        fw.chatter.store(true, Ordering::Relaxed);
+    });
+
+    let error = outcome.result.expect_err("应答被淹没必须按总期限失败");
+    assert!(
+        error.message.contains("start") && error.message.contains("无应答"),
+        "错误点名卡住的步骤:{message}",
+        message = error.message
+    );
+    assert!(
+        error.message.contains("LFD_LCD_DUMP_EP1"),
+        "错误指路诊断开关:{message}",
+        message = error.message
+    );
+    assert!(!error.needs_replug, "假件里 A5 17 通道在,能退回");
+
+    // 退回:最后一笔写是 A5 17
+    assert_eq!(
+        outcome.usb_frames.last().unwrap()[..2],
+        [0xA5, 0x17],
+        "失败后必须尽力切回 DInput"
+    );
+
+    // 状态如实停在卡住位置:第 1 帧、0 包送达(等的是 start)
+    let snapshot = outcome.progress.snapshot();
+    assert_eq!(snapshot.phase, UploadPhase::Failed);
+    assert_eq!((snapshot.frame, snapshot.packet), (1, 0));
 }
 
 // ---------------------------------------------------------------------------

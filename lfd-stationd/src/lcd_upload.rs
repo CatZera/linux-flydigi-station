@@ -28,7 +28,7 @@
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lfd_station_protocol::command::{CMD_SWITCH_MODE, encode_command_frame};
 use lfd_station_protocol::xinput_screen::{
@@ -55,7 +55,9 @@ pub struct UploadConfig {
     pub xinput_wait_polls: u32,
     /// `A5 17` 后等 `04b4:2412` 回归的轮询次数。
     pub dinput_wait_polls: u32,
-    /// 单包应答等待期限(传给 `read_urb`)。
+    /// 单条命令的应答**总**期限(写出起计,重发重置):期间跳过无关
+    /// 输入报文继续等,到期上抛人话错误(工单 03 W2:修复 ep1 输入流
+    /// 淹没应答时的无限等待)。
     pub reply_timeout: Duration,
     /// 同一包连续 ret=1 重发的上限(超过判设备异常,防固件死循环)。
     pub resend_limit: u32,
@@ -414,7 +416,13 @@ fn upload_frames(
 }
 
 /// 发一帧、按 `expect` 等应答;ret=1 重发同一帧(≤ resend_limit 次)。
-/// 迟到的旧应答(cmd 不符)与普通输入报文跳过,静默到期限报人话。
+///
+/// 等待有**总期限**(写出起 `reply_timeout`,每次重发重置):期间读到
+/// 的无关报文(普通输入报文、迟到的旧应答)跳过继续等,但绝不超过
+/// 期限——2026-11-04 实机首测曾挂在 packet 0 超 50 s,根因正是 ep1
+/// 持续推输入报文而 start 应答不至,逐次 read 都成功返回数据、单次
+/// read 的期限永远不触发(工单 03 W2)。到点上抛人话错误,点名步骤
+/// 并指路 ep1 抓取开关。
 fn write_and_wait(
     device: &mut dyn UsbDevice,
     frame: &[u8],
@@ -427,10 +435,27 @@ fn write_and_wait(
         device
             .write_urb(frame)
             .map_err(|err| format!("{what} 写失败:{err}"))?;
+        let deadline = Instant::now() + config.reply_timeout;
         loop {
-            let report = device
-                .read_urb(config.reply_timeout)
-                .map_err(|err| format!("{what} 无应答({err})"))?;
+            // 总期限每圈核对:ep1 一直有数据(输入流)时单次 read 永不
+            // 超时,期限只能在这里收敛
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "{what} 无应答:在 {} ms 内未等到(设备可能在推输入流\
+                     但应答缺失;可设 LFD_LCD_DUMP_EP1=64 抓取 ep1 报文对照)",
+                    config.reply_timeout.as_millis()
+                ));
+            }
+            let report = match device.read_urb(remaining) {
+                Ok(report) => report,
+                Err(err) if err.kind() == io::ErrorKind::TimedOut => {
+                    // 假件零延迟报超时:退一拍让总期限推进,防忙转
+                    thread::sleep(remaining.min(Duration::from_millis(1)));
+                    continue;
+                }
+                Err(err) => return Err(format!("{what} 无应答({err})")),
+            };
             let Some(reply) = parse_screen_reply(&report) else {
                 continue; // 普通输入报文:跳过
             };
@@ -442,7 +467,7 @@ fn write_and_wait(
                 if resends > config.resend_limit {
                     return Err(format!("{what}:设备连续 {resends} 次要求重发,判异常中止"));
                 }
-                break; // 重发同一帧
+                break; // 重发同一帧(期限随重写重置)
             }
             return Ok(());
         }
