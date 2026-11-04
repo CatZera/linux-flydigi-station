@@ -253,7 +253,8 @@ pub struct LcdUploadError {
 
 /// ep1 原始报文的 hex dump 诊断开关(工单 03 W2):环境变量
 /// `LFD_LCD_DUMP_EP1=<N>` 开启,把一次上传从 ep1 读到的**前 N 条**报文
-/// 逐条格式化后交调用方打日志(stderr),供实机对照 §2 框架
+/// 逐条格式化后由 [`write_and_wait`] 直接打到 stderr(daemon 的 stderr
+/// 进 journal),供实机对照 §2 框架
 /// (64B 输入报文,r[14]=5A r[15]=A5 才是 screen 应答)。
 ///
 /// 默认(未设/非法值)额度为 0:[`Ep1Dump::record`] 一次整数比较即返
