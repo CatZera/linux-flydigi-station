@@ -735,6 +735,48 @@ fn start_reply_drowned_in_input_stream_times_out_with_position() {
 }
 
 // ---------------------------------------------------------------------------
+// ep1 原始抓取诊断开关(LFD_LCD_DUMP_EP1,工单 03 W2)
+// ---------------------------------------------------------------------------
+
+/// 额度内逐条格式化(小写 hex、序号、长度,screen 应答标签一眼可辨),
+/// 额度用尽不再产出——供实机对照 §2 框架(r[14]=5A r[15]=A5)。
+#[test]
+fn ep1_dump_formats_lines_and_respects_the_budget() {
+    use lfd_stationd::lcd_upload::Ep1Dump;
+
+    let mut dump = Ep1Dump::with_budget(2);
+    let screen_report = screen_reply_report(SCREEN_CMD_START, 0, 0x6404);
+    let first = dump.record(&screen_report).expect("第 1 条在额度内");
+    assert!(first.contains("#0"), "序号从 0 起:{first}");
+    assert!(first.contains("64B"), "报出长度:{first}");
+    assert!(first.contains("5a a5"), "hex 小写:{first}");
+    assert!(first.contains("<5a a5>"), "screen 应答标签标注:{first}");
+
+    let second = dump.record(&[0u8; 64]).expect("第 2 条在额度内");
+    assert!(second.contains("#1"), "序号推进:{second}");
+    assert!(!second.contains("<5a a5>"), "普通输入报文不加标注:{second}");
+
+    assert!(
+        dump.record(&screen_report).is_none(),
+        "额度尽后不再产出(默认 0 = 完全关闭)"
+    );
+}
+
+/// 环境变量解析:N 合法取 N,缺省/非法/负数一律 0(关闭)。
+#[test]
+fn ep1_dump_env_budget_parses_or_defaults_to_off() {
+    use lfd_stationd::lcd_upload::parse_ep1_dump_budget;
+
+    assert_eq!(parse_ep1_dump_budget(None), 0);
+    assert_eq!(parse_ep1_dump_budget(Some("0")), 0);
+    assert_eq!(parse_ep1_dump_budget(Some("64")), 64);
+    assert_eq!(parse_ep1_dump_budget(Some(" 8 ")), 8, "容忍首尾空白");
+    assert_eq!(parse_ep1_dump_budget(Some("abc")), 0, "非法值=关闭");
+    assert_eq!(parse_ep1_dump_budget(Some("-1")), 0, "负数=关闭");
+    assert_eq!(parse_ep1_dump_budget(Some("")), 0, "空串=关闭");
+}
+
+// ---------------------------------------------------------------------------
 // 真实启动器:后台线程跑 run_upload,进度经 UploadCell 暴露
 // ---------------------------------------------------------------------------
 

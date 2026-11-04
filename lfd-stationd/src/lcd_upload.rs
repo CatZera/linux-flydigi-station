@@ -224,6 +224,74 @@ pub struct LcdUploadError {
     pub needs_replug: bool,
 }
 
+/// ep1 原始报文的 hex dump 诊断开关(工单 03 W2):环境变量
+/// `LFD_LCD_DUMP_EP1=<N>` 开启,把一次上传从 ep1 读到的**前 N 条**报文
+/// 逐条格式化后交调用方打日志(stderr),供实机对照 §2 框架
+/// (64B 输入报文,r[14]=5A r[15]=A5 才是 screen 应答)。
+///
+/// 默认(未设/非法值)额度为 0:[`Ep1Dump::record`] 一次整数比较即返
+/// 回,无格式化开销。
+#[derive(Debug)]
+pub struct Ep1Dump {
+    remaining: usize,
+    seq: usize,
+}
+
+impl Ep1Dump {
+    /// 生产构造:读环境变量 `LFD_LCD_DUMP_EP1`(解析见
+    /// [`parse_ep1_dump_budget`])。
+    pub fn from_env() -> Self {
+        Self::with_budget(parse_ep1_dump_budget(
+            std::env::var("LFD_LCD_DUMP_EP1").ok().as_deref(),
+        ))
+    }
+
+    /// 注入额度(测试与显式构造用;0 = 关闭)。
+    pub fn with_budget(budget: usize) -> Self {
+        Self {
+            remaining: budget,
+            seq: 0,
+        }
+    }
+
+    /// 记一条 ep1 报文:额度内返回格式化行(序号、长度、小写 hex;
+    /// `r[14..16]` 命中 5A A5 时行尾追加 `<5a a5>` 标注),额度用尽
+    /// 返回 `None`。
+    pub fn record(&mut self, data: &[u8]) -> Option<String> {
+        if self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        let line = format_ep1_line(self.seq, data);
+        self.seq += 1;
+        Some(line)
+    }
+}
+
+/// 解析 `LFD_LCD_DUMP_EP1` 的取值:合法非负整数原样返回,缺省、非法、
+/// 负数一律 0(关闭)。
+pub fn parse_ep1_dump_budget(value: Option<&str>) -> usize {
+    value
+        .and_then(|raw| raw.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
+/// 一条 dump 行:`[lcd-ep1 #<序号> <长度>B] <hex…>`(小写、空格分隔),
+/// 报文 `r[14..16]` 为 5A A5 时行尾追加 `<5a a5>`(screen 应答标签)。
+fn format_ep1_line(seq: usize, data: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut line = format!("[lcd-ep1 #{seq} {}B]", data.len());
+    for byte in data {
+        line.push(' ');
+        line.push(HEX[(byte >> 4) as usize] as char);
+        line.push(HEX[(byte & 0x0F) as usize] as char);
+    }
+    if data.len() >= 16 && data[14] == 0x5A && data[15] == 0xA5 {
+        line.push_str(" <5a a5>");
+    }
+    line
+}
+
 /// 跑一次完整上传(阻塞;daemon 侧在后台线程里调用,进度写 `progress`)。
 ///
 /// `send_switch` 只用来发那一条 `05 ED`——设计成一次性闭包正是为了
@@ -290,8 +358,9 @@ pub fn run_upload(
         }
     };
 
-    // 4) 逐帧上传
-    if let Err(err) = upload_frames(&mut *device, anim, config, progress) {
+    // 4) 逐帧上传(ep1 诊断开关按环境变量一次性开局,贯穿整个上传)
+    let mut ep1_dump = Ep1Dump::from_env();
+    if let Err(err) = upload_frames(&mut *device, anim, config, progress, &mut ep1_dump) {
         let message = format!("屏幕上传失败:{err}");
         return Err(recover_after_failure(
             Some(device),
@@ -362,12 +431,14 @@ fn takeover(usb: &dyn UsbFs) -> io::Result<Box<dyn UsbDevice>> {
     Ok(device)
 }
 
-/// 逐帧上传 + EndAll。进度按帧/包写 `progress`。
+/// 逐帧上传 + EndAll。进度按帧/包写 `progress`;ep1 读到的报文经
+/// `ep1_dump` 记录(诊断开关,默认零开销)。
 fn upload_frames(
     device: &mut dyn UsbDevice,
     anim: &Animation,
     config: &UploadConfig,
     progress: &UploadCell,
+    ep1_dump: &mut Ep1Dump,
 ) -> Result<(), String> {
     let total = anim.frames.len() as u8;
     for (index, frame) in anim.frames.iter().enumerate() {
@@ -380,6 +451,7 @@ fn upload_frames(
             &start,
             SCREEN_CMD_START,
             config,
+            ep1_dump,
             &format!("第 {num}/{total} 帧 start"),
         )?;
 
@@ -394,6 +466,7 @@ fn upload_frames(
                 &data,
                 SCREEN_CMD_DATA,
                 config,
+                ep1_dump,
                 &format!("数据包 {packet}/{PACKETS_PER_FRAME}(offset {offset})"),
             )?;
             progress.packet_done(packet);
@@ -406,13 +479,14 @@ fn upload_frames(
             &end_frame,
             SCREEN_CMD_END,
             config,
+            ep1_dump,
             &format!("第 {num}/{total} 帧 end"),
         )?;
     }
 
     // EndAll:固件以 **D2** 应答(§6 quirk)——按 SCREEN_CMD_END 对齐等
     let end_all = encode_screen_end_all(total);
-    write_and_wait(device, &end_all, SCREEN_CMD_END, config, "EndAll")
+    write_and_wait(device, &end_all, SCREEN_CMD_END, config, ep1_dump, "EndAll")
 }
 
 /// 发一帧、按 `expect` 等应答;ret=1 重发同一帧(≤ resend_limit 次)。
@@ -428,6 +502,7 @@ fn write_and_wait(
     frame: &[u8],
     expect: u8,
     config: &UploadConfig,
+    ep1_dump: &mut Ep1Dump,
     what: &str,
 ) -> Result<(), String> {
     let mut resends = 0u32;
@@ -456,6 +531,9 @@ fn write_and_wait(
                 }
                 Err(err) => return Err(format!("{what} 无应答({err})")),
             };
+            if let Some(line) = ep1_dump.record(&report) {
+                eprintln!("{line}");
+            }
             let Some(reply) = parse_screen_reply(&report) else {
                 continue; // 普通输入报文:跳过
             };
