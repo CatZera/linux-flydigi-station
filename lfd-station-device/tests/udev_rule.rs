@@ -13,7 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use lfd_stationd::install::{UDEV_RULES_NAME, udev_rules};
+use lfd_station_device::install::{UDEV_RULES_NAME, udev_rules};
 
 #[test]
 fn rule_file_is_numbered_below_73_where_seat_late_can_see_the_tag() {

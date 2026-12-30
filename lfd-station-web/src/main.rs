@@ -22,7 +22,7 @@ async fn main() -> ExitCode {
         }
     };
     let socket: Arc<dyn DaemonSocket> =
-        Arc::new(UnixDaemonSocket::new(lfd_stationd::ipc::socket_path()));
+        Arc::new(UnixDaemonSocket::new(lfd_station_protocol::ipc::socket_path()));
     match run(addr, socket).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

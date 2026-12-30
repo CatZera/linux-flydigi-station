@@ -11,8 +11,8 @@
 
 use std::io;
 
-use lfd_stationd::sleep::{run_sleep_get, run_sleep_set};
-use lfd_stationd::transport::FakeTransport;
+use lfd_station_device::sleep::{run_sleep_get, run_sleep_set};
+use lfd_station_device::transport::FakeTransport;
 
 /// `05 F2 03` 实测应答形态:payload 回显 `f2 03` 在偏移 3,值 15 在
 /// byte 5,byte 15 = 0(不走 byte-15 回显)。

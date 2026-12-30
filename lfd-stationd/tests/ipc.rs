@@ -9,7 +9,6 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use lfd_stationd::ipc::{Request, Response, socket_path_for};
-use lfd_stationd::json::Json;
 
 #[test]
 fn prefers_the_xdg_runtime_dir_socket() {
@@ -56,22 +55,22 @@ fn parses_led_requests_with_cli_equivalent_defaults() {
         Request::Led {
             preset: "on".into(),
             colors: vec!["#ff0000".into(), "#00ff00".into()],
-            speed: 30,
-            brightness: 80,
-            slot: 2,
+            speed: Some(30),
+            brightness: Some(80),
+            slot: Some(2),
         }
     );
 
-    // 最小请求:速度/亮度/槽取 CLI 同款缺省(50/50/0)
+    // 最小请求:速度/亮度/槽缺省为 None,由执行层按 CLI 同款缺省(50/50/0)补齐
     let minimal = Request::parse(r#"{"type":"led","preset":"off"}"#).unwrap();
     assert_eq!(
         minimal,
         Request::Led {
             preset: "off".into(),
             colors: vec![],
-            speed: 50,
-            brightness: 50,
-            slot: 0,
+            speed: None,
+            brightness: None,
+            slot: None,
         }
     );
 }
@@ -85,17 +84,17 @@ fn parses_rumble_requests_with_a_default_pulse() {
         Request::Rumble {
             left: 200,
             right: 100,
-            duration_ms: 300,
+            duration_ms: Some(300),
         }
     );
-    // 缺 duration_ms → 默认 500ms(与 CLI 的 RUMBLE_PULSE 同款)
+    // 缺 duration_ms → None(由执行层按 CLI 的 RUMBLE_PULSE 500ms 补齐)
     let minimal = Request::parse(r#"{"type":"rumble","left":10,"right":20}"#).unwrap();
     assert_eq!(
         minimal,
         Request::Rumble {
             left: 10,
             right: 20,
-            duration_ms: 500,
+            duration_ms: None,
         }
     );
     // 缺强度/超 u8 范围报错
@@ -123,7 +122,7 @@ fn parses_sleep_set_requests_with_minutes() {
 
 #[test]
 fn responses_render_as_one_json_line() {
-    let ok = Response::Ok(Json::obj(vec![("schema", Json::Num(1.0))]));
+    let ok = Response::Ok(serde_json::json!({ "schema": 1 }));
     assert_eq!(ok.to_line(), "{\"ok\":true,\"data\":{\"schema\":1}}\n");
     let err = Response::Err("设备不在位".into());
     assert_eq!(err.to_line(), "{\"ok\":false,\"error\":\"设备不在位\"}\n");
@@ -148,7 +147,7 @@ struct FixedHandler;
 impl IpcHandler for FixedHandler {
     fn handle(&self, request: Request) -> Response {
         match request {
-            Request::Status => Response::Ok(Json::obj(vec![("schema", Json::Num(1.0))])),
+            Request::Status => Response::Ok(serde_json::json!({ "schema": 1 })),
             other => Response::Err(format!("假件不执行 {other:?}")),
         }
     }

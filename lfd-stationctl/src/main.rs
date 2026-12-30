@@ -23,10 +23,10 @@ use lfd_stationctl::rumble::{RUMBLE_PULSE, run_rumble};
 use lfd_stationctl::sleep::{run_sleep_get, run_sleep_set};
 use lfd_stationctl::status::run_status;
 use lfd_stationctl::transport::HidrawTransport;
-use lfd_stationd::arbitration::DeviceClaim;
-use lfd_stationd::install as pkg;
-use lfd_stationd::sysfs::SysfsHidrawSource;
-use lfd_stationd::usbfs::SysfsUsbFs;
+use lfd_station_device::arbitration::DeviceClaim;
+use lfd_station_device::install as pkg;
+use lfd_station_device::sysfs::SysfsHidrawSource;
+use lfd_station_device::usbfs::SysfsUsbFs;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

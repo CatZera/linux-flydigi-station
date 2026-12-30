@@ -6,9 +6,9 @@
 
 use lfd_station_protocol::led::{DEFAULT_BRIGHTNESS, DEFAULT_SPEED};
 
-pub use lfd_stationd::led::{LED_SLOT_MAX, LedRequest, run_led};
+pub use lfd_station_device::led::{LED_SLOT_MAX, LedRequest, run_led};
 
-use lfd_stationd::led::build_led_request;
+use lfd_station_device::led::build_led_request;
 
 // ---------------------------------------------------------------------------
 // CLI 参数解析与帮助。

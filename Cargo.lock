@@ -281,9 +281,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
+name = "lfd-station-device"
+version = "0.1.0"
+dependencies = [
+ "lfd-station-protocol",
+ "libc",
+]
+
+[[package]]
 name = "lfd-station-protocol"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
 ]
 
@@ -299,7 +308,7 @@ name = "lfd-station-web"
 version = "0.1.0"
 dependencies = [
  "axum",
- "lfd-stationd",
+ "lfd-station-protocol",
  "serde_json",
  "tokio",
  "tower",
@@ -309,8 +318,8 @@ dependencies = [
 name = "lfd-stationctl"
 version = "0.1.0"
 dependencies = [
+ "lfd-station-device",
  "lfd-station-protocol",
- "lfd-stationd",
 ]
 
 [[package]]
@@ -318,9 +327,11 @@ name = "lfd-stationd"
 version = "0.1.0"
 dependencies = [
  "image",
+ "lfd-station-device",
  "lfd-station-protocol",
  "lfd-station-screen",
  "libc",
+ "serde_json",
 ]
 
 [[package]]
@@ -471,6 +482,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]

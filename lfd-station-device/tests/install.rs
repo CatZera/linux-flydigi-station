@@ -4,8 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lfd_stationd::hide;
-use lfd_stationd::install::{
+use lfd_station_device::hide;
+use lfd_station_device::install::{
     SERVICE_NAME, UDEV_RULES_NAME, install_user_files, stage_udev_rule, systemd_unit, udev_rules,
     xdg_home,
 };

@@ -11,3 +11,7 @@ debug/
 *.swp
 *.swo
 .DS_Store
+
+# Local visual/design scratch artifacts
+.taste-skill
+.impeccable

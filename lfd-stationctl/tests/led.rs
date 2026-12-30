@@ -189,14 +189,32 @@ fn header_ack_of_any_index_is_tolerated() {
 /// 不是写应答族的帧(如 E5 读 parcel 回显 229):报错而不是当 ack 用。
 #[test]
 fn non_write_ack_reply_is_rejected() {
-    let mut fake = FakeTransport::new();
+    use lfd_stationctl::transport::CommandTransport;
+
+    struct RawReplyTransport(Vec<u8>);
+    impl CommandTransport for RawReplyTransport {
+        fn transact(&mut self, _: &[u8]) -> io::Result<Vec<u8>> {
+            Ok(self.0.clone())
+        }
+        fn drain_pending(&mut self) {}
+        fn wait_reply(&mut self, _: u8) -> io::Result<Vec<u8>> {
+            unreachable!()
+        }
+        fn send(&mut self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+        fn transact_payload_echo(&mut self, _: &[u8], _: &[u8]) -> io::Result<Vec<u8>> {
+            unreachable!()
+        }
+    }
+
     let mut read_reply = [0u8; 32];
     read_reply[0] = 0x04;
     read_reply[15] = 229; // E5 读 parcel:echo 不在写应答族
-    fake.push_reply(read_reply.to_vec());
+    let mut raw = RawReplyTransport(read_reply.to_vec());
 
     let err = run_led(
-        &mut fake,
+        &mut raw,
         &LedRequest {
             effect: rainbow_gradient(),
             slot: 0,

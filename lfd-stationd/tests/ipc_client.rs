@@ -12,7 +12,6 @@ use std::thread;
 use std::time::Instant;
 
 use lfd_stationd::ipc::{IpcHandler, Request, Response, client_round_trip, serve};
-use lfd_stationd::json::Json;
 
 /// 假处理器:status 回固定快照,其余回人话错误。
 struct FixedHandler;
@@ -20,7 +19,7 @@ struct FixedHandler;
 impl IpcHandler for FixedHandler {
     fn handle(&self, request: Request) -> Response {
         match request {
-            Request::Status => Response::Ok(Json::obj(vec![("schema", Json::Num(1.0))])),
+            Request::Status => Response::Ok(serde_json::json!({ "schema": 1 })),
             other => Response::Err(format!("假件不执行 {other:?}")),
         }
     }

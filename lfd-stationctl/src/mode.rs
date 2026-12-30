@@ -21,13 +21,13 @@
 
 use std::io;
 
+use lfd_station_device::transport::CommandTransport;
+use lfd_station_device::usbfs::UsbFs;
 use lfd_station_protocol::command::{CMD_SWITCH_MODE, encode_command_frame};
-use lfd_stationd::transport::CommandTransport;
-use lfd_stationd::usbfs::UsbFs;
 
 // 下沉的机器本体(daemon socket 的 mode 命令族共用);CLI 既有 import
 // 路径(lfd_stationctl::mode::*)原样可用
-pub use lfd_stationd::mode::{ModeWait, PadMode, detect_mode, run_mode_dinput};
+pub use lfd_station_device::mode::{ModeWait, PadMode, detect_mode, run_mode_dinput};
 
 /// `mode` 无参:当前模式一句话(人话语义 + 下一步提示)。
 pub fn run_mode_show(usb: &dyn UsbFs) -> String {

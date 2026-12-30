@@ -12,10 +12,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::extract::{RawQuery, State};
+use axum::http::{StatusCode, header};
+use axum::response::{Html, IntoResponse, Response as AxumResponse};
 use axum::routing::{get, post};
-use axum::{Router, response::Html};
+use axum::Router;
 use serde_json::{Value, json};
 
 use crate::page;
@@ -39,9 +41,12 @@ impl UnixDaemonSocket {
 
 impl DaemonSocket for UnixDaemonSocket {
     fn round_trip(&self, request: &str) -> Result<String, String> {
-        lfd_stationd::ipc::client_round_trip(&self.path, request)
+        lfd_station_protocol::ipc::client_round_trip(&self.path, request)
     }
 }
+
+/// Option B 本地嵌入静态资源(25 KB WebP)。
+const APEX4_STUDIO_WEBP: &[u8] = include_bytes!("../assets/apex4-studio.webp");
 
 /// 面板共享状态(axum state,Clone 即可分发给 handler)。
 #[derive(Clone)]
@@ -49,11 +54,13 @@ pub struct PanelState {
     socket: Arc<dyn DaemonSocket>,
 }
 
-/// 组装全部路由(入口页 + /api 代理)。
+/// 组装全部路由(入口页 + 静态资源 + /api 代理)。
 pub fn router(socket: Arc<dyn DaemonSocket>) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/assets/apex4-studio.webp", get(asset_apex4_studio_webp))
         .route("/api/status", get(api_status))
+        .route("/api/info", get(api_info))
         .route("/api/lcd_status", get(api_lcd_status))
         .route("/api/lcd_cancel", post(api_lcd_cancel))
         .route("/api/mode", get(api_mode_query))
@@ -62,9 +69,30 @@ pub fn router(socket: Arc<dyn DaemonSocket>) -> Router {
         .route("/api/rumble", post(api_command_rumble))
         .route("/api/sleep", post(api_command_sleep))
         .route("/api/lcd", post(api_lcd_upload))
+        .route("/api/profiles", get(api_profiles_list))
+        .route("/api/profiles/use", post(api_profiles_use))
+        .route("/api/profiles/title", post(api_profiles_title))
+        .route("/api/profiles/save", post(api_profiles_save))
+        .route("/api/profiles/reset", post(api_profiles_reset))
+        .route("/api/config", get(api_config_read))
+        .route("/api/keymap", post(api_keymap_set))
+        .route("/api/forceadapt", post(api_forceadapt_set))
+        .route("/api/macros", post(api_macros_write))
+        .route("/api/macros/delete", post(api_macros_delete))
+        .route("/api/profiles/export", get(api_profiles_export))
+        .route("/api/profiles/import", post(api_profiles_import))
+        .route("/api/input", get(api_input))
+        .route("/api/modules", get(api_modules))
+        .route("/api/stick", post(api_stick_set))
+        .route("/api/motion", post(api_motion_set))
+        .route("/api/vibration", post(api_vibration_set))
+        .route("/api/calibrate", post(api_calibrate))
         .layer(axum::extract::DefaultBodyLimit::max(LCD_UPLOAD_BODY_LIMIT))
         .with_state(PanelState { socket })
 }
+
+/// `.fdgprofile` 导入请求体上限(v3.0 为 790B、v3.1 为 840B,上限 4096 B)。
+const PROFILE_IMPORT_BODY_LIMIT: usize = 4096;
 
 /// LCD 上传请求体上限:单帧 PNG/35 帧 GIF 远小于此;只防异常大请求
 /// 占内存(axum 默认 2 MiB 对"大图先上传后缩放"的场景偏小)。
@@ -79,6 +107,292 @@ pub async fn run(addr: SocketAddr, socket: Arc<dyn DaemonSocket>) -> std::io::Re
 
 async fn index() -> Html<&'static str> {
     Html(page::INDEX_HTML)
+}
+
+async fn asset_apex4_studio_webp() -> (
+    [(header::HeaderName, &'static str); 2],
+    &'static [u8],
+) {
+    (
+        [
+            (header::CONTENT_TYPE, "image/webp"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        APEX4_STUDIO_WEBP,
+    )
+}
+
+async fn api_info(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || proxy(&*socket, r#"{"type":"info"}"#.to_string()))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_profiles_list(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) = tokio::task::spawn_blocking(move || {
+        proxy(&*socket, r#"{"type":"config_list"}"#.to_string())
+    })
+    .await
+    .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_profiles_use(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "config_use", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_input(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) = tokio::task::spawn_blocking(move || {
+        proxy(&*socket, r#"{"type":"live_input"}"#.to_string())
+    })
+    .await
+    .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_modules(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) = tokio::task::spawn_blocking(move || {
+        proxy(&*socket, r#"{"type":"module_versions"}"#.to_string())
+    })
+    .await
+    .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_stick_set(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "stick_set", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_motion_set(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "motion_set", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_vibration_set(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "vibration_set", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_calibrate(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "adc_calibrate", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_profiles_title(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "config_title", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_profiles_save(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "config_save", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_profiles_reset(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "config_reset", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_config_read(
+    State(state): State<PanelState>,
+    RawQuery(raw_query): RawQuery,
+) -> (StatusCode, Json<Value>) {
+    let slot = match parse_slot_query(raw_query.as_deref()) {
+        Ok(slot) => slot,
+        Err(err) => return (StatusCode::BAD_REQUEST, Json(error_body(err))),
+    };
+    let socket = state.socket;
+    let req = json!({ "type": "config_read", "slot": slot }).to_string();
+    let (code, body) = tokio::task::spawn_blocking(move || proxy(&*socket, req))
+        .await
+        .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_keymap_set(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "keymap_set", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_forceadapt_set(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "force_adapt_set", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_macros_write(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "macro_write", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_macros_delete(
+    State(state): State<PanelState>,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let socket = state.socket;
+    let (code, body) =
+        tokio::task::spawn_blocking(move || forward_command(&*socket, "macro_delete", &body))
+            .await
+            .expect("代理线程不 panic");
+    (code, Json(body))
+}
+
+async fn api_profiles_export(
+    State(state): State<PanelState>,
+    RawQuery(raw_query): RawQuery,
+) -> AxumResponse {
+    let slot = match parse_slot_query(raw_query.as_deref()) {
+        Ok(slot) => slot,
+        Err(err) => return (StatusCode::BAD_REQUEST, Json(error_body(err))).into_response(),
+    };
+    let socket = state.socket;
+    let req = json!({ "type": "config_export", "slot": slot }).to_string();
+    let (code, value) = tokio::task::spawn_blocking(move || proxy(&*socket, req))
+        .await
+        .expect("代理线程不 panic");
+    if value.get("ok").and_then(|v| v.as_bool()) == Some(true)
+        && let Some(hex) = value
+            .get("data")
+            .and_then(|d| d.get("blob_hex"))
+            .and_then(|h| h.as_str())
+    {
+        match decode_hex(hex) {
+            Ok(bytes) => {
+                let disposition = format!("attachment; filename=\"apex4-slot-{slot}.fdgprofile\"");
+                return AxumResponse::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .header(header::CONTENT_DISPOSITION, disposition)
+                    .body(Body::from(bytes))
+                    .expect("响应构建不失败");
+            }
+            Err(err) => {
+                return (
+                    StatusCode::OK,
+                    Json(error_body(format!("导出数据 hex 解码失败:{err}"))),
+                )
+                    .into_response();
+            }
+        }
+    }
+    (code, Json(value)).into_response()
+}
+
+async fn api_profiles_import(
+    State(state): State<PanelState>,
+    RawQuery(raw_query): RawQuery,
+    body: axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let slot = match parse_slot_query(raw_query.as_deref()) {
+        Ok(slot) => slot,
+        Err(err) => return (StatusCode::BAD_REQUEST, Json(error_body(err))),
+    };
+    if body.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(error_body("导入文件为空(请选择 .fdgprofile 文件)".to_string())),
+        );
+    }
+    if body.len() > PROFILE_IMPORT_BODY_LIMIT {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(error_body(format!(
+                "导入文件过大({} 字节,上限 {PROFILE_IMPORT_BODY_LIMIT} 字节)",
+                body.len()
+            ))),
+        );
+    }
+    let hex = encode_hex(&body);
+    let req = json!({ "type": "config_import", "slot": slot, "blob_hex": hex }).to_string();
+    let socket = state.socket;
+    let (code, resp) = tokio::task::spawn_blocking(move || proxy(&*socket, req))
+        .await
+        .expect("代理线程不 panic");
+    (code, Json(resp))
 }
 
 async fn api_status(State(state): State<PanelState>) -> (StatusCode, Json<Value>) {
@@ -272,4 +586,47 @@ fn forward_command(socket: &dyn DaemonSocket, kind: &str, body: &[u8]) -> (Statu
 
 fn error_body(message: String) -> Value {
     json!({ "ok": false, "error": message })
+}
+
+fn parse_slot_query(raw_query: Option<&str>) -> Result<u8, String> {
+    let Some(query) = raw_query else {
+        return Ok(0);
+    };
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == "slot"
+        {
+            let slot: u8 = v
+                .parse()
+                .map_err(|_| format!("slot 参数必须是 0–7 整数,实际 {v:?}"))?;
+            if slot > lfd_station_protocol::profile::MAX_SLOT {
+                return Err(format!("slot {slot} 超出范围(0–7)"));
+            }
+            return Ok(slot);
+        }
+    }
+    Ok(0)
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
+    let hex = hex.trim();
+    if !hex.len().is_multiple_of(2) {
+        return Err("hex 长度必须为偶数".to_string());
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    for chunk in hex.as_bytes().chunks_exact(2) {
+        let s = std::str::from_utf8(chunk).map_err(|_| "hex 含非 UTF-8 字符".to_string())?;
+        let byte = u8::from_str_radix(s, 16).map_err(|_| format!("非法 hex 字节 {s:?}"))?;
+        out.push(byte);
+    }
+    Ok(out)
 }

@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use lfd_station_protocol::command::{CMD_GET_DEVICE_INFO, encode_command_frame};
 use lfd_station_protocol::led::encode_led_write_start;
-use lfd_stationd::shared_device::SharedVendor;
-use lfd_stationd::transport::CommandTransport;
+use lfd_station_device::shared_device::SharedVendor;
+use lfd_station_device::transport::CommandTransport;
 
 /// 一帧 byte-15 回显为 `echo` 的 32 字节输入帧。
 fn echo_frame(echo: u8) -> Vec<u8> {

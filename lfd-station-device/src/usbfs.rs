@@ -25,7 +25,6 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::thread;
 use std::time::Duration;
 
 /// XInput 模式 VID:PID(Xbox 360 pad 仿真;上传通道)。
@@ -43,8 +42,8 @@ const EP_IN: u8 = 0x81;
 const IFACE: u32 = 0;
 /// 一次 URB 收发的缓冲上限(XInput 报文 64 B)。
 const URB_BUF_LEN: usize = 64;
-/// reap 轮询间隔(脚本同款 50 ms 档)。
-const REAP_POLL: Duration = Duration::from_millis(50);
+/// reap 的 `poll(POLLOUT)` 单次等待上限(20 ms,兼顾响应与重枚举检查)。
+const REAP_POLL_TIMEOUT_MS: u128 = 20;
 
 /// 一个已打开的 usbfs 设备(XInput interface 0 的原始传输)。
 pub trait UsbDevice: Send {
@@ -65,6 +64,25 @@ pub trait UsbFs: Send + Sync {
     fn present(&self, vid: u16, pid: u16) -> bool;
     /// 打开 VID:PID 的 /dev/bus/usb 节点(O_RDWR)。
     fn open(&self, vid: u16, pid: u16) -> io::Result<Box<dyn UsbDevice>>;
+
+    /// XInput 接管:open(045e:028e) → detach xpad → claim interface 0。
+    fn claim_xinput(&self) -> io::Result<Box<dyn UsbDevice>> {
+        let mut device = self.open(XINPUT_VID, XINPUT_PID).map_err(|err| {
+            io::Error::new(
+                err.kind(),
+                format!("打开 {XINPUT_VID:04x}:{XINPUT_PID:04x} 失败({err})"),
+            )
+        })?;
+        device.detach_kernel_driver().map_err(|err| {
+            io::Error::other(format!(
+                "detach 内核驱动 xpad 失败(需要 root/udev 权限):{err}"
+            ))
+        })?;
+        device.claim_interface().map_err(|err| {
+            io::Error::other(format!("声明 interface 0 失败(可能被其他程序占用):{err}"))
+        })?;
+        Ok(device)
+    }
 }
 
 /// 真实实现:扫 sysfs 总线树,ioctl 直驱 /dev/bus/usb。
@@ -208,8 +226,14 @@ const USBDEVFS_CLAIMINTERFACE: libc::c_ulong = ioc(IOC_READ, 15, 4);
 const USBDEVFS_RELEASEINTERFACE: libc::c_ulong = ioc(IOC_READ, 16, 4);
 /// USBDEVFS_SUBMITURB = `_IOR('U', 10, struct usbdevfs_urb)`。
 const USBDEVFS_SUBMITURB: libc::c_ulong = ioc(IOC_READ, 10, 56);
+/// USBDEVFS_DISCARDURB = `_IO('U', 11)`:取消未完成的 URB。
+const USBDEVFS_DISCARDURB: libc::c_ulong = ioc(IOC_NONE, 11, 0);
+/// USBDEVFS_REAPURB = `_IOW('U', 12, void *)`:阻塞收割(discard 后回收)。
+const USBDEVFS_REAPURB: libc::c_ulong = ioc(IOC_WRITE, 12, 8);
 /// USBDEVFS_REAPURBNDELAY = `_IOW('U', 13, void *)`:非阻塞收割。
 const USBDEVFS_REAPURBNDELAY: libc::c_ulong = ioc(IOC_WRITE, 13, 8);
+/// 写 URB 默认超时。
+const WRITE_URB_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// 已打开的 usbfs 设备(fd 的宿主;Drop 时尽力 release + close)。
 pub struct SysfsUsbDevice {
@@ -236,9 +260,12 @@ impl SysfsUsbDevice {
 
     /// 提交一个 interrupt URB 并轮询收割到完成/期限。
     ///
+    /// 超时前必须先 `USBDEVFS_DISCARDURB` 再 `USBDEVFS_REAPURB` 回收,确保
+    /// 内核不会继续持有指向栈上 `urb`/`buffer` 的指针。
+    ///
     /// 重枚举竞态(脚本同款):收割报 ENODEV/ENOENT 时设备已带着命令
     /// 消失——按"已发出"成功返回;其余错误原样上抛。
-    fn transfer(&self, endpoint: u8, buffer: &mut [u8]) -> io::Result<usize> {
+    fn transfer(&self, endpoint: u8, buffer: &mut [u8], timeout: Duration) -> io::Result<usize> {
         let mut urb = UsbdevfsUrb {
             urb_type: URB_TYPE_INTERRUPT,
             endpoint,
@@ -258,8 +285,8 @@ impl SysfsUsbDevice {
         if rc < 0 {
             return Err(io::Error::last_os_error());
         }
-        // 轮询收割(脚本同款 50 ms 档;期限 = 2 s,足够 interrupt 传输)
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        // 轮询收割(按调用方 timeout 推进)
+        let deadline = std::time::Instant::now() + timeout;
         loop {
             match self.reap() {
                 Ok(reaped) => {
@@ -270,13 +297,41 @@ impl SysfsUsbDevice {
                     break;
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    if std::time::Instant::now() >= deadline {
+                    let now = std::time::Instant::now();
+                    if now >= deadline {
+                        // SAFETY: 取消仍在飞行中的 URB 并阻塞收割,防止悬垂指针
+                        unsafe { libc::ioctl(self.fd, USBDEVFS_DISCARDURB, &mut urb) };
+                        let mut reaped: *mut UsbdevfsUrb = core::ptr::null_mut();
+                        unsafe {
+                            libc::ioctl(
+                                self.fd,
+                                USBDEVFS_REAPURB,
+                                &mut reaped as *mut *mut UsbdevfsUrb,
+                            )
+                        };
                         return Err(io::Error::new(
                             io::ErrorKind::TimedOut,
-                            "URB 在 2s 内未完成(设备无响应)",
+                            format!("URB 在 {timeout:?} 内未完成(设备无响应)"),
                         ));
                     }
-                    thread::sleep(REAP_POLL);
+                    let remaining_ms = (deadline - now)
+                        .as_millis()
+                        .clamp(1, REAP_POLL_TIMEOUT_MS)
+                        as libc::c_int;
+                    let mut pfd = libc::pollfd {
+                        fd: self.fd,
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    };
+                    // SAFETY: pfd 指向本函数栈上的有效 pollfd,nfds=1;
+                    // Linux usbfs 在 URB 完成可收割时唤醒 POLLOUT。
+                    let rc = unsafe { libc::poll(&mut pfd, 1, remaining_ms) };
+                    if rc < 0 {
+                        let poll_err = io::Error::last_os_error();
+                        if poll_err.raw_os_error() != Some(libc::EINTR) {
+                            return Err(poll_err);
+                        }
+                    }
                 }
                 // 设备重枚举中:命令已发出(视为成功),后续传输自然报错
                 Err(err)
@@ -338,7 +393,7 @@ impl UsbDevice for SysfsUsbDevice {
             ));
         }
         buf[..data.len()].copy_from_slice(data);
-        let n = self.transfer(EP_OUT, &mut buf)?;
+        let n = self.transfer(EP_OUT, &mut buf[..data.len()], WRITE_URB_TIMEOUT)?;
         if n < data.len() {
             return Err(io::Error::other(format!(
                 "URB 只写出 {n}/{} 字节",
@@ -349,26 +404,9 @@ impl UsbDevice for SysfsUsbDevice {
     }
 
     fn read_urb(&mut self, timeout: Duration) -> io::Result<Vec<u8>> {
-        let deadline = std::time::Instant::now() + timeout;
-        loop {
-            let mut buf = [0u8; URB_BUF_LEN];
-            match self.transfer(EP_IN, &mut buf) {
-                Ok(n) => return Ok(buf[..n].to_vec()),
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("设备在 {timeout:?} 内无输入 URB"),
-                    ));
-                }
-                Err(err) if err.kind() == io::ErrorKind::TimedOut => {
-                    if std::time::Instant::now() >= deadline {
-                        return Err(err);
-                    }
-                    thread::sleep(REAP_POLL);
-                }
-                Err(err) => return Err(err),
-            }
-        }
+        let mut buf = [0u8; URB_BUF_LEN];
+        let n = self.transfer(EP_IN, &mut buf, timeout)?;
+        Ok(buf[..n].to_vec())
     }
 }
 

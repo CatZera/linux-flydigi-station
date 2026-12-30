@@ -99,3 +99,37 @@ fn reactions_are_queued_only_when_their_command_is_sent() {
     assert_eq!(led[3], 0);
     assert!(fake.wait_reply(229).is_err(), "229 应答流已取尽");
 }
+
+#[test]
+fn fake_transport_rejects_malformed_frames_and_skips_foreign_frames_in_transact() {
+    let mut fake = FakeTransport::new();
+
+    // 畸形帧直接拒绝且不记入 sent()
+    let bad = vec![0x05u8, 0xec];
+    assert_eq!(
+        fake.transact(&bad).unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        fake.send(&bad).unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        fake.transact_payload_echo(&bad, &[0xf2, 0x03])
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert!(fake.sent().is_empty());
+
+    // transact 跳过普通输入帧与其它命令应答，匹配到目标应答
+    fake.push_reply(plain_input_frame());
+    fake.push_reply(parcel_reply_frame(229, 0));
+    fake.push_reply(parcel_reply_frame(236, 7));
+
+    let reply = fake
+        .transact(&[0x05, 236, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        .expect("transact 必须跳过无关帧并取到 236 应答");
+    assert_eq!(reply[15], 236);
+    assert_eq!(reply[3], 7);
+}

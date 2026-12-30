@@ -8,12 +8,11 @@
 //! 并遵守属主仲裁(`crate::arbitration` 与 docs/arbitration.md);
 //! 守护进程对中继句柄的分时复用传输见 ipc 模块的同名适配。
 
-use std::io::{self, Read, Write};
-use std::sync::mpsc::{self, Receiver};
+use std::io;
 use std::time::{Duration, Instant};
 
 use crate::arbitration::DeviceClaim;
-use crate::discovery::discover;
+use crate::discovery::find_dinput_vendors;
 use crate::hid::HidrawSource;
 use lfd_station_protocol::command::{
     CMD_REPORT_ID, COMMAND_FRAME_LEN, PARCEL_FRAME_LEN, command_echo, expects_write_ack,
@@ -65,7 +64,8 @@ pub trait CommandTransport {
 ///   byte 12 必须是 A0 标记)——校验与应答等待共用同一条族判据,
 ///   不在这里复述一份宽松的帧形状。
 pub(crate) fn validate_command_frame(command: &[u8]) -> io::Result<u8> {
-    let valid = command[0] == CMD_REPORT_ID
+    let valid = !command.is_empty()
+        && command[0] == CMD_REPORT_ID
         && match command.len() {
             COMMAND_FRAME_LEN => true,
             PARCEL_FRAME_LEN => expects_write_ack(command),
@@ -155,11 +155,18 @@ impl FakeTransport {
 
 impl CommandTransport for FakeTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
+        validate_command_frame(command)?;
         self.sent_frames.push(command.to_vec());
         self.fire_reaction(command);
-        self.replies
-            .pop_front()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "假传输层:应答已耗尽(设备静默)"))
+        while let Some(reply) = self.replies.pop_front() {
+            if reply_matches(command, &reply) {
+                return Ok(reply);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "假传输层:应答已耗尽(设备静默)",
+        ))
     }
 
     fn drain_pending(&mut self) {
@@ -180,11 +187,13 @@ impl CommandTransport for FakeTransport {
     }
 
     fn send(&mut self, command: &[u8]) -> io::Result<()> {
+        validate_command_frame(command)?;
         self.sent_frames.push(command.to_vec());
         Ok(())
     }
 
     fn transact_payload_echo(&mut self, command: &[u8], echo: &[u8]) -> io::Result<Vec<u8>> {
+        validate_command_frame(command)?;
         self.sent_frames.push(command.to_vec());
         // react 的"命令 → 应答流"触发不分等待路径(与 transact 同款)
         self.fire_reaction(command);
@@ -201,31 +210,106 @@ impl CommandTransport for FakeTransport {
     }
 }
 
-/// 真实实现:直连 hidraw 的 vendor 命令通道。
-///
-/// 打开形态(与内核 hidraw 语义一致):读侧与写侧各持一个对同一节点
-/// 的独立打开——内核把每条输入 report 投递到每一个打开的文件,因此
-/// 读线程在独立的句柄上阻塞扫流,命令写出走另一个句柄,互不阻塞。
-/// 应答的甄别只有一条判据:输入帧 byte 15 的命令回显等于所发命令
-/// (参考实现 `read_device_info`:O_RDWR、select 轮询至超时、
-/// `data[15] == cmd` 才算应答)。
+/// 静默设备的轮询间隔(每 2ms 试读一次非阻塞 fd)。
+pub(crate) const READ_POLL: Duration = Duration::from_millis(2);
+/// hidraw 单次 read 恰一份报文(输入帧 32 字节,64 字节缓冲足够)。
+pub(crate) const READ_BUF_LEN: usize = 64;
+
+/// 非阻塞 `HidDevice` 上的统一命令传输核心(CLI `HidrawTransport` 与守护进程
+/// `SharedVendorTransport` 共用,只有这一份实现)。
+pub(crate) struct NonBlockingIo<'a> {
+    pub(crate) dev: &'a mut dyn crate::hid::HidDevice,
+    pub(crate) timeout: Duration,
+    pub(crate) poll: Duration,
+}
+
+impl NonBlockingIo<'_> {
+    fn write_frame(&mut self, command: &[u8]) -> io::Result<()> {
+        validate_command_frame(command)?;
+        self.dev.write_all(command)?;
+        self.dev.flush()
+    }
+
+    fn wait_for(&mut self, what: &str, matches: impl Fn(&[u8]) -> bool) -> io::Result<Vec<u8>> {
+        let deadline = Instant::now() + self.timeout;
+        let mut buf = [0u8; READ_BUF_LEN];
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("设备在 {:?} 内未应答({what})", self.timeout),
+                ));
+            }
+            match self.dev.read(&mut buf) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotConnected,
+                        "设备输入流已关闭(手柄被拔出?)",
+                    ));
+                }
+                Ok(n) => {
+                    if matches(&buf[..n]) {
+                        return Ok(buf[..n].to_vec());
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    std::thread::sleep(self.poll.min(remaining));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
+impl CommandTransport for NonBlockingIo<'_> {
+    fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
+        self.write_frame(command)?;
+        self.wait_for(&format!("命令 {:#04x}", command[1]), |frame| {
+            reply_matches(command, frame)
+        })
+    }
+
+    fn drain_pending(&mut self) {
+        let mut buf = [0u8; READ_BUF_LEN];
+        loop {
+            match self.dev.read(&mut buf) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+        }
+    }
+
+    fn wait_reply(&mut self, cmd: u8) -> io::Result<Vec<u8>> {
+        self.wait_for(&format!("parcel 回显 {cmd:#04x}"), |frame| {
+            command_echo(frame) == Some(cmd)
+        })
+    }
+
+    fn send(&mut self, command: &[u8]) -> io::Result<()> {
+        self.write_frame(command)
+    }
+
+    fn transact_payload_echo(&mut self, command: &[u8], echo: &[u8]) -> io::Result<Vec<u8>> {
+        self.write_frame(command)?;
+        self.wait_for(&format!("payload 回显 {echo:02x?}"), |frame| {
+            is_payload_echo(frame, echo)
+        })
+    }
+}
+
+/// 真实实现:直连 hidraw 的非阻塞 vendor 命令通道(单一 fd 读写)。
 ///
 /// 属主仲裁:`claim` 由调用方先行申请并随传输持有——同一时刻只有
 /// 一个进程能对设备做命令事务(见 docs/arbitration.md)。
 pub struct HidrawTransport {
-    /// 写侧句柄:只写不读。
-    writer: Box<dyn crate::hid::HidDevice>,
-    /// 读线程交付的原始帧(阻塞读、逐帧转交)。
-    frames_rx: Receiver<Vec<u8>>,
+    device: Box<dyn crate::hid::HidDevice>,
     /// 应答等待期限(默认 2s,参考实现超时)。
     timeout: Duration,
     /// 属主仲裁凭据:传输存续期间持有,Drop 即释放。
     _claim: DeviceClaim,
 }
-
-/// 单次读入缓冲上限:输入帧 32 字节、应答同帧,64 字节与参考实现
-/// 的 `os.read(fd, 64)` 一致。
-const READ_BUF_LEN: usize = 64;
 
 // 测试断言(unwrap_err/expect_err)需要 Debug;句柄内部不可打印。
 impl std::fmt::Debug for HidrawTransport {
@@ -240,38 +324,49 @@ impl HidrawTransport {
     /// 默认应答等待期限(参考实现 `read_device_info` 的 2.0 s)。
     pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 
-    /// 发现 Apex 4 vendor 接口并打开命令通道。
-    ///
-    /// `claim` 必须是调用方已申请成功的属主凭据(申请失败即"设备被
-    /// 守护进程持有",调用方就该停止,不该走到这里)。手柄不在/无权限
-    /// 时返回 [`io::ErrorKind::NotFound`]——安静降级由 CLI 入口负责。
+    /// 发现 Apex 4 vendor 接口并以非阻塞模式打开命令通道。
     pub fn open(source: &dyn HidrawSource, claim: DeviceClaim) -> io::Result<Self> {
-        let found = discover(source).ok_or_else(|| {
-            io::Error::new(
+        let candidates = find_dinput_vendors(source);
+        if candidates.is_empty() {
+            return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "未找到 Flydigi Apex 4(检查 USB 连接与 udev 权限)",
-            )
-        })?;
-        // 读侧独立打开第二个句柄;失败(设备刚拔走)按未找到处理
-        let reader = source.open(&found.node).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "Apex 4 vendor 接口无法打开(可能刚被拔出或无权限)",
-            )
-        })?;
+            ));
+        }
 
-        let (frames_tx, frames_rx) = mpsc::channel::<Vec<u8>>();
-        std::thread::Builder::new()
-            .name("lfd-stationctl-hidraw-reader".into())
-            .spawn(move || pump_frames(reader, frames_tx))
-            .map_err(io::Error::other)?;
+        let mut perm_denied: Option<(std::path::PathBuf, io::Error)> = None;
+        for node in candidates {
+            match source.open_nonblocking(&node) {
+                Ok(device) => {
+                    return Ok(Self {
+                        device,
+                        timeout: Self::DEFAULT_TIMEOUT,
+                        _claim: claim,
+                    });
+                }
+                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                    if perm_denied.is_none() {
+                        perm_denied = Some((node.dev_path, err));
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
 
-        Ok(Self {
-            writer: found.device,
-            frames_rx,
-            timeout: Self::DEFAULT_TIMEOUT,
-            _claim: claim,
-        })
+        if let Some((dev_path, err)) = perm_denied {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "无权打开 Apex 4 vendor 接口 {} (请检查 udev 规则 72-lfd-stationd.rules): {err}",
+                    dev_path.display()
+                ),
+            ));
+        }
+
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "Apex 4 vendor 接口无法打开(可能刚被拔出或无权限)",
+        ))
     }
 
     /// 覆盖应答等待期限(测试注入用)。
@@ -279,99 +374,34 @@ impl HidrawTransport {
         self.timeout = timeout;
         self
     }
-}
 
-/// 读线程主体:阻塞读、逐帧转交;读出错(设备拔出)或接收端关闭
-/// 即退出。线程随传输对象的接收端一同消亡。
-fn pump_frames(mut reader: Box<dyn crate::hid::HidDevice>, frames_tx: mpsc::Sender<Vec<u8>>) {
-    let mut buf = [0u8; READ_BUF_LEN];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => break, // EOF:设备已移除
-            Ok(n) => {
-                if frames_tx.send(buf[..n].to_vec()).is_err() {
-                    break; // 传输已 Drop:没有人在等了
-                }
-            }
-            Err(_) => break, // ENODEV 等:设备已拔出
+    fn io(&mut self) -> NonBlockingIo<'_> {
+        NonBlockingIo {
+            dev: self.device.as_mut(),
+            timeout: self.timeout,
+            poll: READ_POLL,
         }
     }
 }
 
 impl CommandTransport for HidrawTransport {
     fn transact(&mut self, command: &[u8]) -> io::Result<Vec<u8>> {
-        // 应答判据(写族按族、其余按字面回显)归一在 reply_matches,
-        // 与守护进程共享句柄传输共用同一份,不从帧形状重新推导。
-        let cmd = self.write_command(command)?;
-        self.wait_for_reply(&format!("命令 {cmd:#04x}"), |frame| {
-            reply_matches(command, frame)
-        })
+        self.io().transact(command)
     }
 
     fn send(&mut self, command: &[u8]) -> io::Result<()> {
-        self.write_command(command).map(|_| ())
+        self.io().send(command)
     }
 
     fn transact_payload_echo(&mut self, command: &[u8], echo: &[u8]) -> io::Result<Vec<u8>> {
-        self.write_command(command)?;
-        self.wait_for_reply(&format!("payload 回显 {echo:02x?}"), |frame| {
-            is_payload_echo(frame, echo)
-        })
+        self.io().transact_payload_echo(command, echo)
     }
 
     fn drain_pending(&mut self) {
-        // 非阻塞排空读线程已交付的全部帧;此后到达的帧不受影响
-        while self.frames_rx.try_recv().is_ok() {}
+        self.io().drain_pending();
     }
 
     fn wait_reply(&mut self, cmd: u8) -> io::Result<Vec<u8>> {
-        self.wait_for_reply(&format!("parcel 回显 {cmd:#04x}"), |frame| {
-            command_echo(frame) == Some(cmd)
-        })
-    }
-}
-
-impl HidrawTransport {
-    /// 校验并写出一条命令帧,返回命令字节。
-    fn write_command(&mut self, command: &[u8]) -> io::Result<u8> {
-        let cmd = validate_command_frame(command)?;
-        self.writer.write_all(command)?;
-        self.writer.flush()?;
-        Ok(cmd)
-    }
-
-    /// 在应答期限内逐帧扫描输入流,直到某帧被 `matches` 判为应答;
-    /// 其余帧(普通输入流、别的命令的应答)一律跳过。
-    fn wait_for_reply(
-        &mut self,
-        what: &str,
-        matches: impl Fn(&[u8]) -> bool,
-    ) -> io::Result<Vec<u8>> {
-        let deadline = Instant::now() + self.timeout;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("设备在 {:?} 内未应答({what})", self.timeout),
-                ));
-            }
-            let frame = self
-                .frames_rx
-                .recv_timeout(remaining)
-                .map_err(|e| match e {
-                    mpsc::RecvTimeoutError::Timeout => io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("设备在 {:?} 内未应答({what})", self.timeout),
-                    ),
-                    mpsc::RecvTimeoutError::Disconnected => {
-                        io::Error::new(io::ErrorKind::NotConnected, "设备输入流已关闭(手柄被拔出?)")
-                    }
-                })?;
-            if matches(&frame) {
-                return Ok(frame);
-            }
-            // 普通输入帧或别的命令的应答:继续等
-        }
+        self.io().wait_reply(cmd)
     }
 }

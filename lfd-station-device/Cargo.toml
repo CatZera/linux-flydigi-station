@@ -1,0 +1,10 @@
+[package]
+name = "lfd-station-device"
+description = "Flydigi Apex 4 共享设备与 OS 边界层(hidraw/sysfs/usbfs/传输/配置槽事务)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lfd-station-protocol = { path = "../lfd-station-protocol" }
+libc = "0.2.191"

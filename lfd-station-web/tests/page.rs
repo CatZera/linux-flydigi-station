@@ -137,11 +137,57 @@ async fn index_serves_the_panel_with_all_controls_inline() {
     assert!(page.contains("/api/rumble"));
     assert!(page.contains("2000"), "2s 自动刷新");
 
-    // 无外链资源:绝对 URL 一律不许出现(离线可用)
-    assert!(!page.contains("http://"), "页面不许外链");
-    assert!(!page.contains("https://"), "页面不许外链");
+    // 双摇杆同屏契约
+    for id in [
+        "id=\"stick-radar-L\"",
+        "id=\"stick-radar-R\"",
+        "id=\"stick-curve-L\"",
+        "id=\"stick-curve-R\"",
+    ] {
+        assert!(page.contains(id), "双摇杆页缺 {id}");
+    }
+
+    // 反馈与社区页替换原「系统与边界」
+    assert!(!page.contains("系统与边界"), "应已移除「系统与边界」文案");
+    assert!(
+        !page.contains("data-panel=\"system\""),
+        "应已移除 data-panel=\"system\""
+    );
+    assert!(
+        page.contains("data-panel=\"feedback\""),
+        "缺 data-panel=\"feedback\""
+    );
+    assert!(page.contains("反馈与社区"), "缺「反馈与社区」导航/文案");
+    assert!(page.contains("id=\"fb-copy-btn\""), "缺诊断报告复制按钮");
+    assert!(
+        page.contains("https://github.com/CatZera/linux-flydigi-station/issues"),
+        "缺 GitHub Issues 引导链接"
+    );
+
+    // 离线资源守卫:禁止任何外部资源加载,仅允许本地 /assets/ 以及指向本仓库的 https:// 跳转链接
+    assert!(!page.contains("http://"), "页面不许出现 http://");
     assert!(!page.contains("<link"), "不许外链样式表");
-    assert!(!page.contains("src="), "不许外链脚本/图片资源");
+    assert!(!page.contains("url(http"), "CSS 不许外链资源");
+    assert!(!page.contains("@import"), "CSS 不许 @import");
+    assert!(!page.contains("fetch(\"http"), "fetch 不许请求外部 URL");
+    assert!(!page.contains("fetch('http"), "fetch 不许请求外部 URL");
+    for rest in page.split("https://").skip(1) {
+        assert!(
+            rest.starts_with("github.com/CatZera/linux-flydigi-station"),
+            "https:// 仅允许白名单仓库链接,实际 https://{rest:.60}"
+        );
+    }
+    for rest in page.split("src=").skip(1) {
+        let trimmed = rest.trim_start();
+        let path = trimmed
+            .strip_prefix('"')
+            .or_else(|| trimmed.strip_prefix('\''))
+            .unwrap_or(trimmed);
+        assert!(
+            path.starts_with("/assets/"),
+            "src= 只允许引用本地 /assets/ 资源,实际 {path:.40}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

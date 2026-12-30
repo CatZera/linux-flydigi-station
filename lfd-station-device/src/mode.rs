@@ -20,11 +20,10 @@ use std::io;
 use std::thread;
 use std::time::Duration;
 
+use lfd_station_protocol::ipc::ModeReportPayload;
 use lfd_station_protocol::xinput_screen::{CMD_SWITCH_TO_DINPUT, encode_xinput_command};
 
-use crate::json::Json;
-use crate::lcd_upload::{UploadPhase, UploadSnapshot};
-use crate::usbfs::{DINPUT_PID, DINPUT_VID, UsbFs, XINPUT_PID, XINPUT_VID};
+use crate::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
 /// 手柄当前的 USB 模式(sysfs VID:PID 探测的三种结果)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,17 +88,7 @@ pub fn run_mode_dinput(usb: &dyn UsbFs, wait: Option<ModeWait>) -> io::Result<St
         PadMode::XInput => {}
     }
 
-    let mut device = usb
-        .open(XINPUT_VID, XINPUT_PID)
-        .map_err(|err| io::Error::other(format!("打开 045e:028e 失败(手柄可能已拔出):{err}")))?;
-    device.detach_kernel_driver().map_err(|err| {
-        io::Error::other(format!(
-            "detach 内核驱动 xpad 失败(需要 root/udev 权限):{err}"
-        ))
-    })?;
-    device.claim_interface().map_err(|err| {
-        io::Error::other(format!("声明 interface 0 失败(可能被其他程序占用):{err}"))
-    })?;
+    let mut device = usb.claim_xinput()?;
 
     let frame = encode_xinput_command(CMD_SWITCH_TO_DINPUT, &[]);
     device.write_urb(&frame).map_err(|err| {
@@ -117,6 +106,43 @@ pub fn run_mode_dinput(usb: &dyn UsbFs, wait: Option<ModeWait>) -> io::Result<St
         Ok(format!(
             "{base}\n{} 秒内未见 04b4:2412 回归:重枚举可能仍在进行,lfd-stationd 会在手柄出现时自动接管。",
             wait_seconds(&wait)
+        ))
+    }
+}
+
+/// 尽力退回 DInput(LCD 上传收尾与中途失败退回共用):持句柄时直接发
+/// `A5 17`;没句柄时经 `claim_xinput` 重新接管后再发,随后轮询等
+/// `04b4:2412` 回归。
+pub fn switch_back_to_dinput(
+    device: Option<Box<dyn UsbDevice>>,
+    usb: &dyn UsbFs,
+    polls: u32,
+    poll_interval: Duration,
+) -> Result<(), String> {
+    let mut device = match device {
+        Some(device) => device,
+        None => usb
+            .claim_xinput()
+            .map_err(|err| format!("重新打开 XInput 接口失败:{err}"))?,
+    };
+    let frame = encode_xinput_command(CMD_SWITCH_TO_DINPUT, &[]);
+    let written = device.write_urb(&frame);
+    drop(device);
+    if let Err(err) = written {
+        return Err(format!("发送 A5 17 失败:{err}"));
+    }
+    for _ in 0..polls {
+        if usb.present(DINPUT_VID, DINPUT_PID) {
+            return Ok(());
+        }
+        thread::sleep(poll_interval);
+    }
+    if usb.present(DINPUT_VID, DINPUT_PID) {
+        Ok(())
+    } else {
+        Err(format!(
+            "等待 {DINPUT_VID:04x}:{DINPUT_PID:04x} 回归失败:等待超时({}×{poll_interval:?})",
+            polls.max(1)
         ))
     }
 }
@@ -149,7 +175,11 @@ fn wait_seconds(wait: &ModeWait) -> u64 {
 /// (面板不得给切回按钮,上传线程占着 XInput 通道);lcd 终态
 /// needs_replug → "上传中断需重置"(daemon 的 A5 17 退回已失败过,
 /// 提示拔插而不是再切);最后才按 USB 三态如实报 XInput/不在位。
-pub fn mode_report(usb: &dyn UsbFs, lcd: &UploadSnapshot) -> Json {
+pub fn mode_report(
+    usb: &dyn UsbFs,
+    upload_active: bool,
+    upload_needs_replug: bool,
+) -> ModeReportPayload {
     let mode = detect_mode(usb);
     let (reason, hint, can_switch_back) = match mode {
         PadMode::DInput => (
@@ -158,13 +188,13 @@ pub fn mode_report(usb: &dyn UsbFs, lcd: &UploadSnapshot) -> Json {
             false,
         ),
         PadMode::XInput | PadMode::Absent => {
-            if lcd.phase.is_active() {
+            if upload_active {
                 (
                     "uploading",
                     "LCD 上传进行中:手柄暂时离线属正常,结束后中继自动恢复",
                     false,
                 )
-            } else if lcd.phase == UploadPhase::NeedsReplug {
+            } else if upload_needs_replug {
                 (
                     "needs_replug",
                     "LCD 上传中断,手柄留在 XInput 模式:请拔插一次手柄恢复(无需断电)",
@@ -187,12 +217,12 @@ pub fn mode_report(usb: &dyn UsbFs, lcd: &UploadSnapshot) -> Json {
             }
         }
     };
-    Json::obj(vec![
-        ("mode", Json::str(mode_str(mode))),
-        ("reason", Json::str(reason)),
-        ("hint", Json::str(hint)),
-        ("can_switch_back", Json::Bool(can_switch_back)),
-    ])
+    ModeReportPayload {
+        mode: mode_str(mode).to_string(),
+        reason: reason.to_string(),
+        hint: hint.to_string(),
+        can_switch_back,
+    }
 }
 
 /// mode 三态的字符串形态(负载 `mode` 字段;取值只增不改)。

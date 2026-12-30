@@ -8,9 +8,7 @@
 - **`lfd-stationctl` CLI**:设备信息/电量、震动测试、灯效、睡眠时间;配置档
   (790B config blob + 500B LED blob)的备份/恢复/恢复出厂,以及与
   Windows/mac 社区的 `.fdgprofile` 互导。
-- **`lfd-station-web` Web 面板(可选)**:浏览器里的控制台——手柄状态、灯效、
-  震动测试、LCD 壁纸/动画上传(进度条)与屏幕设置;命令经守护进程 socket
-  执行,无需停服务(只绑 127.0.0.1)。
+- **`lfd-station-web` Web 面板(可选)**:浏览器里的离线空间站控制台（双主题：旗舰暗钛 / Linux 极客 TUI）——总览与 8 槽配置档、RGB/震动/休眠/握把缩放、按键与背键、6 模式 ForceAdapt 力反馈扳机、宏编辑器、双摇杆 60 Hz 实时圆度雷达与贝塞尔曲线、6 轴陀螺仪地平线、实时测试与 32B Wire Hex 监视器、LCD 160×80 PNG/GIF 壁纸动画上传、以及社区反馈与一键诊断；命令经守护进程 socket 执行（亚毫秒级响应），无需停服务（默认只绑 `127.0.0.1`）。
 
 作为飞智空间站 + 驱动的 Linux 开源替代(MIT)。
 
@@ -25,25 +23,25 @@
   sleep timer; profile backup / restore / factory reset (790-byte config
   blob + 500-byte LED blob), plus `.fdgprofile` interop with the
   Windows/mac community.
-- **`lfd-station-web` web panel (optional)**: a browser console — pad
-  status, LED effects, rumble test, LCD wallpaper/animation upload (with
-  progress) and screen settings; commands go through the daemon's
-  socket (binds 127.0.0.1 only).
+- **`lfd-station-web` web panel (optional)**: a fully offline browser console
+  (dual themes: Flagship Titanium & Linux Geek TUI) — overview & 8-slot profile
+  manager, RGB/rumble/sleep/grip vibration, buttons & M1–M4 paddles, 6-mode
+  ForceAdapt triggers, macro timeline editor, dual-stick 60 Hz circularity radar
+  & Bezier curves, 6-axis gyro horizon, live input & 32-byte wire hex inspector,
+  160×80 LCD PNG/GIF uploader, and community issue diagnostics; commands go
+  through the daemon's Unix socket (sub-millisecond RTT, binds `127.0.0.1` only).
 
 An open-source (MIT) Linux replacement for the Flydigi Space Station + driver.
 
 ## 状态 / Status
 
-中文:MVP 代码完成(工单 01–13),**实机验收尚未执行**(开发期手柄未插,
-不虚构任何"已验证"结果)。插上手柄后的验收步骤见
-[docs/acceptance.md](docs/acceptance.md);逐命令的实机待验清单与离线
-测试覆盖见 [docs/verified.md](docs/verified.md)。
+中文:**已在真实硬件（Flydigi Apex 4，有线，固件 `6.8.3.6`，Arch Linux）完成全栈实机验证**——包括 500 Hz 虚拟 DualSense Edge 中继、6 轴 IMU、8 槽读写与激活切换、`05 50 02/03` Flash 保存、`05 F5 01` 子模组版本、RGB/震动/休眠、改键/6 模式 ForceAdapt/宏/摇杆/体感/握把震动往返、`.fdgprofile` 互导、USB `XInput ↔ DInput` 双向模式切换、以及普通用户免 root 的 LCD 160×80 PNG（~6.7s）与 3 帧 GIF（~15.5s）小屏上传。完整逐项实机验证表与尚待覆盖项（如 2.4G 底座、长时拔插循环）如实记于 [docs/verified.md](docs/verified.md)，验收 runbook 见 [docs/acceptance.md](docs/acceptance.md)。
 
-English: MVP code complete (tickets 01–13); **on-hardware acceptance has
-not been run yet** (the pad was unplugged during development — no
-"verified" claims are fabricated). The step-by-step acceptance runbook is
-[docs/acceptance.md](docs/acceptance.md); the per-command hardware
-checklist and offline test coverage live in [docs/verified.md](docs/verified.md).
+欢迎在 [GitHub Issues](https://github.com/CatZera/linux-flydigi-station/issues) 反馈问题、提交不同固件/底座的实机报告或提出新功能建议！
+
+English:**Full-stack hardware-verified on a real Flydigi Apex 4 (wired, firmware `6.8.3.6`, Arch Linux)** — including 500 Hz virtual DualSense Edge relay, 6-axis IMU, 8-slot profile listing & switching, `05 50 02/03` flash save, `05 F5 01` module versions, RGB/rumble/sleep, keymap/6-mode ForceAdapt/macros/stick/motion/grip vibration round-trips, `.fdgprofile` import/export, bidirectional USB `XInput ↔ DInput` switching, and unprivileged 160×80 LCD PNG (~6.7s) & 3-frame GIF (~15.5s) uploads. See [docs/verified.md](docs/verified.md) for the exact per-command verification log (and remaining items such as 2.4 GHz dock testing), and [docs/acceptance.md](docs/acceptance.md) for the acceptance runbook.
+
+Bug reports, hardware/firmware compatibility reports, and feature requests are very welcome at [GitHub Issues](https://github.com/CatZera/linux-flydigi-station/issues)!
 
 - 需求 spec:`.scratch/mvp/spec.md`
 - 配置档备份格式:`docs/dump-format.md`;`lfd-stationctl config import-fdg` /

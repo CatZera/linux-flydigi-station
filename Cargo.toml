@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "lfd-station-device",
     "lfd-station-protocol",
     "lfd-station-screen",
     "lfd-station-web",

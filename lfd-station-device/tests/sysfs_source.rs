@@ -4,9 +4,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use lfd_stationd::discovery::discover;
-use lfd_stationd::hid::HidrawSource;
-use lfd_stationd::sysfs::SysfsHidrawSource;
+use lfd_station_device::discovery::discover;
+use lfd_station_device::hid::HidrawSource;
+use lfd_station_device::sysfs::SysfsHidrawSource;
 
 /// 接口 2(vendor 0xFFA0)真实描述符,44 字节,逐字转抄 PROTOCOL.md 附录。
 const IFACE2_VENDOR_FFA0: &[u8] = &[
@@ -136,7 +136,7 @@ fn trait_open_nonblocking_returns_an_idle_stream_not_a_blocking_one() {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use lfd_stationd::hid::{HidDevice, HidrawNode, HidrawSource};
+    use lfd_station_device::hid::{HidDevice, HidrawNode, HidrawSource};
 
     let sys = FakeSys::new("nonblock");
     sys.node("hidraw5", IFACE2_VENDOR_FFA0);

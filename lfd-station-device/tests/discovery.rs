@@ -8,8 +8,8 @@ use std::cell::Cell;
 use std::io::{self, Cursor, Read, Write};
 use std::path::PathBuf;
 
-use lfd_stationd::discovery::discover;
-use lfd_stationd::hid::{HidDevice, HidrawNode, HidrawSource};
+use lfd_station_device::discovery::{discover, find_dinput_vendors};
+use lfd_station_device::hid::{HidDevice, HidrawNode, HidrawSource};
 
 /// 接口 2(vendor 0xFFA0)真实描述符,44 字节,逐字转抄 PROTOCOL.md 附录。
 const IFACE2_VENDOR_FFA0: &[u8] = &[
@@ -147,4 +147,19 @@ fn repeated_discovery_is_idempotent() {
     assert_eq!(a.as_deref(), Some("hidraw5"));
     // 每次发现都真实重开设备,而不是缓存旧句柄
     assert_eq!(pad.open_attempts.get(), 3);
+}
+
+#[test]
+fn find_dinput_vendors_sorts_deterministically_without_opening() {
+    let mut pads = FakeHidraw::with(vec![
+        node("hidraw10", IFACE2_VENDOR_FFA0),
+        node("hidraw3", IFACE0_GAMEPAD_HEAD),
+        node("hidraw2", IFACE2_VENDOR_FFA0),
+    ]);
+    pads.deny_open = true;
+
+    let found = find_dinput_vendors(&pads);
+    let names: Vec<&str> = found.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(names, vec!["hidraw2", "hidraw10"]);
+    assert_eq!(pads.open_attempts.get(), 0, "find_dinput_vendors 绝不能触发 open()");
 }

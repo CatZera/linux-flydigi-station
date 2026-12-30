@@ -8,9 +8,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use lfd_station_device::config_slot::encode_hex;
 use lfd_station_protocol::command::DeviceInfo;
+use lfd_station_protocol::ipc::{LiveInputFrame, LiveInputPayload, StatusV1Payload};
+use lfd_station_protocol::vendor_input::VendorInput;
 
-use crate::json::Json;
 use crate::rate::RateCounter;
 
 /// 当前协议版本(schema 字段值)。
@@ -33,25 +35,26 @@ pub struct StatusV1 {
 }
 
 impl StatusV1 {
-    /// 渲染成 v1 JSON 对象(字段序即输出序,见金样本)。
-    pub fn to_json(&self) -> Json {
-        let info =
-            |field: fn(&DeviceInfo) -> Json| self.info.as_ref().map(field).unwrap_or(Json::Null);
-        Json::obj(vec![
-            ("schema", Json::Num(STATUS_SCHEMA_V1 as f64)),
-            ("version", Json::str(env!("CARGO_PKG_VERSION"))),
-            ("device_present", Json::Bool(self.present)),
-            ("connection", info(|i| Json::Num(i.connection as f64))),
-            ("battery_level", info(|i| Json::Num(i.battery_level as f64))),
-            (
-                "battery_charging",
-                info(|i| Json::Bool(i.battery_charging())),
-            ),
-            ("firmware", info(|i| Json::str(i.firmware_version()))),
-            ("cpu_type", info(|i| Json::Num(i.cpu_type as f64))),
-            ("relay_hz", Json::Num(self.relay_hz as f64)),
-            ("imu_streaming", Json::Bool(self.imu_streaming)),
-        ])
+    /// 渲染成强类型 v1 负载结构体(字段序即输出序)。
+    pub fn to_payload(&self) -> StatusV1Payload {
+        let info = self.info.as_ref();
+        StatusV1Payload {
+            schema: STATUS_SCHEMA_V1,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            device_present: self.present,
+            connection: info.map(|i| i.connection),
+            battery_level: info.map(|i| i.battery_level),
+            battery_charging: info.map(|i| i.battery_charging()),
+            firmware: info.map(|i| i.firmware_version()),
+            cpu_type: info.map(|i| i.cpu_type),
+            relay_hz: self.relay_hz,
+            imu_streaming: self.imu_streaming,
+        }
+    }
+
+    /// 渲染成 `serde_json::Value`。
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::to_value(self.to_payload()).expect("StatusV1Payload 必然可序列化")
     }
 }
 
@@ -81,6 +84,18 @@ pub trait DaemonStatus: Send + Sync {
     fn session_detached(&self);
     /// 中继了一帧 vendor 输入(报文率计数)。
     fn input_frame(&self);
+    /// 中继了一帧已解码的 vendor 输入(含原始 32 字节快照)。
+    fn record_input(&self, _input: &VendorInput, _raw: &[u8; 32]) {
+        self.input_frame();
+    }
+    /// 记录当前正在服务的 hidraw 节点名。
+    fn set_active_node(&self, _node: Option<&str>) {}
+    /// 记录最近一次打开节点失败的错误。
+    fn set_open_error(&self, _node: &str, _error: &str) {}
+    /// 记录最近一次创建虚拟设备失败的错误。
+    fn set_uhid_error(&self, _error: &str) {}
+    /// 清除打开/虚拟设备错误诊断。
+    fn clear_errors(&self) {}
 }
 
 /// 守护进程的共享状态:主循环观测写入,socket 读快照。
@@ -99,6 +114,12 @@ struct StatusState {
     info_at: Option<u64>,
     rate: Option<RateCounter>,
     imu_streaming: bool,
+    input_seq: u64,
+    last_input: Option<VendorInput>,
+    last_raw: Option<[u8; 32]>,
+    active_node: Option<String>,
+    last_open_error: Option<String>,
+    last_uhid_error: Option<String>,
 }
 
 impl StatusCore {
@@ -149,6 +170,71 @@ impl StatusCore {
         state.info = Some(info);
         state.info_at = Some(now);
     }
+
+    /// 无锁快通道的实时 `0x04` 输入快照与诊断错误面。
+    pub fn live_input(&self) -> LiveInputPayload {
+        let now = self.clock.now_ms();
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let relay_hz = state.rate.as_ref().map_or(0, |rate| rate.rate(now));
+        let input = match (state.last_input.as_ref(), state.last_raw.as_ref()) {
+            (Some(i), Some(raw)) => Some(build_live_input_frame(i, raw)),
+            _ => None,
+        };
+        LiveInputPayload {
+            present: state.present,
+            seq: state.input_seq,
+            relay_hz,
+            active_node: state.active_node.clone(),
+            last_open_error: state.last_open_error.clone(),
+            last_uhid_error: state.last_uhid_error.clone(),
+            input,
+        }
+    }
+}
+
+fn build_live_input_frame(i: &VendorInput, raw: &[u8; 32]) -> LiveInputFrame {
+    let mut pressed = Vec::new();
+    let buttons = [
+        (i.a, "A"),
+        (i.b, "B"),
+        (i.x, "X"),
+        (i.y, "Y"),
+        (i.lb, "LB"),
+        (i.rb, "RB"),
+        (i.l2_pressed || i.l2 > 0, "LT"),
+        (i.r2_pressed || i.r2 > 0, "RT"),
+        (i.l3, "L3"),
+        (i.r3, "R3"),
+        (i.dpad_up, "UP"),
+        (i.dpad_down, "DOWN"),
+        (i.dpad_left, "LEFT"),
+        (i.dpad_right, "RIGHT"),
+        (i.select, "SELECT"),
+        (i.start, "START"),
+        (i.home, "HOME"),
+        (i.paddles[0], "M1"),
+        (i.paddles[1], "M2"),
+        (i.paddles[2], "M3"),
+        (i.paddles[3], "M4"),
+    ];
+    for (active, name) in buttons {
+        if active {
+            pressed.push(name.to_string());
+        }
+    }
+    LiveInputFrame {
+        pressed,
+        left_stick: [i.left_stick.0, i.left_stick.1],
+        right_stick: [i.right_stick.0, i.right_stick.1],
+        l2: i.l2,
+        r2: i.r2,
+        gyro: [i.gyro_pitch, i.gyro_yaw, i.gyro_roll],
+        accel: i.accel,
+        raw_hex: encode_hex(raw),
+    }
 }
 
 impl DaemonStatus for StatusCore {
@@ -175,6 +261,9 @@ impl DaemonStatus for StatusCore {
         state.info = None;
         state.info_at = None;
         state.rate = None;
+        state.last_input = None;
+        state.last_raw = None;
+        state.active_node = None;
     }
 
     fn input_frame(&self) {
@@ -186,5 +275,52 @@ impl DaemonStatus for StatusCore {
         if let Some(rate) = state.rate.as_mut() {
             rate.record(now);
         }
+    }
+
+    fn record_input(&self, input: &VendorInput, raw: &[u8; 32]) {
+        let now = self.clock.now_ms();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(rate) = state.rate.as_mut() {
+            rate.record(now);
+        }
+        state.input_seq = state.input_seq.wrapping_add(1);
+        state.last_input = Some(*input);
+        state.last_raw = Some(*raw);
+    }
+
+    fn set_active_node(&self, node: Option<&str>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.active_node = node.map(ToString::to_string);
+    }
+
+    fn set_open_error(&self, node: &str, error: &str) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.last_open_error = Some(format!("{node}: {error}"));
+    }
+
+    fn set_uhid_error(&self, error: &str) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.last_uhid_error = Some(error.to_string());
+    }
+
+    fn clear_errors(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.last_open_error = None;
+        state.last_uhid_error = None;
     }
 }

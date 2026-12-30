@@ -67,6 +67,25 @@ fn charging_sentinel_and_wired_connection_are_rendered_with_their_semantics() {
 
 #[test]
 fn unparseable_reply_is_an_error_not_a_guess() {
+    use lfd_stationctl::transport::CommandTransport;
+
+    struct RawReplyTransport(Vec<u8>);
+    impl CommandTransport for RawReplyTransport {
+        fn transact(&mut self, _: &[u8]) -> io::Result<Vec<u8>> {
+            Ok(self.0.clone())
+        }
+        fn drain_pending(&mut self) {}
+        fn wait_reply(&mut self, _: u8) -> io::Result<Vec<u8>> {
+            unreachable!()
+        }
+        fn send(&mut self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+        fn transact_payload_echo(&mut self, _: &[u8], _: &[u8]) -> io::Result<Vec<u8>> {
+            unreachable!()
+        }
+    }
+
     // 回显不是 236 的普通输入帧(`04 FE …`,byte 15 不在回显集合):
     // 宁可报错也不展示猜出来的字段
     let mut plain = [0u8; 32];
@@ -74,10 +93,9 @@ fn unparseable_reply_is_an_error_not_a_guess() {
     plain[1] = 0xfe;
     plain[15] = 0x1a;
 
-    let mut fake = FakeTransport::new();
-    fake.push_reply(plain.to_vec());
+    let mut raw = RawReplyTransport(plain.to_vec());
 
-    let err = run_info(&mut fake).unwrap_err();
+    let err = run_info(&mut raw).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
 }
 

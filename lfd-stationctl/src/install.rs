@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use lfd_stationd::install as pkg;
+use lfd_station_device::install as pkg;
 
 /// 安装:写用户侧文件 + 暂存 udev 规则,返回给用户看的完整指引
 /// (含 fish 语法的 root 步骤)。

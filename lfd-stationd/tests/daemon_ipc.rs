@@ -11,28 +11,39 @@ use std::time::Duration;
 
 use lfd_station_protocol::command::CMD_GET_DEVICE_INFO;
 use lfd_stationd::ipc::{DaemonIpc, IpcHandler, Request, Response};
-use lfd_stationd::json::Json;
 use lfd_stationd::shared_device::SharedVendor;
 use lfd_stationd::status::{Clock, DaemonStatus, StatusCore};
+use serde_json::Value;
 
 // ---------------------------------------------------------------------------
 // 假件:可投帧的假设备、步进假时钟
 // ---------------------------------------------------------------------------
 
+type Reactions = Arc<Mutex<VecDeque<(u8, Vec<Vec<u8>>)>>>;
+
 struct FakeDevice {
     incoming: Arc<Mutex<VecDeque<Vec<u8>>>>,
     written: Arc<Mutex<Vec<Vec<u8>>>>,
+    reactions: Reactions,
 }
 
 #[derive(Clone)]
 struct DeviceScript {
     incoming: Arc<Mutex<VecDeque<Vec<u8>>>>,
     written: Arc<Mutex<Vec<Vec<u8>>>>,
+    reactions: Reactions,
 }
 
 impl DeviceScript {
     fn push(&self, frame: Vec<u8>) {
         self.incoming.lock().unwrap().push_back(frame);
+    }
+
+    fn react(&self, cmd: u8, frames: impl IntoIterator<Item = Vec<u8>>) {
+        self.reactions
+            .lock()
+            .unwrap()
+            .push_back((cmd, frames.into_iter().collect()));
     }
 
     fn sent(&self) -> Vec<Vec<u8>> {
@@ -48,12 +59,18 @@ impl FakeDevice {
     fn with(frames: impl IntoIterator<Item = Vec<u8>>) -> (Self, DeviceScript) {
         let incoming = Arc::new(Mutex::new(frames.into_iter().collect::<VecDeque<_>>()));
         let written = Arc::new(Mutex::new(Vec::new()));
+        let reactions = Arc::new(Mutex::new(VecDeque::new()));
         (
             Self {
                 incoming: Arc::clone(&incoming),
                 written: Arc::clone(&written),
+                reactions: Arc::clone(&reactions),
             },
-            DeviceScript { incoming, written },
+            DeviceScript {
+                incoming,
+                written,
+                reactions,
+            },
         )
     }
 }
@@ -73,6 +90,16 @@ impl Read for FakeDevice {
 impl Write for FakeDevice {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.written.lock().unwrap().push(buf.to_vec());
+        if let Some(&cmd) = buf.get(1) {
+            let mut reactions = self.reactions.lock().unwrap();
+            if let Some(pos) = reactions.iter().position(|(c, _)| *c == cmd) {
+                let (_, frames) = reactions.remove(pos).unwrap();
+                let mut inc = self.incoming.lock().unwrap();
+                for f in frames {
+                    inc.push_back(f);
+                }
+            }
+        }
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -136,11 +163,15 @@ impl World {
     }
 }
 
-fn ok_data(response: Response) -> Json {
+fn ok_data(response: Response) -> Value {
     match response {
         Response::Ok(data) => data,
         Response::Err(message) => panic!("预期 ok 响应,得到错误:{message}"),
     }
+}
+
+fn json_val(s: &str) -> Value {
+    serde_json::from_str(s).unwrap()
 }
 
 // ---------------------------------------------------------------------------
@@ -151,10 +182,12 @@ fn ok_data(response: Response) -> Json {
 fn status_without_a_device_reports_the_absent_snapshot() {
     let w = world();
     assert_eq!(
-        ok_data(w.ipc.handle(Request::Status)).dump(),
-        "{\"schema\":1,\"version\":\"0.1.0\",\"device_present\":false,\"connection\":null,\
-         \"battery_level\":null,\"battery_charging\":null,\"firmware\":null,\
-         \"cpu_type\":null,\"relay_hz\":0,\"imu_streaming\":false}"
+        ok_data(w.ipc.handle(Request::Status)),
+        json_val(
+            "{\"schema\":1,\"version\":\"0.1.0\",\"device_present\":false,\"connection\":null,\
+             \"battery_level\":null,\"battery_charging\":null,\"firmware\":null,\
+             \"cpu_type\":null,\"relay_hz\":0,\"imu_streaming\":false}"
+        )
     );
 }
 
@@ -165,16 +198,16 @@ fn status_with_a_device_queries_info_once_then_serves_from_cache() {
 
     let first = ok_data(w.ipc.handle(Request::Status));
     assert!(
-        first.dump().contains("\"device_present\":true"),
+        first.to_string().contains("\"device_present\":true"),
         "{}",
-        first.dump()
+        first.to_string()
     );
     assert!(
-        first.dump().contains("\"firmware\":\"6.8.3.6\""),
+        first.to_string().contains("\"firmware\":\"6.8.3.6\""),
         "{}",
-        first.dump()
+        first.to_string()
     );
-    assert!(first.dump().contains("\"relay_hz\":0"), "{}", first.dump());
+    assert!(first.to_string().contains("\"relay_hz\":0"), "{}", first.to_string());
     assert_eq!(script.sent().len(), 1, "首次 status 发一条 05 EC");
 
     // TTL 内的再次询问:命中缓存,不再发命令
@@ -202,7 +235,7 @@ fn replugging_clears_the_info_cache() {
     let script2 = w.plug([]);
     script2.push(info_reply());
     let third = ok_data(w.ipc.handle(Request::Status));
-    assert!(third.dump().contains("\"device_present\":true"));
+    assert!(third.to_string().contains("\"device_present\":true"));
     assert_eq!(script2.sent().len(), 1, "插回后重新发 05 EC");
 }
 
@@ -214,7 +247,7 @@ fn relay_rate_counts_streamed_input_frames() {
         w.core.input_frame();
         w.clock.advance(10);
     }
-    let dumped = ok_data(w.ipc.handle(Request::Status)).dump();
+    let dumped = ok_data(w.ipc.handle(Request::Status)).to_string();
     assert!(dumped.contains("\"relay_hz\":5"), "{dumped}");
 }
 
@@ -239,9 +272,9 @@ fn led_command_writes_start_plus_parcels_through_the_shared_handle() {
     let response = w.ipc.handle(Request::Led {
         preset: "on".into(),
         colors: vec!["#ff0000".into()],
-        speed: 50,
-        brightness: 50,
-        slot: 0,
+        speed: Some(50),
+        brightness: Some(50),
+        slot: Some(0),
     });
     assert!(matches!(response, Response::Ok(_)), "{response:?}");
 
@@ -269,7 +302,7 @@ fn rumble_command_sends_a_pulse_then_a_stop_frame() {
     let response = w.ipc.handle(Request::Rumble {
         left: 0x64,
         right: 0xc8,
-        duration_ms: 0,
+        duration_ms: Some(0),
     });
     assert!(matches!(response, Response::Ok(_)), "{response:?}");
     assert_eq!(
@@ -305,9 +338,11 @@ fn info_refresh_forces_a_fresh_query_and_returns_the_fields() {
     script.push(info_reply());
     let data = ok_data(w.ipc.handle(Request::Info));
     assert_eq!(
-        data.dump(),
-        "{\"device_type\":84,\"connection\":1,\"battery_level\":5,\
-         \"battery_charging\":false,\"firmware\":\"6.8.3.6\",\"cpu_type\":2}"
+        data,
+        json_val(
+            "{\"device_type\":84,\"connection\":1,\"battery_level\":5,\
+             \"battery_charging\":false,\"firmware\":\"6.8.3.6\",\"cpu_type\":2}"
+        )
     );
     assert_eq!(script.sent().len(), 1, "info 命令发一条 05 EC");
     // 刷新后的 status 命中新缓存,不再发帧
@@ -322,14 +357,14 @@ fn commands_without_a_device_return_a_friendly_error() {
         Request::Led {
             preset: "off".into(),
             colors: vec![],
-            speed: 50,
-            brightness: 50,
-            slot: 0,
+            speed: Some(50),
+            brightness: Some(50),
+            slot: Some(0),
         },
         Request::Rumble {
             left: 1,
             right: 1,
-            duration_ms: 0,
+            duration_ms: Some(0),
         },
         Request::SleepSet { minutes: 5 },
         Request::Info,
@@ -350,9 +385,9 @@ fn led_request_with_bad_preset_is_rejected_before_touching_the_device() {
     match w.ipc.handle(Request::Led {
         preset: "disco".into(),
         colors: vec![],
-        speed: 50,
-        brightness: 50,
-        slot: 0,
+        speed: Some(50),
+        brightness: Some(50),
+        slot: Some(0),
     }) {
         Response::Err(message) => assert!(message.contains("未知预设"), "{message}"),
         Response::Ok(_) => panic!("非法预设必须报错"),
@@ -503,11 +538,11 @@ fn lcd_cancel_reaches_the_launcher_when_a_upload_is_active() {
 
     let data = ok_data(w.ipc.handle(Request::LcdCancel));
 
-    assert!(data.dump().contains("取消"), "{}", data.dump());
+    assert!(data.to_string().contains("取消"), "{}", data.to_string());
     assert!(
-        data.dump().contains("lcd_status"),
+        data.to_string().contains("lcd_status"),
         "应答指路终态查询:{}",
-        data.dump()
+        data
     );
     assert_eq!(launcher.cancel_count(), 1, "取消必须到达启动器");
 }
@@ -529,9 +564,11 @@ fn lcd_status_serves_the_idle_snapshot_golden() {
     let launcher = Arc::new(FakeLauncher::new());
     let (w, _launcher) = lcd_world(launcher);
     assert_eq!(
-        ok_data(w.ipc.handle(Request::LcdStatus)).dump(),
-        "{\"active\":false,\"state\":\"idle\",\"frame\":0,\"frames_total\":0,\
-         \"packet\":0,\"packets_total\":0,\"step\":\"idle\",\"error\":null}"
+        ok_data(w.ipc.handle(Request::LcdStatus)),
+        json_val(
+            "{\"active\":false,\"state\":\"idle\",\"frame\":0,\"frames_total\":0,\
+             \"packet\":0,\"packets_total\":0,\"step\":\"idle\",\"error\":null}"
+        )
     );
 }
 
@@ -548,11 +585,13 @@ fn lcd_status_reports_mid_upload_progress() {
         error: None,
     });
     let (w, _launcher) = lcd_world(launcher);
-    let dumped = ok_data(w.ipc.handle(Request::LcdStatus)).dump();
+    let dumped = ok_data(w.ipc.handle(Request::LcdStatus));
     assert_eq!(
         dumped,
-        "{\"active\":true,\"state\":\"uploading\",\"frame\":2,\"frames_total\":35,\
-         \"packet\":100,\"packets_total\":985,\"step\":\"data\",\"error\":null}"
+        json_val(
+            "{\"active\":true,\"state\":\"uploading\",\"frame\":2,\"frames_total\":35,\
+             \"packet\":100,\"packets_total\":985,\"step\":\"data\",\"error\":null}"
+        )
     );
 }
 
@@ -617,11 +656,11 @@ fn lcd_upload_reads_converts_and_launches_exactly_once() {
     let data = ok_data(w.ipc.handle(Request::LcdUpload {
         path: png.display().to_string(),
     }));
-    assert!(data.dump().contains("上传已开始"), "{}", data.dump());
+    assert!(data.to_string().contains("上传已开始"), "{}", data.to_string());
     assert!(
-        data.dump().contains("lcd_status"),
+        data.to_string().contains("lcd_status"),
         "文案指路进度查询:{}",
-        data.dump()
+        data
     );
     assert_eq!(launcher.launched_frames(), vec![1], "2×2 PNG = 1 帧");
     let _ = std::fs::remove_file(png);
@@ -803,11 +842,11 @@ fn needs_replug_snapshot() -> UploadSnapshot {
 fn mode_requests_parse_with_query_default_and_dinput_target() {
     assert_eq!(
         Request::parse(r#"{"type":"mode"}"#).unwrap(),
-        Request::ModeQuery
+        Request::Mode { target: None }
     );
     assert_eq!(
         Request::parse(r#"{"type":"mode","target":"dinput"}"#).unwrap(),
-        Request::ModeDinput
+        Request::Mode { target: Some("dinput".into()) }
     );
     let err = Request::parse(r#"{"type":"mode","target":"xinput"}"#).unwrap_err();
     assert!(
@@ -829,8 +868,10 @@ fn mode_query_reports_dinput_present() {
     let w = mode_world(Arc::clone(&bus), None);
 
     assert_eq!(
-        ok_data(w.ipc.handle(Request::ModeQuery)).dump(),
-        "{\"mode\":\"dinput\",\"reason\":\"present\",\"hint\":\"手柄在 DInput 模式(04b4:2412,本套件全功能形态)\",\"can_switch_back\":false}"
+        ok_data(w.ipc.handle(Request::Mode { target: None })),
+        json_val(
+            "{\"mode\":\"dinput\",\"reason\":\"present\",\"hint\":\"手柄在 DInput 模式(04b4:2412,本套件全功能形态)\",\"can_switch_back\":false}"
+        )
     );
     assert!(bus.calls().is_empty(), "查询不得碰 usbfs 设备半边");
 }
@@ -843,26 +884,26 @@ fn mode_query_reports_xinput_mode_with_switch_back_available() {
     bus.set_present(false, true);
     let w = mode_world(Arc::clone(&bus), None);
 
-    let data = ok_data(w.ipc.handle(Request::ModeQuery));
+    let data = ok_data(w.ipc.handle(Request::Mode { target: None }));
     assert!(
-        data.dump().contains("\"mode\":\"xinput\""),
+        data.to_string().contains("\"mode\":\"xinput\""),
         "{}",
-        data.dump()
+        data
     );
     assert!(
-        data.dump().contains("\"reason\":\"xinput_mode\""),
+        data.to_string().contains("\"reason\":\"xinput_mode\""),
         "{}",
-        data.dump()
+        data
     );
     assert!(
-        data.dump().contains("\"can_switch_back\":true"),
+        data.to_string().contains("\"can_switch_back\":true"),
         "{}",
-        data.dump()
+        data
     );
     assert!(
-        data.dump().contains("XInput"),
+        data.to_string().contains("XInput"),
         "hint 要点名模式与后果:{}",
-        data.dump()
+        data
     );
 }
 
@@ -874,17 +915,17 @@ fn mode_query_reports_uploading_while_lcd_active() {
     bus.set_present(false, true);
     let w = mode_world(Arc::clone(&bus), Some(uploading_snapshot()));
 
-    let data = ok_data(w.ipc.handle(Request::ModeQuery));
+    let data = ok_data(w.ipc.handle(Request::Mode { target: None }));
     assert!(
-        data.dump().contains("\"reason\":\"uploading\"")
-            && data.dump().contains("\"can_switch_back\":false"),
+        data.to_string().contains("\"reason\":\"uploading\"")
+            && data.to_string().contains("\"can_switch_back\":false"),
         "{}",
-        data.dump()
+        data
     );
     assert!(
-        data.dump().contains("上传"),
+        data.to_string().contains("上传"),
         "hint 要说明上传进行中、手柄暂时离线:{}",
-        data.dump()
+        data
     );
 }
 
@@ -896,17 +937,17 @@ fn mode_query_reports_needs_replug_from_lcd_terminal_state() {
     bus.set_present(false, true);
     let w = mode_world(Arc::clone(&bus), Some(needs_replug_snapshot()));
 
-    let data = ok_data(w.ipc.handle(Request::ModeQuery));
+    let data = ok_data(w.ipc.handle(Request::Mode { target: None }));
     assert!(
-        data.dump().contains("\"reason\":\"needs_replug\"")
-            && data.dump().contains("\"can_switch_back\":false"),
+        data.to_string().contains("\"reason\":\"needs_replug\"")
+            && data.to_string().contains("\"can_switch_back\":false"),
         "{}",
-        data.dump()
+        data
     );
     assert!(
-        data.dump().contains("拔插"),
+        data.to_string().contains("拔插"),
         "needs_replug 的 hint 要提示拔插:{}",
-        data.dump()
+        data
     );
 }
 
@@ -916,12 +957,12 @@ fn mode_query_reports_absent_when_nothing_on_the_bus() {
     let bus = ModeBus::new();
     let w = mode_world(Arc::clone(&bus), None);
 
-    let data = ok_data(w.ipc.handle(Request::ModeQuery));
+    let data = ok_data(w.ipc.handle(Request::Mode { target: None }));
     assert!(
-        data.dump().contains("\"mode\":\"absent\"")
-            && data.dump().contains("\"reason\":\"absent\""),
+        data.to_string().contains("\"mode\":\"absent\"")
+            && data.to_string().contains("\"reason\":\"absent\""),
         "{}",
-        data.dump()
+        data
     );
 }
 
@@ -933,7 +974,7 @@ fn mode_dinput_sends_the_a5_17_frame_golden_via_the_sunken_machine() {
     bus.set_present(false, true);
     let w = mode_world(Arc::clone(&bus), None);
 
-    let data = ok_data(w.ipc.handle(Request::ModeDinput));
+    let data = ok_data(w.ipc.handle(Request::Mode { target: Some("dinput".into()) }));
 
     let log = &bus.log;
     assert_eq!(
@@ -951,9 +992,9 @@ fn mode_dinput_sends_the_a5_17_frame_golden_via_the_sunken_machine() {
         "出帧必须是 A5 17 零填充 15 字节(协议金样本)"
     );
     assert!(
-        data.dump().contains("已发送切换") && data.dump().contains("自动接管"),
+        data.to_string().contains("已发送切换") && data.to_string().contains("自动接管"),
         "应答与 CLI 等价(已发送 + 守护进程自动接管):{}",
-        data.dump()
+        data
     );
 }
 
@@ -964,11 +1005,11 @@ fn mode_dinput_is_a_noop_when_already_dinput() {
     bus.set_present(true, false);
     let w = mode_world(Arc::clone(&bus), None);
 
-    let data = ok_data(w.ipc.handle(Request::ModeDinput));
+    let data = ok_data(w.ipc.handle(Request::Mode { target: Some("dinput".into()) }));
     assert!(
-        data.dump().contains("已是 DInput") && data.dump().contains("无需切换"),
+        data.to_string().contains("已是 DInput") && data.to_string().contains("无需切换"),
         "{}",
-        data.dump()
+        data
     );
     assert!(bus.log.calls().is_empty());
 }
@@ -979,7 +1020,7 @@ fn mode_dinput_errors_in_plain_language_when_pad_absent() {
     let bus = ModeBus::new();
     let w = mode_world(Arc::clone(&bus), None);
 
-    match w.ipc.handle(Request::ModeDinput) {
+    match w.ipc.handle(Request::Mode { target: Some("dinput".into()) }) {
         Response::Err(message) => {
             assert!(
                 message.contains("不在位") && message.contains("USB"),
@@ -999,9 +1040,341 @@ fn mode_dinput_is_rejected_while_an_lcd_upload_is_active() {
     bus.set_present(false, true);
     let w = mode_world(Arc::clone(&bus), Some(uploading_snapshot()));
 
-    match w.ipc.handle(Request::ModeDinput) {
+    match w.ipc.handle(Request::Mode { target: Some("dinput".into()) }) {
         Response::Err(message) => assert!(message.contains("上传"), "{message}"),
         Response::Ok(_) => panic!("上传进行中必须拒绝切回"),
     }
     assert!(bus.log.calls().is_empty(), "拒绝分支不得碰 usbfs");
+}
+
+#[test]
+fn config_use_and_save_work_over_shared_device_and_status_does_not_block_behind_rumble() {
+    let w = world();
+    // 1) config_use:先 read_config_blob(2) 定位游标,再 fire-and-forget 05 50 05 02
+    let script = w.plug(parcel_replies(FACTORY_V30, lfd_station_protocol::blob::CMD_READ_CONFIG_BLOB));
+    let data = ok_data(w.ipc.handle(Request::ConfigUse { slot: 2 }));
+    assert!(data["message"].as_str().unwrap().contains("槽 2"));
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0][..3], [0x05, 0xeb, 0x02]);
+    assert_eq!(sent[1][..4], [0x05, 0x50, 0x05, 0x02]);
+
+    // 2) config_save
+    let mut ack_rand = vec![0u8; 32];
+    ack_rand[0] = 0x04;
+    ack_rand[3] = 0x50;
+    ack_rand[4] = 0x02;
+    ack_rand[5] = 0x00;
+    ack_rand[6] = 0x10;
+    let mut ack_save = vec![0u8; 32];
+    ack_save[0] = 0x04;
+    ack_save[3] = 0x50;
+    ack_save[4] = 0x03;
+    ack_save[5] = 0x01;
+    script.push(ack_rand);
+    script.push(ack_save);
+    let data = ok_data(w.ipc.handle(Request::ConfigSave { slot: 0 }));
+    assert!(data["message"].as_str().unwrap().contains("0010 → 0011"));
+
+    // 3) 慢震动持 device_lock 时,并发 status 走 try_lock 立即返回,不阻塞
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let _ = w.ipc.handle(Request::Rumble {
+                left: 50,
+                right: 50,
+                duration_ms: Some(150),
+            });
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        let start = std::time::Instant::now();
+        let status_resp = w.ipc.handle(Request::Status);
+        assert!(
+            start.elapsed() < Duration::from_millis(80),
+            "status 不得阻塞在慢震动的 device_lock 上: {:?}",
+            start.elapsed()
+        );
+        assert!(matches!(status_resp, Response::Ok(_)));
+    });
+}
+
+const FACTORY_V30: &[u8] =
+    include_bytes!("../../lfd-station-protocol/tests/fixtures/factory-config-v30.bin");
+
+fn parcel_replies(blob: &[u8], echo: u8) -> Vec<Vec<u8>> {
+    use lfd_station_protocol::blob::{PARCEL_DATA_OFFSET, PARCEL_INDEX_OFFSET};
+    use lfd_station_protocol::command::ECHO_OFFSET;
+    blob.chunks(10)
+        .enumerate()
+        .map(|(i, chunk)| {
+            let mut data = [0u8; 10];
+            data[..chunk.len()].copy_from_slice(chunk);
+            let mut frame = vec![0u8; 32];
+            frame[0] = 0x04;
+            frame[PARCEL_INDEX_OFFSET] = i as u8;
+            frame[PARCEL_DATA_OFFSET..PARCEL_DATA_OFFSET + 10].copy_from_slice(&data);
+            frame[ECHO_OFFSET] = echo;
+            frame
+        })
+        .collect()
+}
+
+fn push_slot_edit_replies(script: &DeviceScript, config_blob: &[u8], led_blob: &[u8]) {
+    use lfd_station_protocol::blob::{CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB};
+    use lfd_station_protocol::command::{
+        CMD_WRITE_CONFIG_DATA, CMD_WRITE_CONFIG_START, CMD_WRITE_LED_DATA, CMD_WRITE_LED_START,
+        ECHO_OFFSET,
+    };
+
+    script.react(
+        CMD_READ_CONFIG_BLOB,
+        parcel_replies(config_blob, CMD_READ_CONFIG_BLOB),
+    );
+    script.react(CMD_READ_LED_BLOB, parcel_replies(led_blob, CMD_READ_LED_BLOB));
+
+    let react_write = |start_cmd: u8, data_cmd: u8, count: usize| {
+        let mut head = vec![0u8; 32];
+        head[0] = 0x04;
+        head[3] = 0xFF;
+        head[ECHO_OFFSET] = start_cmd;
+        script.react(start_cmd, [head]);
+        for i in 1..=count {
+            let mut f = vec![0u8; 32];
+            f[0] = 0x04;
+            f[3] = i as u8;
+            f[ECHO_OFFSET] = start_cmd;
+            script.react(data_cmd, [f]);
+        }
+    };
+    react_write(
+        CMD_WRITE_CONFIG_START,
+        CMD_WRITE_CONFIG_DATA,
+        config_blob.len() / 10,
+    );
+    react_write(
+        CMD_WRITE_LED_START,
+        CMD_WRITE_LED_DATA,
+        led_blob.len() / 10,
+    );
+}
+
+#[test]
+fn m2_config_verbs_work_over_daemon_ipc() {
+    use lfd_station_protocol::blob::{CMD_READ_CONFIG_BLOB, CMD_READ_LED_BLOB};
+    use lfd_station_protocol::command::{
+        CMD_WRITE_CONFIG_DATA, CMD_WRITE_CONFIG_START, CMD_WRITE_LED_DATA, CMD_WRITE_LED_START,
+        ECHO_OFFSET,
+    };
+    use lfd_station_protocol::ipc::MacroActionPayload;
+    use lfd_station_protocol::led::LED_BLOB_LEN;
+
+    let w = world();
+    let led = vec![0x5Au8; LED_BLOB_LEN];
+
+    // 1) config_read
+    let script = w.plug([]);
+    script.react(
+        CMD_READ_CONFIG_BLOB,
+        parcel_replies(FACTORY_V30, CMD_READ_CONFIG_BLOB),
+    );
+    let data = ok_data(w.ipc.handle(Request::ConfigRead { slot: 0 }));
+    assert_eq!(data["title"], "常规游戏配置");
+    assert_eq!(data["proto_version"], "3.0");
+    assert_eq!(data["keys"].as_array().unwrap().len(), 32);
+
+    // 2) keymap_set
+    push_slot_edit_replies(&script, FACTORY_V30, &led);
+    let data = ok_data(w.ipc.handle(Request::KeymapSet {
+        slot: 0,
+        key: "M1".into(),
+        target: "A".into(),
+        turbo_enable: Some("press".into()),
+        turbo_freq: Some(15),
+    }));
+    assert!(data["message"].as_str().unwrap().contains("M1 → A"));
+
+    // 3) force_adapt_set
+    push_slot_edit_replies(&script, FACTORY_V30, &led);
+    let data = ok_data(w.ipc.handle(Request::ForceAdaptSet {
+        slot: 0,
+        side: "L".into(),
+        mode: "lock".into(),
+        start: None,
+        damping: None,
+        start_force: None,
+        strength: None,
+        freq: None,
+        stroke: None,
+        resistance: None,
+        pos: Some(100),
+        scale: None,
+        block: None,
+        out: None,
+        zero: Some(5),
+        end: Some(240),
+    }));
+    assert!(data["message"].as_str().unwrap().contains("扳机锁"));
+
+    // 4) macro_write
+    push_slot_edit_replies(&script, FACTORY_V30, &led);
+    let data = ok_data(w.ipc.handle(Request::MacroWrite {
+        slot: 0,
+        bind_key: "M1".into(),
+        enable: "press".into(),
+        actions: vec![
+            MacroActionPayload {
+                delay_ms: 0,
+                key: "A".into(),
+                event: "press".into(),
+            },
+            MacroActionPayload {
+                delay_ms: 100,
+                key: "A".into(),
+                event: "release".into(),
+            },
+        ],
+        bind_keymap: Some(true),
+    }));
+    assert!(data["message"].as_str().unwrap().contains("2 步"));
+
+    // 5) macro_delete (with a blob that actually has M1 macro)
+    let mut cfg_with_macro =
+        lfd_station_protocol::gamepad_config::GamepadConfig::parse(FACTORY_V30).unwrap();
+    cfg_with_macro
+        .macros
+        .set_macro(lfd_station_protocol::macros::Macro {
+            key: lfd_station_protocol::keymap::KeyId::from_name("M1").unwrap(),
+            enable: lfd_station_protocol::macros::MacroEnable::Press,
+            actions: vec![lfd_station_protocol::macros::MacroAction {
+                t_ms: 0,
+                key: lfd_station_protocol::keymap::KeyId::from_name("A").unwrap(),
+                event: lfd_station_protocol::macros::MacroEvent::Press,
+            }],
+        })
+        .unwrap();
+    push_slot_edit_replies(&script, &cfg_with_macro.encode(), &led);
+    let data = ok_data(w.ipc.handle(Request::MacroDelete {
+        slot: 0,
+        bind_key: "M1".into(),
+    }));
+    assert!(data["message"].as_str().unwrap().contains("已删除"));
+
+    // 6) config_export
+    script.react(
+        CMD_READ_CONFIG_BLOB,
+        parcel_replies(FACTORY_V30, CMD_READ_CONFIG_BLOB),
+    );
+    let data = ok_data(w.ipc.handle(Request::ConfigExport { slot: 0 }));
+    assert_eq!(data["layout"], "v3.0");
+    assert_eq!(data["len"], 790);
+    let hex_blob = data["blob_hex"].as_str().unwrap().to_string();
+    assert_eq!(hex_blob.len(), 790 * 2);
+
+    // 7) config_import
+    script.react(CMD_READ_LED_BLOB, parcel_replies(&led, CMD_READ_LED_BLOB));
+    for (start_cmd, data_cmd, count) in [
+        (CMD_WRITE_CONFIG_START, CMD_WRITE_CONFIG_DATA, 79),
+        (CMD_WRITE_LED_START, CMD_WRITE_LED_DATA, 50),
+    ] {
+        let mut head = vec![0u8; 32];
+        head[0] = 0x04;
+        head[3] = 0xFF;
+        head[ECHO_OFFSET] = start_cmd;
+        script.react(start_cmd, [head]);
+        for i in 1..=count {
+            let mut f = vec![0u8; 32];
+            f[0] = 0x04;
+            f[3] = i as u8;
+            f[ECHO_OFFSET] = start_cmd;
+            script.react(data_cmd, [f]);
+        }
+    }
+    let data = ok_data(w.ipc.handle(Request::ConfigImport {
+        slot: 1,
+        blob_hex: hex_blob,
+    }));
+    assert!(data["message"].as_str().unwrap().contains("v3.0(790 B)"));
+
+    // Invalid hex rejected before device access
+    match w.ipc.handle(Request::ConfigImport {
+        slot: 1,
+        blob_hex: "xyz".into(),
+    }) {
+        Response::Err(msg) => assert!(msg.contains("hex"), "{msg}"),
+        Response::Ok(_) => panic!("非法 hex 必须报错"),
+    }
+}
+
+#[test]
+fn m3_ipc_verbs_roundtrip_over_daemon_ipc() {
+    use lfd_station_protocol::command::{CMD_MODULE_VERSIONS, MODULE_VERSIONS_SUB};
+
+    let w = world();
+    let script = w.plug([]);
+
+    // 1) live_input (无锁快通道，即使无设备也可查；这里有设备但尚未推帧)
+    let live = ok_data(w.ipc.handle(Request::LiveInput));
+    assert_eq!(live["present"], true);
+    assert_eq!(live["seq"], 0);
+    assert!(live["input"].is_null());
+
+    // 2) stick_set
+    let led = vec![0u8; 500];
+    push_slot_edit_replies(&script, FACTORY_V30, &led);
+    let data = ok_data(w.ipc.handle(Request::StickSet {
+        slot: 0,
+        side: "L".into(),
+        curve: "default".into(),
+        dead_zone: 5,
+        edge: 120,
+        p1x: 30,
+        p1y: 30,
+        p2x: 90,
+        p2y: 90,
+    }));
+    assert!(data["message"].as_str().unwrap().contains("左摇杆"));
+
+    // 3) motion_set
+    push_slot_edit_replies(&script, FACTORY_V30, &led);
+    let data = ok_data(w.ipc.handle(Request::MotionSet {
+        slot: 0,
+        map_type: "right_stick".into(),
+        enable_key1: 12,
+        enable_key2: 0,
+        enable_type: "press".into(),
+        dead_zone: 4,
+        sensitivity: 30,
+        use_mode: "fps".into(),
+    }));
+    assert!(data["message"].as_str().unwrap().contains("体感映射"));
+
+    // 4) vibration_set
+    push_slot_edit_replies(&script, FACTORY_V30, &led);
+    let data = ok_data(w.ipc.handle(Request::VibrationSet {
+        slot: 0,
+        enabled: true,
+        left_scale: 80,
+        right_scale: 60,
+        left_enabled: Some(true),
+        right_enabled: None,
+    }));
+    assert!(data["message"].as_str().unwrap().contains("握把震动"));
+
+    // 5) adc_calibrate (fire-and-forget)
+    let data = ok_data(w.ipc.handle(Request::AdcCalibrate { open: true }));
+    assert!(data["message"].as_str().unwrap().contains("05 E2 01"));
+
+    // 6) module_versions
+    let mut reply = vec![0u8; 32];
+    reply[0] = 0x04;
+    reply[3] = CMD_MODULE_VERSIONS;
+    reply[4] = MODULE_VERSIONS_SUB;
+    reply[5..15].copy_from_slice(&[0x03, 0x09, 0x01, 0x13, 0x04, 0x01, 0x80, 0x80, 0x00, 0x00]);
+    script.react(CMD_MODULE_VERSIONS, [reply]);
+    let mv = ok_data(w.ipc.handle(Request::ModuleVersions));
+    assert_eq!(mv["trigger"], "0.3.0.9");
+    assert_eq!(mv["screen"], "0.1.1.3");
+    assert_eq!(mv["switch"], "0.4.0.1");
+    assert_eq!(mv["adc"], "0.128.8.0");
+    assert!(mv["nearlink"].is_null());
+    assert_eq!(mv["raw_hex"], "03090113040180800000");
 }

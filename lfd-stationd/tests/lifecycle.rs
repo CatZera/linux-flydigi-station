@@ -9,10 +9,11 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 
+use lfd_station_protocol::vendor_input::VendorInput;
 use lfd_stationd::hid::{HidDevice, HidrawNode, HidrawSource};
 use lfd_stationd::ipc::DeviceSlot;
 use lfd_stationd::lifecycle::{LifecycleEvent, Session, Supervisor};
-use lfd_stationd::status::DaemonStatus;
+use lfd_stationd::status::{DaemonStatus, RealClock, StatusCore};
 use lfd_stationd::uhid::{UhidBackend, UhidDevice, UhidEvent, VirtualDeviceParams};
 
 mod common;
@@ -172,6 +173,8 @@ struct ScriptedSource {
     reads: ReadScript,
     timeline: Timeline,
     fail_nonblocking: std::cell::Cell<bool>,
+    open_calls: std::cell::Cell<usize>,
+    open_nonblocking_calls: std::cell::Cell<usize>,
 }
 
 impl ScriptedSource {
@@ -190,10 +193,13 @@ impl HidrawSource for ScriptedSource {
     }
 
     fn open(&self, _node: &HidrawNode) -> io::Result<Box<dyn HidDevice>> {
+        self.open_calls.set(self.open_calls.get() + 1);
         Ok(Box::new(ProbeDevice))
     }
 
     fn open_nonblocking(&self, _node: &HidrawNode) -> io::Result<Box<dyn HidDevice>> {
+        self.open_nonblocking_calls
+            .set(self.open_nonblocking_calls.get() + 1);
         if self.fail_nonblocking.get() {
             return Err(io::Error::from_raw_os_error(13));
         }
@@ -207,29 +213,48 @@ impl HidrawSource for ScriptedSource {
 /// 记录观测调用的假状态核(设备会话/计数走 trait 的注入侧)。
 #[derive(Default, Clone)]
 struct RecordingStatus {
-    events: Arc<Mutex<Vec<&'static str>>>,
+    events: Arc<Mutex<Vec<String>>>,
 }
 
 impl RecordingStatus {
     fn events(&self) -> Vec<String> {
-        self.events
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
+        self.events.lock().unwrap().clone()
     }
 }
 
 impl DaemonStatus for RecordingStatus {
     fn session_attached(&self) {
-        self.events.lock().unwrap().push("attached");
+        self.events.lock().unwrap().push("attached".into());
     }
     fn session_detached(&self) {
-        self.events.lock().unwrap().push("detached");
+        self.events.lock().unwrap().push("detached".into());
     }
     fn input_frame(&self) {
-        self.events.lock().unwrap().push("frame");
+        self.events.lock().unwrap().push("frame".into());
+    }
+    fn record_input(&self, _input: &VendorInput, _raw: &[u8; 32]) {
+        self.events.lock().unwrap().push("frame".into());
+    }
+    fn set_active_node(&self, node: Option<&str>) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("active_node:{node:?}"));
+    }
+    fn set_open_error(&self, node: &str, error: &str) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("open_error:{node}:{error}"));
+    }
+    fn set_uhid_error(&self, error: &str) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("uhid_error:{error}"));
+    }
+    fn clear_errors(&self) {
+        self.events.lock().unwrap().push("clear_errors".into());
     }
 }
 
@@ -255,6 +280,8 @@ impl World {
                 reads: reads.clone(),
                 timeline: Arc::clone(&timeline),
                 fail_nonblocking: std::cell::Cell::new(false),
+                open_calls: std::cell::Cell::new(0),
+                open_nonblocking_calls: std::cell::Cell::new(0),
             },
             backend: TimelineBackend {
                 timeline: Arc::clone(&timeline),
@@ -724,7 +751,7 @@ fn relayed_input_frames_are_counted_into_the_status_sink() {
     supervisor.tick(false);
     assert_eq!(
         world.status_events(),
-        vec!["attached", "frame", "frame"],
+        vec!["clear_errors", "active_node:Some(\"hidraw5\")", "attached", "frame", "frame"],
         "接入报告一次,每帧输入各记一笔"
     );
 }
@@ -746,8 +773,132 @@ fn attach_and_detach_notify_the_status_sink_and_the_device_slot() {
     ));
     assert_eq!(
         world.status_events(),
-        vec!["attached", "detached"],
+        vec![
+            "clear_errors",
+            "active_node:Some(\"hidraw5\")",
+            "attached",
+            "detached",
+        ],
         "会话起止各通知一次(插拔清 info 缓存靠它)"
     );
     assert!(world.devices().shared().is_none(), "拆台后句柄从登记处取走");
+}
+
+#[test]
+fn supervisor_never_calls_blocking_open_and_opens_nonblocking_once_per_attach() {
+    let world = World::new();
+    let mut supervisor = world.supervisor();
+    world.source.plug("hidraw5");
+    world.push_read(ReadStep::Bytes(input_frame()));
+
+    assert!(matches!(
+        supervisor.tick(false),
+        Some(LifecycleEvent::Attached { .. })
+    ));
+    assert_eq!(world.source.open_calls.get(), 0, "不得调用阻塞 open()");
+    assert_eq!(
+        world.source.open_nonblocking_calls.get(),
+        1,
+        "每次接入只调用一次 open_nonblocking()"
+    );
+}
+
+#[test]
+fn command_reply_frames_are_not_counted_as_input_and_live_input_captures_decoded_state() {
+    let world = World::new();
+    let core = StatusCore::new(Box::new(RealClock::default()));
+    let mut supervisor = Supervisor::new(
+        &world.source,
+        &world.backend,
+        Arc::<StatusCore>::clone(&core),
+        Arc::clone(&world.devices),
+    );
+    world.source.plug("hidraw5");
+
+    // 构造一帧包含按键 A、HOME、M1..M4、摇杆、扳机、陀螺仪/加速度计的 0x04 输入帧
+    let mut f = [0u8; 32];
+    f[0] = 0x04;
+    f[7] = 0x04 | 0x08 | 0x10 | 0x20; // M1..M4 (bits 3,5,4,2)
+    f[8] = 0x08; // HOME
+    f[9] = 0x10; // A
+    f[17] = 0x40; // left_stick.x
+    f[19] = 0xC0; // left_stick.y
+    f[21] = 0x7F; // right_stick.x
+    f[22] = 0x60; // right_stick.y
+    f[23] = 128; // L2
+    f[24] = 255; // R2
+    f[11..13].copy_from_slice(&100i16.to_le_bytes()); // accel X
+    f[13..15].copy_from_slice(&(-200i16).to_le_bytes()); // accel Y
+    f[15..17].copy_from_slice(&980i16.to_le_bytes()); // accel Z (注意 980=0x03d4, low byte 0xd4 不在回显集)
+
+    // 先放一条命令应答帧，再放一条真实输入帧
+    world.push_read(ReadStep::Bytes(command_reply_frame()));
+    world.push_read(ReadStep::Bytes(f.to_vec()));
+
+    assert!(matches!(
+        supervisor.tick(false),
+        Some(LifecycleEvent::Attached { .. })
+    ));
+    supervisor.tick(false);
+
+    let live = core.live_input();
+    assert!(live.present);
+    assert_eq!(live.seq, 1, "命令应答帧不得计入 input_seq");
+    assert_eq!(live.active_node.as_deref(), Some("hidraw5"));
+    assert_eq!(live.last_open_error, None);
+    assert_eq!(live.last_uhid_error, None);
+    let inp = live.input.expect("必须存在解码后的实时输入快照");
+    for btn in ["A", "HOME", "LT", "RT", "M1", "M2", "M3", "M4"] {
+        assert!(inp.pressed.contains(&btn.to_string()), "缺少按键 {btn}: {:?}", inp.pressed);
+    }
+    assert_eq!(inp.left_stick, [0x40, 0xC0]);
+    assert_eq!(inp.right_stick, [0x7F, 0x60]);
+    assert_eq!(inp.l2, 128);
+    assert_eq!(inp.r2, 255);
+    assert_eq!(inp.accel, [100, -200, 980]);
+    assert_eq!(inp.raw_hex.len(), 64);
+}
+
+#[test]
+fn open_failure_deduplicates_events_records_diagnostic_and_clears_on_attach() {
+    let world = World::new();
+    let core = StatusCore::new(Box::new(RealClock::default()));
+    let mut supervisor = Supervisor::new(
+        &world.source,
+        &world.backend,
+        Arc::<StatusCore>::clone(&core),
+        Arc::clone(&world.devices),
+    );
+    world.source.plug("hidraw5");
+    world.source.fail_nonblocking.set(true);
+
+    // 首次失败发出 OpenFailed，并写入 last_open_error
+    assert!(matches!(
+        supervisor.tick(false),
+        Some(LifecycleEvent::OpenFailed { .. })
+    ));
+    let live1 = core.live_input();
+    assert!(
+        live1
+            .last_open_error
+            .as_deref()
+            .is_some_and(|s| s.contains("hidraw5")),
+        "{:?}",
+        live1.last_open_error
+    );
+
+    // 连续失败不重复发事件(抑制刷屏)
+    assert_eq!(supervisor.tick(false), None);
+    assert_eq!(supervisor.tick(false), None);
+
+    // 权限恢复后清除错误并成功接入
+    world.source.fail_nonblocking.set(false);
+    assert!(matches!(
+        supervisor.tick(false),
+        Some(LifecycleEvent::Attached { .. })
+    ));
+    let live2 = core.live_input();
+    assert!(live2.present);
+    assert_eq!(live2.last_open_error, None);
+    assert_eq!(live2.active_node.as_deref(), Some("hidraw5"));
 }

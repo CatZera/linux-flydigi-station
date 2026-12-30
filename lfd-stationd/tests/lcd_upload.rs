@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use lfd_station_protocol::command::{CMD_SWITCH_MODE, COMMAND_FRAME_LEN};
 use lfd_station_protocol::xinput_screen::{
-    DATA_CHUNK_LEN, SCREEN_CMD_DATA, SCREEN_CMD_END, SCREEN_CMD_END_ALL, SCREEN_CMD_START,
+    SCREEN_CMD_DATA, SCREEN_CMD_END, SCREEN_CMD_END_ALL, SCREEN_CMD_START,
 };
 use lfd_station_screen::{Animation, FRAME_LEN};
 use lfd_stationd::lcd_upload::{
@@ -80,6 +80,10 @@ struct Firmware {
     dead_from_write: AtomicU32, // 0 = 不注入;k = 第 k 次写起报设备消失
     silent_from_write: AtomicU32,
     chatter: AtomicBool, // true = read 只回 64B 全零输入报文(r[14..16] 无标签)
+    duplicate_echoes: AtomicBool, // true = 模拟 Apex 4 固件对 D0/D1/D2 连续回双倍相同应答
+    end_all_cmd_d3: AtomicBool, // true = EndAll 回 D3 而非 D2
+    timeout_once_offset: AtomicU16, // 命中 offset 首次静默超时,重发后放行
+    timeout_once_fired: AtomicBool,
     switch_back_seen: AtomicBool,
 }
 
@@ -96,6 +100,10 @@ impl Firmware {
             dead_from_write: AtomicU32::new(0),
             silent_from_write: AtomicU32::new(0),
             chatter: AtomicBool::new(false),
+            duplicate_echoes: AtomicBool::new(false),
+            end_all_cmd_d3: AtomicBool::new(false),
+            timeout_once_offset: AtomicU16::new(u16::MAX),
+            timeout_once_fired: AtomicBool::new(false),
             switch_back_seen: AtomicBool::new(false),
         })
     }
@@ -129,13 +137,23 @@ impl Firmware {
             return Ok(());
         }
         let mut pending = self.pending.lock().unwrap();
+        let dup = self.duplicate_echoes.load(Ordering::Relaxed);
         match data[1] {
             SCREEN_CMD_START => {
                 let size = u16::from_be_bytes([data[8], data[9]]);
                 pending.push_back(screen_reply_report(SCREEN_CMD_START, 0, size));
+                if dup {
+                    pending.push_back(screen_reply_report(SCREEN_CMD_START, 0, size));
+                }
             }
             SCREEN_CMD_DATA => {
                 let offset = u16::from_be_bytes([data[2], data[3]]);
+                let timeout_once = self.timeout_once_offset.load(Ordering::Relaxed);
+                let timeout_fired = self.timeout_once_fired.load(Ordering::Relaxed);
+                if offset == timeout_once && !timeout_fired {
+                    self.timeout_once_fired.store(true, Ordering::Relaxed);
+                    return Ok(()); // 模拟丢包:本次无应答,等调用方超时重发
+                }
                 let once = self.resend_once_offset.load(Ordering::Relaxed);
                 let fired = self.resend_once_fired.load(Ordering::Relaxed);
                 let forever = self.resend_forever_offset.load(Ordering::Relaxed);
@@ -146,19 +164,26 @@ impl Firmware {
                     }
                     pending.push_back(screen_reply_report(SCREEN_CMD_DATA, 1, offset));
                 } else {
-                    pending.push_back(screen_reply_report(
-                        SCREEN_CMD_DATA,
-                        0,
-                        offset + DATA_CHUNK_LEN as u16,
-                    ));
+                    pending.push_back(screen_reply_report(SCREEN_CMD_DATA, 0, offset));
+                    if dup {
+                        pending.push_back(screen_reply_report(SCREEN_CMD_DATA, 0, offset));
+                    }
                 }
             }
             SCREEN_CMD_END => {
                 pending.push_back(screen_reply_report(SCREEN_CMD_END, 0, 0));
+                if dup {
+                    pending.push_back(screen_reply_report(SCREEN_CMD_END, 0, 0));
+                }
             }
             SCREEN_CMD_END_ALL => {
-                // §6 quirk:固件以 **D2** 应答 EndAll
-                pending.push_back(screen_reply_report(SCREEN_CMD_END, 0, 0));
+                let reply_cmd = if self.end_all_cmd_d3.load(Ordering::Relaxed) {
+                    SCREEN_CMD_END_ALL
+                } else {
+                    // §6 quirk:固件通常以 **D2** 应答 EndAll
+                    SCREEN_CMD_END
+                };
+                pending.push_back(screen_reply_report(reply_cmd, 0, 0));
             }
             _ => {}
         }
@@ -275,6 +300,10 @@ fn config() -> UploadConfig {
         xinput_wait_polls: 50,
         dinput_wait_polls: 50,
         reply_timeout: Duration::from_millis(10),
+        end_reply_timeout: Duration::from_millis(20),
+        post_end_all_delay: Duration::ZERO,
+        timeout_retries: 0,
+        drain_before_end_all: true,
         resend_limit: 32,
     }
 }
@@ -999,4 +1028,49 @@ impl std::io::Write for FakeHidHandle {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+// ---------------------------------------------------------------------------
+// 真机固件 quirk:重复 D0/D1/D2 回显过滤、EndAll 接受 D3、单步超时重试
+// ---------------------------------------------------------------------------
+
+#[test]
+fn duplicate_d0_d1_d2_echoes_are_filtered_and_end_all_waits_for_its_own_reply() {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _, _, _| {
+        fw.duplicate_echoes.store(true, Ordering::Relaxed);
+    });
+    outcome.result.expect("重复回显必须被过滤且正常完成");
+    assert_eq!(outcome.usb_frames.len(), 989, "无额外重发,989 次写");
+    assert_eq!(outcome.progress.snapshot().phase, UploadPhase::Done);
+    assert_eq!(outcome.progress.snapshot().packet, 985);
+    assert!(
+        outcome.firmware.pending.lock().unwrap().is_empty(),
+        "EndAll 之前的重复 D2 必须被排空,且 EndAll 自己的 D2 应答被消费"
+    );
+}
+
+#[test]
+fn end_all_also_accepts_d3_reply() {
+    let outcome = run_with(&one_frame_animation(), &config(), |fw, _, _, _| {
+        fw.end_all_cmd_d3.store(true, Ordering::Relaxed);
+    });
+    outcome.result.expect("EndAll 接受 D3 应答");
+    assert_eq!(outcome.progress.snapshot().phase, UploadPhase::Done);
+}
+
+#[test]
+fn transient_step_timeout_retries_and_succeeds() {
+    let mut cfg = config();
+    cfg.timeout_retries = 2;
+    let outcome = run_with(&one_frame_animation(), &cfg, |fw, _, _, _| {
+        fw.timeout_once_offset.store(26 * 5, Ordering::Relaxed);
+    });
+    outcome.result.expect("单步偶发超时在重试上限内应成功");
+    assert_eq!(outcome.usb_frames.len(), 990, "989 + 1 次超时重发");
+    let at_offset: Vec<&Vec<u8>> = outcome
+        .usb_frames
+        .iter()
+        .filter(|f| f[1] == SCREEN_CMD_DATA && u16::from_be_bytes([f[2], f[3]]) == 26 * 5)
+        .collect();
+    assert_eq!(at_offset.len(), 2, "超时包应恰好重发一次");
 }

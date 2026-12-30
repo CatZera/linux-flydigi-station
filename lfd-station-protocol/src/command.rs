@@ -102,6 +102,14 @@ pub const SLEEP_SUB_GET: u8 = 0x03;
 /// 睡眠时间**写**子命令:`05 F2 02 <t>`。
 pub const SLEEP_SUB_SET: u8 = 0x02;
 
+/// 模组版本查询命令(`05 F5 01`)。
+pub const CMD_MODULE_VERSIONS: u8 = 0xf5;
+/// 模组版本查询子命令。
+pub const MODULE_VERSIONS_SUB: u8 = 0x01;
+
+/// ADC 校准窗口命令(`05 E2 01` 开启 / `05 E2 02` 关闭)。
+pub const CMD_ADC_CALIBRATION: u8 = 0xe2;
+
 /// DeviceType 84 = Apex 4。
 pub const DEVICE_TYPE_APEX4: u8 = 84;
 
@@ -308,4 +316,65 @@ pub fn parse_random_id(reply: &[u8]) -> Option<(u8, u8)> {
         return None;
     }
     Some((reply[5], reply[6]))
+}
+
+/// 编码模组版本查询帧:`05 F5 01` 零填充至 12 字节。
+pub fn encode_module_versions_query() -> [u8; COMMAND_FRAME_LEN] {
+    encode_command_frame(CMD_MODULE_VERSIONS, &[MODULE_VERSIONS_SUB])
+}
+
+/// 编码 ADC 校准窗口开关帧:`05 E2 01`(开启) / `05 E2 02`(关闭),零填充至 12 字节。
+pub fn encode_adc_calibration(open: bool) -> [u8; COMMAND_FRAME_LEN] {
+    encode_command_frame(CMD_ADC_CALIBRATION, &[if open { 1 } else { 2 }])
+}
+
+/// `05 F5 01` 模组版本查询应答(r[3]=0xF5, r[4]=0x01, r[5..15] 为 10 字节载荷)。
+/// 对应参考实现 `FlydigiKit/Sources/FlydigiTransport/DeviceSession.swift` 的 `ModuleVersions`:
+/// - `trigger`: `raw[0..2]` -> `0.r0.r1hi.r1lo`
+/// - `screen`:  `raw[2..4]` -> `0.r2.r3hi.r3lo`
+/// - `switch`:  `raw[4..6]` -> `r4hi.r4lo.r5hi.r5lo`
+/// - `adc`:     `raw[6..8]` -> `0.r6.r7hi.r7lo`
+/// - `nearlink`: `raw[8..10]` -> `r8hi.r8lo.r9hi.r9lo`
+///
+/// 任意两字节全零表示该模组无版本(`None`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleVersions {
+    pub trigger: Option<String>,
+    pub screen: Option<String>,
+    pub switch: Option<String>,
+    pub adc: Option<String>,
+    pub nearlink: Option<String>,
+    pub raw: [u8; 10],
+}
+
+fn format_ver_byte_nibbles(b0: u8, b1: u8) -> Option<String> {
+    if b0 == 0 && b1 == 0 {
+        None
+    } else {
+        Some(format!("0.{}.{}.{}", b0, b1 >> 4, b1 & 0x0f))
+    }
+}
+
+fn format_ver_four_nibbles(b0: u8, b1: u8) -> Option<String> {
+    if b0 == 0 && b1 == 0 {
+        None
+    } else {
+        Some(format!("{}.{}.{}.{}", b0 >> 4, b0 & 0x0f, b1 >> 4, b1 & 0x0f))
+    }
+}
+
+/// 解码 `05 F5 01` 模组版本查询应答。
+pub fn parse_module_versions(reply: &[u8]) -> Option<ModuleVersions> {
+    if !is_payload_echo(reply, &[CMD_MODULE_VERSIONS, MODULE_VERSIONS_SUB]) {
+        return None;
+    }
+    let raw: [u8; 10] = reply[5..15].try_into().ok()?;
+    Some(ModuleVersions {
+        trigger: format_ver_byte_nibbles(raw[0], raw[1]),
+        screen: format_ver_byte_nibbles(raw[2], raw[3]),
+        switch: format_ver_four_nibbles(raw[4], raw[5]),
+        adc: format_ver_byte_nibbles(raw[6], raw[7]),
+        nearlink: format_ver_four_nibbles(raw[8], raw[9]),
+        raw,
+    })
 }

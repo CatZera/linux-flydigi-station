@@ -1,28 +1,17 @@
-//! `lfd-stationd` 守护进程库:hidraw 设备发现、监听循环、设备属主仲裁、
-//! 中继管线(vendor 输入流 → /dev/uhid 虚拟 DualSense Edge)。
+//! `lfd-stationd` 守护进程库:监听循环、中继管线(vendor 输入流 →
+//! /dev/uhid 虚拟 DualSense Edge)、LCD 上传与 Unix socket IPC 服务。
 
-pub mod arbitration;
-pub mod blob_write;
 pub mod cli;
-pub mod discovery;
-pub mod hid;
-pub mod hide;
-pub mod install;
 pub mod ipc;
-pub mod json;
 pub mod lcd_upload;
-pub mod led;
 pub mod lifecycle;
-pub mod mode;
-pub mod monitor;
 pub mod rate;
 pub mod relay;
-pub mod rumble;
-pub mod shared_device;
-pub mod sleep;
 pub mod status;
-pub mod sysfs;
-pub mod transport;
 pub mod uhid;
 pub mod uhid_dev;
-pub mod usbfs;
+
+// 共享设备层已提取至 `lfd-station-device`;保留常用再导出以兼容既有测试。
+pub use lfd_station_device::{
+    arbitration, hid, hide, led, mode, rumble, shared_device, sleep, sysfs, transport, usbfs,
+};

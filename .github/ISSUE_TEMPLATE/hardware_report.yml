@@ -1,0 +1,45 @@
+name: 实机 / 固件兼容性验证报告
+description: 汇报你的 Apex 4 固件版本、2.4G 底座、发行版或游戏实测结果（帮助完善 docs/verified.md）
+title: "[Hardware]: "
+labels: ["hardware-report"]
+body:
+  - type: input
+    id: firmware
+    attributes:
+      label: 手柄固件版本
+      placeholder: 例如 6.8.3.6 / 6.8.3.7
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 连接方式
+      options:
+        - USB 有线 (Wired)
+        - 2.4G 充电底座 / 接收器 (Dongle)
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Linux 发行版 / 内核 / 桌面环境
+      placeholder: 例如 Arch Linux / 6.12 / Hyprland or SteamOS
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 本次实测通过的功能项
+      options:
+        - label: 虚拟 DualSense Edge 识别与按键/摇杆/扳机正常
+        - label: 六轴陀螺仪 (IMU) 游戏内可用
+        - label: 背键 M1–M4 映射为 DualSense Edge P1–P4 可用
+        - label: 游戏双马达震动转发与停震正常
+        - label: 8 槽配置档 / 改键 / 宏 / ForceAdapt / RGB / 摇杆曲线正常
+        - label: LCD 160×80 PNG/GIF 小屏上传与自动回切正常
+        - label: USB XInput ↔ DInput 双向模式切换正常
+  - type: textarea
+    id: notes
+    attributes:
+      label: 实测详情、异常现象或诊断信息
+      description: 欢迎粘贴 Web 面板「反馈与社区」页复制的诊断信息，或记录底座/不同固件的行为差异。

@@ -30,7 +30,7 @@ fn golden_status_with_a_present_device() {
         imu_streaming: true,
     };
     assert_eq!(
-        status.to_json().dump(),
+        serde_json::to_string(&status.to_payload()).unwrap(),
         "{\"schema\":1,\"version\":\"0.1.0\",\"device_present\":true,\"connection\":1,\
          \"battery_level\":5,\"battery_charging\":false,\"firmware\":\"6.8.3.6\",\
          \"cpu_type\":2,\"relay_hz\":998,\"imu_streaming\":true}"
@@ -46,7 +46,7 @@ fn golden_status_with_no_device() {
         imu_streaming: false,
     };
     assert_eq!(
-        status.to_json().dump(),
+        serde_json::to_string(&status.to_payload()).unwrap(),
         "{\"schema\":1,\"version\":\"0.1.0\",\"device_present\":false,\"connection\":null,\
          \"battery_level\":null,\"battery_charging\":null,\"firmware\":null,\
          \"cpu_type\":null,\"relay_hz\":0,\"imu_streaming\":false}"
@@ -63,7 +63,7 @@ fn charging_battery_is_reported_as_level_six_and_a_flag() {
         relay_hz: 0,
         imu_streaming: true,
     };
-    let dumped = status.to_json().dump();
+    let dumped = serde_json::to_string(&status.to_payload()).unwrap();
     assert!(
         dumped.contains("\"battery_level\":6"),
         "哨兵原样给出:{dumped}"

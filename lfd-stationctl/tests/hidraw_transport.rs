@@ -6,6 +6,7 @@
 //! (内核 hidraw 把每条输入 report 投递到每一个打开的文件:读侧独立
 //! 扫流,写侧只管发命令,互不阻塞)。
 
+use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -16,8 +17,8 @@ use lfd_station_protocol::command::{
     CMD_GET_DEVICE_INFO, CMD_HAPTIC, CMD_SLEEP_TIME, SLEEP_SUB_GET, encode_command_frame,
 };
 use lfd_stationctl::transport::{CommandTransport, HidrawTransport};
-use lfd_stationd::arbitration::DeviceClaim;
-use lfd_stationd::hid::{HidDevice, HidrawNode, HidrawSource};
+use lfd_station_device::arbitration::DeviceClaim;
+use lfd_station_device::hid::{HidDevice, HidrawNode, HidrawSource};
 
 /// 接口 2(vendor 0xFFA0)真实描述符,44 字节,逐字转抄 PROTOCOL.md 附录。
 const IFACE2_VENDOR_FFA0: &[u8] = &[
@@ -86,17 +87,20 @@ struct FakePadHandle {
 
 impl Read for FakePadHandle {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        // 模拟阻塞的 hidraw 读:等到有帧为止(测试进程退出时线程随之消亡)
-        let frame = self
-            .pad
-            .incoming_rx
-            .lock()
-            .unwrap()
-            .recv()
-            .map_err(|_| io::Error::new(io::ErrorKind::NotConnected, "设备已拔出"))?;
-        let n = buf.len().min(frame.len());
-        buf[..n].copy_from_slice(&frame[..n]);
-        Ok(n)
+        match self.pad.incoming_rx.lock().unwrap().try_recv() {
+            Ok(frame) => {
+                let n = buf.len().min(frame.len());
+                buf[..n].copy_from_slice(&frame[..n]);
+                Ok(n)
+            }
+            Err(mpsc::TryRecvError::Empty) => Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "无立即可用输入帧",
+            )),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err(io::Error::new(io::ErrorKind::NotConnected, "设备已拔出"))
+            }
+        }
     }
 }
 
@@ -115,6 +119,19 @@ impl Write for FakePadHandle {
 struct FakePadSource {
     pad: FakePad,
     present: bool,
+    open_calls: Cell<usize>,
+    open_nonblocking_calls: Cell<usize>,
+}
+
+impl FakePadSource {
+    fn new(pad: FakePad, present: bool) -> Self {
+        Self {
+            pad,
+            present,
+            open_calls: Cell::new(0),
+            open_nonblocking_calls: Cell::new(0),
+        }
+    }
 }
 
 impl HidrawSource for FakePadSource {
@@ -130,6 +147,15 @@ impl HidrawSource for FakePadSource {
     }
 
     fn open(&self, _node: &HidrawNode) -> io::Result<Box<dyn HidDevice>> {
+        self.open_calls.set(self.open_calls.get() + 1);
+        Ok(Box::new(FakePadHandle {
+            pad: self.pad.clone(),
+        }))
+    }
+
+    fn open_nonblocking(&self, _node: &HidrawNode) -> io::Result<Box<dyn HidDevice>> {
+        self.open_nonblocking_calls
+            .set(self.open_nonblocking_calls.get() + 1);
         Ok(Box::new(FakePadHandle {
             pad: self.pad.clone(),
         }))
@@ -147,10 +173,7 @@ fn test_claim(tag: &str) -> DeviceClaim {
 #[test]
 fn transact_scans_the_input_stream_until_the_echo_matches() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
 
     // 设备行为:持续推普通输入帧,命令帧写出后夹带一条 236 应答。
     // (真实节奏是 500–1000 Hz 的流,这里三条帧足够表达"应答混在流里")
@@ -161,6 +184,12 @@ fn transact_scans_the_input_stream_until_the_echo_matches() {
     let mut transport = HidrawTransport::open(&source, test_claim("scan"))
         .expect("假设备必须被发现并打开")
         .with_timeout(Duration::from_secs(2));
+    assert_eq!(source.open_calls.get(), 0, "不得调用阻塞 open()");
+    assert_eq!(
+        source.open_nonblocking_calls.get(),
+        1,
+        "只需调用一次 open_nonblocking()"
+    );
 
     let reply = transport
         .transact(&encode_command_frame(CMD_GET_DEVICE_INFO, &[]))
@@ -173,10 +202,7 @@ fn transact_scans_the_input_stream_until_the_echo_matches() {
 #[test]
 fn silence_times_out_with_the_configured_deadline() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
 
     let mut transport = HidrawTransport::open(&source, test_claim("timeout"))
         .unwrap()
@@ -196,10 +222,7 @@ fn silence_times_out_with_the_configured_deadline() {
 #[test]
 fn malformed_command_frames_are_rejected_before_touching_the_device() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
     let mut transport = HidrawTransport::open(&source, test_claim("malformed"))
         .unwrap()
         .with_timeout(Duration::from_millis(200));
@@ -223,10 +246,7 @@ fn malformed_command_frames_are_rejected_before_touching_the_device() {
 #[test]
 fn send_writes_the_frame_without_waiting_for_any_reply() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
     // 注意:不 push 任何帧——设备静默
     let mut transport = HidrawTransport::open(&source, test_claim("send"))
         .unwrap()
@@ -250,10 +270,7 @@ fn send_writes_the_frame_without_waiting_for_any_reply() {
 #[test]
 fn payload_echo_transact_scans_until_prefix_matches() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
     pad.push_frame(&PLAIN_INPUT_FRAME);
     pad.push_frame(&PLAIN_INPUT_FRAME);
     pad.push_frame(&REPLY_F2_GET);
@@ -275,10 +292,7 @@ fn payload_echo_transact_scans_until_prefix_matches() {
 #[test]
 fn payload_echo_silence_times_out_with_the_configured_deadline() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
     let mut transport = HidrawTransport::open(&source, test_claim("payload-timeout"))
         .unwrap()
         .with_timeout(Duration::from_millis(100));
@@ -294,10 +308,7 @@ fn payload_echo_silence_times_out_with_the_configured_deadline() {
 
 #[test]
 fn absent_device_is_a_clear_not_found() {
-    let source = FakePadSource {
-        pad: FakePad::new(),
-        present: false,
-    };
+    let source = FakePadSource::new(FakePad::new(), false);
 
     let err = HidrawTransport::open(&source, test_claim("absent"))
         .expect_err("手柄不在必须报错而不是挂起");
@@ -314,10 +325,7 @@ fn absent_device_is_a_clear_not_found() {
 #[test]
 fn wait_reply_streams_parcels_and_drain_clears_the_queue() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
 
     let parcel = |index: u8| {
         let mut frame = [0u8; 32];
@@ -373,10 +381,7 @@ use lfd_station_protocol::led::{LED_PARCEL_LEN, encode_led_parcel};
 #[test]
 fn parcel_data_command_waits_for_the_write_ack_family() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
 
     // 设备行为:两条普通输入帧后夹带第 5 块(1-based)的写 ack
     let mut ack = [0u8; 32];
@@ -408,10 +413,7 @@ fn parcel_data_command_waits_for_the_write_ack_family() {
 #[test]
 fn malformed_parcel_frames_are_rejected_before_touching_the_device() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
     let mut transport = HidrawTransport::open(&source, test_claim("parcel-malformed"))
         .unwrap()
         .with_timeout(Duration::from_millis(200));
@@ -439,10 +441,7 @@ fn malformed_parcel_frames_are_rejected_before_touching_the_device() {
 #[test]
 fn zero_tail_frame_with_a_data_command_is_rejected() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
     let mut transport = HidrawTransport::open(&source, test_claim("zero-tail"))
         .unwrap()
         .with_timeout(Duration::from_millis(200));
@@ -472,10 +471,7 @@ use lfd_station_protocol::led::encode_led_write_start;
 #[test]
 fn config_write_start_waits_for_the_write_ack_family() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
 
     let mut ack = [0u8; 32];
     ack[0] = 0x04;
@@ -501,10 +497,7 @@ fn config_write_start_waits_for_the_write_ack_family() {
 #[test]
 fn led_write_start_also_matches_the_full_ack_family() {
     let pad = FakePad::new();
-    let source = FakePadSource {
-        pad: pad.clone(),
-        present: true,
-    };
+    let source = FakePadSource::new(pad.clone(), true);
 
     let mut ack = [0u8; 32];
     ack[0] = 0x04;

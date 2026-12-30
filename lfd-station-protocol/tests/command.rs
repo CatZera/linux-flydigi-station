@@ -375,3 +375,70 @@ fn switch_mode_command_is_05_ed() {
     // 命令字节照文档逐字:237 = 0xED
     assert_eq!(lfd_station_protocol::command::CMD_SWITCH_MODE, 237);
 }
+
+#[test]
+fn parse_module_versions_decodes_observed_hardware_values() {
+    use lfd_station_protocol::command::{
+        CMD_MODULE_VERSIONS, MODULE_VERSIONS_SUB, ModuleVersions, parse_module_versions,
+    };
+
+    let raw = [0x03, 0x09, 0x01, 0x13, 0x04, 0x01, 0x80, 0x80, 0x00, 0x00];
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[3] = CMD_MODULE_VERSIONS;
+    reply[4] = MODULE_VERSIONS_SUB;
+    reply[5..15].copy_from_slice(&raw);
+
+    assert_eq!(
+        parse_module_versions(&reply),
+        Some(ModuleVersions {
+            trigger: Some("0.3.0.9".to_string()),
+            screen: Some("0.1.1.3".to_string()),
+            switch: Some("0.4.0.1".to_string()),
+            adc: Some("0.128.8.0".to_string()),
+            nearlink: None,
+            raw,
+        })
+    );
+}
+
+#[test]
+fn parse_module_versions_returns_none_on_wrong_echo_or_short_frame() {
+    use lfd_station_protocol::command::{
+        CMD_MODULE_VERSIONS, MODULE_VERSIONS_SUB, parse_module_versions,
+    };
+
+    let mut reply = [0u8; 32];
+    reply[0] = 0x04;
+    reply[3] = CMD_MODULE_VERSIONS;
+    reply[4] = MODULE_VERSIONS_SUB;
+
+    // 短帧
+    assert_eq!(parse_module_versions(&reply[..31]), None);
+    // 非 0x04 报告
+    let mut non_input = reply;
+    non_input[0] = 0x05;
+    assert_eq!(parse_module_versions(&non_input), None);
+    // 错误子命令回显
+    let mut wrong_sub = reply;
+    wrong_sub[4] = 0x02;
+    assert_eq!(parse_module_versions(&wrong_sub), None);
+    // 错误命令族回显
+    let mut wrong_cmd = reply;
+    wrong_cmd[3] = 0xf2;
+    assert_eq!(parse_module_versions(&wrong_cmd), None);
+}
+
+#[test]
+fn encode_adc_calibration_frames_match_protocol() {
+    use lfd_station_protocol::command::encode_adc_calibration;
+
+    assert_eq!(
+        encode_adc_calibration(true),
+        [0x05, 0xe2, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
+        encode_adc_calibration(false),
+        [0x05, 0xe2, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+}

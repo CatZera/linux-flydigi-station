@@ -79,17 +79,23 @@ impl Relay {
         })
     }
 
-    /// 喂一段从 vendor 接口读到的原始字节。
+    /// 喂一段从 vendor 接口读到的原始字节，并在已解码输入帧时回调 `on_input`。
     ///
-    /// 非 0x04 输入帧与命令应答帧**安静跳过**(上电初期手柄先应答命令、
-    /// 数秒后才开始流式输入——那就是这两种帧的先后关系)。
-    pub fn handle_vendor(&mut self, data: &[u8]) -> io::Result<()> {
+    /// 非 0x04 输入帧与命令应答帧**安静跳过**(不触发 `on_input`)。
+    pub fn handle_vendor_observed(
+        &mut self,
+        data: &[u8],
+        on_input: &mut dyn FnMut(&VendorInput, &[u8; 32]),
+    ) -> io::Result<()> {
         if is_command_reply(data) {
             return Ok(());
         }
         let Some(input) = decode_input(data) else {
             return Ok(());
         };
+        if let Ok(raw) = <[u8; 32]>::try_from(&data[..32]) {
+            on_input(&input, &raw);
+        }
         // 传感器时间戳单位 ⅓ µs(内核把增量除以 3);零点=会话创建,
         // 留 0 会让 motion 设备看起来死了,因子错则积分量全错缩放。
         let elapsed_us = (self.clock)().wrapping_sub(self.t0_us);
@@ -97,6 +103,14 @@ impl Relay {
         apply_vendor_input(&input, &mut self.state, &self.imu, &self.ds_cal, timestamp);
         let report = self.state.pack();
         self.device.send_input(&report)
+    }
+
+    /// 喂一段从 vendor 接口读到的原始字节。
+    ///
+    /// 非 0x04 输入帧与命令应答帧**安静跳过**(上电初期手柄先应答命令、
+    /// 数秒后才开始流式输入——那就是这两种帧的先后关系)。
+    pub fn handle_vendor(&mut self, data: &[u8]) -> io::Result<()> {
+        self.handle_vendor_observed(data, &mut |_, _| {})
     }
 
     /// 泵一遍 uhid 事件:应答内核的 feature report 读取,消费游戏写来的
@@ -167,21 +181,30 @@ impl Relay {
         let _ = self.device.destroy();
     }
 
-    /// 排空一拍非阻塞 vendor 读:把当前可读的帧全部中继。
+    /// 排空一拍非阻塞 vendor 读:把当前可读的帧全部中继，并在每帧已解码输入时回调 `on_input`。
     ///
     /// 返回 `true` 表示会话应继续(读尽 = `WouldBlock`,1000 Hz 流的
     /// 常态);`false` 表示读端关闭(`Ok(0)`),会话结束;真实读错误
     /// (拔线后的 `ENODEV` 等)原样上抛由调用方结束会话。
-    pub fn drain_vendor(&mut self, reader: &mut dyn io::Read) -> io::Result<bool> {
+    pub fn drain_vendor_observed(
+        &mut self,
+        reader: &mut dyn io::Read,
+        on_input: &mut dyn FnMut(&VendorInput, &[u8; 32]),
+    ) -> io::Result<bool> {
         let mut buf = [0u8; 64]; // hidraw 单次 read 恰一份报文,64 字节足够
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => return Ok(false),
-                Ok(n) => self.handle_vendor(&buf[..n])?,
+                Ok(n) => self.handle_vendor_observed(&buf[..n], on_input)?,
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(true),
                 Err(err) => return Err(err),
             }
         }
+    }
+
+    /// 排空一拍非阻塞 vendor 读:把当前可读的帧全部中继。
+    pub fn drain_vendor(&mut self, reader: &mut dyn io::Read) -> io::Result<bool> {
+        self.drain_vendor_observed(reader, &mut |_, _| {})
     }
 }
 

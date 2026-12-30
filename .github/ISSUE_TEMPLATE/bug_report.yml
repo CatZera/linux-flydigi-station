@@ -1,0 +1,44 @@
+name: Bug 报告 / 硬件异常
+description: 反馈驱动中继、CLI、Web 面板或手柄通信异常
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！建议直接打开本地 Web 面板的 **「反馈与社区」** 页（快捷键 `0`），点击 **「复制 Markdown 诊断块」** 粘贴到下方诊断区，能大幅加快定位速度。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述与复现步骤
+      description: 清晰描述发生了什么、你预期发生什么，以及如何复现。
+      placeholder: |
+        1. 启动 lfd-stationd 与 lfd-station-web
+        2. 在某页面点击 ...
+        3. 实际结果：...
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 连接方式
+      options:
+        - USB 有线 (Wired)
+        - 2.4G 充电底座 / 接收器 (Dongle)
+        - 两者均复现
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 环境与硬件诊断信息（可从 Web 面板「反馈与社区」一键复制）
+      description: 包含发行版、内核版本、手柄固件版本、中继速率及 journal 日志片段。
+      placeholder: |
+        粘贴 Web 面板复制的 Markdown 诊断块，或运行：
+        uname -a
+        journalctl --user -u lfd-stationd -n 50 --no-pager
+  - type: textarea
+    id: logs
+    attributes:
+      label: 补充日志 / 截图（可选）
+      description: 如遇 LCD 上传异常，可附 `LFD_LCD_DUMP_EP1=32` 的日志输出。

@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use lfd_stationd::install::{SERVICE_NAME, systemd_unit};
+use lfd_station_device::install::{SERVICE_NAME, systemd_unit};
 
 #[test]
 fn unit_runs_the_daemon_and_recovers_from_exit() {

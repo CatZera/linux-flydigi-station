@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 实机验证记录 (docs/verified.md)
+    url: https://github.com/CatZera/linux-flydigi-station/blob/main/docs/verified.md
+    about: 提交问题前可先查看已知固件差异与已验证命令列表

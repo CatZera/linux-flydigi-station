@@ -8,14 +8,13 @@
 //!   10 个 UCS-2 码元,尾部零填充(参考实现 FlydigiKit
 //!   `GamepadConfig` 的 title 读写)。增补平面字符(emoji 等)是一对
 //!   码元,占 2 个名额。
-//! - **切换激活槽**:DInput `05 50 05 <slot>`(实测 0→1→0 验证过);
-//!   ack 回显 50(flash 族应答不走 byte-15 回显,payload 回显对齐在
-//!   偏移 3,见 [`crate::command::CMD_FLASH`])。
-//! - **当前槽查询**:DInput `05 EB A0` → `r[1]=EB r[2]=A0 r[3]=slot`。
+//! - **切换激活槽**:DInput `05 50 05 <slot>`(Apex 4 fw 6.8.3.6 实机抓包
+//!   证实 DInput 下无任何应答帧,fire-and-forget,同 `FlydigiKit/DeviceSession.swift:235`)。
+//! - **当前槽查询**:DInput `05 EB A0` → `04 FF F0 AA AC <slot> A0 <ns_slot> ...`
+//!   (`r[3]=0xAA, r[4]=0xAC, r[5]=slot`, `r[15]=0x00`;实机抓包证实 SS4 反编译形态为真)。
 //!   **游标语义:仅在一连串槽读之前可信**——`EB A0` 报告的是"最后
-//!   读的槽",读过任何槽之后它不再等于用户激活的槽(mac 实测 caveat:
-//!   app 在超时回退到记住的槽位,枚举 profile 后必须重发 `05 50 05`
-//!   重新应用用户所选槽)。
+//!   读的槽",读过任何槽之后它不再等于用户激活的槽(枚举 profile 后必须
+//!   先用 `05 EB <slot>` 将游标定位回目标槽,再重发 `05 50 05 <slot>`)。
 //!
 //! 槽位编号:0..=3 = 手柄档,4..=7 = Nintendo Switch 模式档(笔记 06
 //! §2),共 8 槽,槽号 > 7 一律前置拒绝。
@@ -26,7 +25,7 @@
 use crate::blob::CMD_READ_CONFIG_BLOB;
 use crate::command::{
     CMD_FLASH, COMMAND_FRAME_LEN, FLASH_SUB_ACTIVATE, SPECIFY_CONFIG_ID, encode_command_frame,
-    is_input_report, is_payload_echo,
+    is_payload_echo,
 };
 
 /// 标题区在 config blob 内的起始偏移。
@@ -98,13 +97,9 @@ impl ProfileTitle {
         let units: Vec<u16> = blob[TITLE_OFFSET..TITLE_END]
             .chunks_exact(2)
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .take_while(|&unit| unit != 0 && unit != 0xFFFF)
             .collect();
-        // 尾部零填充剥掉:从尾向头找最后一个非零码元,截到它为止。
-        let end = units
-            .iter()
-            .rposition(|&unit| unit != 0)
-            .map_or(0, |last| last + 1);
-        String::from_utf16(&units[..end]).ok()
+        String::from_utf16(&units).ok()
     }
 
     /// 把名字编码成 20 字节 UTF-16LE(尾部零填充)。
@@ -173,10 +168,12 @@ impl ProfileBlob {
 // 激活槽切换/查询命令(DInput 05 系,protocol.md §3 命令表)。
 // ---------------------------------------------------------------------------
 
-/// 激活命令 ack 的 payload 回显前缀(flash 族应答对齐在偏移 3:
-/// `r[3]=50 r[4]=05`;子命令回显由 `50 02` 实测形态 `[80, 2, …]` 类推,
-/// 实机待验)。传输层(CLI 的 `transact_payload_echo`)拿它当等待
-/// ack 的回显前缀。
+/// 当前槽查询(`05 EB A0`)应答的 payload 回显前缀(`r[3]=0xAA, r[4]=0xAC`,
+/// 实机抓包 `04 ff f0 aa ac <slot> a0 <ns_slot> ...`, `r[15]=0x00`)。
+pub const ACTIVE_SLOT_ECHO: [u8; 2] = [0xAA, 0xAC];
+
+/// 激活命令 ack 的 payload 回显前缀(仅保留协议判别参考;真机实测 DInput
+/// 下 `05 50 05` 为 fire-and-forget,无任何应答帧)。
 pub const SWITCH_ACK_ECHO: [u8; 2] = [CMD_FLASH, FLASH_SUB_ACTIVATE];
 
 /// 编码切换激活槽帧:`05 50 05 <slot>` 零填充至 12 字节。
@@ -209,20 +206,20 @@ pub fn encode_query_active() -> [u8; COMMAND_FRAME_LEN] {
     encode_command_frame(CMD_READ_CONFIG_BLOB, &[SPECIFY_CONFIG_ID])
 }
 
-/// 解码一条 `05 EB A0`(当前槽查询)应答,槽号取 `r[3]`。
+/// 解码一条 `05 EB A0`(当前槽查询)应答,槽号取 `r[5]`。
 ///
-/// 应答形态(protocol.md §3,布局从 SS4 SDK 推定):`r[1]=EB
-/// r[2]=A0 r[3]=slot`;回显不符、非输入流帧返回 `None`。
+/// 真机抓包形态(Apex 4 fw 6.8.3.6,SS4 反编译形态为真):
+/// `04 ff f0 aa ac <slot> a0 <ns_slot> 00 ... <crc> 7f ...`,
+/// 即 `r[3]=0xAA, r[4]=0xAC, r[5]=slot`(`r[15]=0x00`,不是 `0xEB`)。
+/// 回显不符或非输入流帧返回 `None`。
 ///
 /// **游标语义:仅在一连串槽读之前可信**——`EB A0` 报告的是"最后读
 /// 的槽"而不是"用户激活的槽":读过任何槽(如枚举 8 槽列表)之后它
-/// 指向最后读的那个。mac 实测 caveat:枚举 profile 后必须重发
-/// `05 50 05`([`encode_switch_slot`])重新应用用户所选槽。调用方
-/// (CLI)应在任何 blob 读**之前**查询,且超时回退到记住的槽。
+/// 指向最后读的那个。枚举 profile 后需定位回目标槽并重发 `05 50 05`
+/// ([`encode_switch_slot`])。
 pub fn parse_active_slot(reply: &[u8]) -> Option<u8> {
-    if !is_input_report(reply) || reply[1] != CMD_READ_CONFIG_BLOB || reply[2] != SPECIFY_CONFIG_ID
-    {
+    if !is_payload_echo(reply, &ACTIVE_SLOT_ECHO) {
         return None;
     }
-    Some(reply[3])
+    Some(reply[5])
 }

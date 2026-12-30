@@ -227,14 +227,17 @@ fn switch_ack() -> Vec<u8> {
 #[test]
 fn use_switches_the_active_slot_with_the_documented_frame() {
     let mut fake = FakeTransport::new();
-    fake.push_reply(switch_ack());
+    fake.react(0xeb, parcel_frames(&blob_with_title(&[]), 0xeb, 0));
 
-    let out = run_use(&mut fake, 1).expect("切换应成功");
+    let out = run_use(&mut fake, 1).expect("切换应成功(fire-and-forget,不等 [50, 05] ack)");
 
-    // 帧字节:05 50 05 01,零填充至 12 字节
+    // 先读一次槽 1 定位游标,再发 05 50 05 01(零填充至 12 字节)
     assert_eq!(
         fake.sent(),
-        [vec![0x05, 0x50, 0x05, 0x01, 0, 0, 0, 0, 0, 0, 0, 0]]
+        [
+            vec![0x05, 0xeb, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            vec![0x05, 0x50, 0x05, 0x01, 0, 0, 0, 0, 0, 0, 0, 0],
+        ]
     );
     assert!(out.contains("槽 1"), "要说明目标槽:\n{out}");
     assert!(out.contains("立即"), "灯效/映射立即跟随:\n{out}");
@@ -279,16 +282,19 @@ fn fake_transport_reactions_fire_for_payload_echo_transactions() {
     assert_eq!(reply, switch_ack());
 }
 
-/// `05 EB A0`(当前槽查询)的应答:按 mac protocol.md 推定的形状
-/// r[1]=EB r[2]=A0 r[3]=slot,另带 byte-15 回显(05 EC 单帧应答同款
-/// 形态,真机传输层按回显等待也能对齐)。
+/// `05 EB A0`(当前槽查询)的实机抓包应答形态:
+/// `04 ff f0 aa ac <slot> a0 04 ...`, `r[15]=0x00`。
 fn active_slot_reply(slot: u8) -> Vec<u8> {
     let mut reply = [0u8; 32];
     reply[0] = 0x04;
-    reply[1] = 0xeb;
-    reply[2] = 0xa0;
-    reply[3] = slot;
-    reply[15] = 0xeb;
+    reply[1] = 0xff;
+    reply[2] = 0xf0;
+    reply[3] = 0xaa;
+    reply[4] = 0xac;
+    reply[5] = slot;
+    reply[6] = 0xa0;
+    reply[7] = 0x04;
+    reply[15] = 0x00;
     reply.to_vec()
 }
 
@@ -313,13 +319,12 @@ fn list_queries_active_first_reads_all_slots_then_reapplies() {
     let mut fake = FakeTransport::new();
     let blobs = eight_slot_blobs();
     // 每条 235 命令一条应答流(设备的应答跟着命令走):查询最先,
-    // 随后 8 槽的 parcel 流按 0..=7 依次供流
+    // 随后 8 槽的 parcel 流按 0..=7 依次供流,最后恢复槽 2 再读一次定位游标
     fake.react(235, [active_slot_reply(2)]);
     for blob in &blobs {
         fake.react(235, parcel_frames(blob, 235, 0));
     }
-    // 枚举后重发 05 50 05 的 ack(flash 族 payload 回显)
-    fake.react(0x50, [switch_ack()]);
+    fake.react(235, parcel_frames(&blobs[2], 235, 0));
 
     let out = run_list(&mut fake).expect("list 应成功");
 
@@ -329,7 +334,7 @@ fn list_queries_active_first_reads_all_slots_then_reapplies() {
         fake.sent().first(),
         Some(&vec![0x05, 0xeb, 0xa0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     );
-    // 读序纪律 2:逐槽 config 读按 0..=7 顺序;只读 config 不读 LED
+    // 读序纪律 2:逐槽 config 读按 0..=7 顺序,末尾再读槽 2 定位游标;只读 config 不读 LED
     let slot_reads: Vec<u8> = fake
         .sent()
         .iter()
@@ -337,16 +342,20 @@ fn list_queries_active_first_reads_all_slots_then_reapplies() {
         .skip(1)
         .map(|f| f[2])
         .collect();
-    assert_eq!(slot_reads, (0..=7u8).collect::<Vec<_>>());
+    let mut expected_reads = (0..=7u8).collect::<Vec<_>>();
+    expected_reads.push(2);
+    assert_eq!(slot_reads, expected_reads);
     assert!(
         fake.sent().iter().all(|f| f[1] != 0xe5),
         "list 不读 LED(T11 读序纪律)"
     );
-    // 读序纪律 3:枚举后重发 05 50 05 02 恢复用户所选槽(读会把设备
-    // 游标移到最后读的槽;mac 实测 caveat)
+    // 读序纪律 3:枚举后先 05 EB 02 定位游标,再 fire-and-forget 重发 05 50 05 02
     assert_eq!(
-        fake.sent().last(),
-        Some(&vec![0x05, 0x50, 0x05, 0x02, 0, 0, 0, 0, 0, 0, 0, 0])
+        &fake.sent()[fake.sent().len() - 2..],
+        &[
+            vec![0x05, 0xeb, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            vec![0x05, 0x50, 0x05, 0x02, 0, 0, 0, 0, 0, 0, 0, 0],
+        ]
     );
     assert!(
         fake.sent().iter().all(|f| f[1] != 0xea && f[1] != 0xe7),
@@ -396,10 +405,10 @@ fn list_degrades_gracefully_when_the_active_query_reply_does_not_parse() {
         !out.lines().any(|l| l.contains("←")),
         "形状不符时不得标激活标记:\n{out}"
     );
-    // 如实说明:未知 + 推定形状 + 切回指引;且不得发任何重发帧(不知道
+    // 如实说明:未知 + 实测形状 + 切回指引;且不得发任何重发帧(不知道
     // 该恢复谁)
     assert!(out.contains("未知"), "要说清激活槽未知:\n{out}");
-    assert!(out.contains("实机待验"), "要说明形状是推定的:\n{out}");
+    assert!(out.contains("r[3]=AA r[4]=AC r[5]=槽"), "要说明实测应答形态:\n{out}");
     assert!(
         fake.sent().iter().all(|f| f[1] != 0x50),
         "未知激活槽时不得盲发 05 50 05"

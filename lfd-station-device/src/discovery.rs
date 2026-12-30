@@ -17,6 +17,17 @@ impl DiscoveredDevice {
     }
 }
 
+/// 仅按报表描述符前缀 `06 a0 ff` 筛选并排序 DInput vendor 节点，不触发任何 `open()`。
+pub fn find_dinput_vendors(source: &dyn HidrawSource) -> Vec<HidrawNode> {
+    let mut candidates: Vec<HidrawNode> = source
+        .nodes()
+        .into_iter()
+        .filter(|node| is_dinput_vendor_descriptor(&node.report_descriptor))
+        .collect();
+    candidates.sort_by(|a, b| node_order_key(&a.name).cmp(&node_order_key(&b.name)));
+    candidates
+}
+
 /// 在一个 hidraw 集合里找出 Apex 4 的 DInput vendor 接口并打开读写。
 ///
 /// - 匹配只看报表描述符前缀 `06 a0 ff`(协议事实,见 lfd-station-protocol);
@@ -26,14 +37,7 @@ impl DiscoveredDevice {
 ///
 /// 每次调用都重新枚举、重新打开,无任何缓存与残留状态(幂等)。
 pub fn discover(source: &dyn HidrawSource) -> Option<DiscoveredDevice> {
-    let mut candidates: Vec<HidrawNode> = source
-        .nodes()
-        .into_iter()
-        .filter(|node| is_dinput_vendor_descriptor(&node.report_descriptor))
-        .collect();
-    candidates.sort_by(|a, b| node_order_key(&a.name).cmp(&node_order_key(&b.name)));
-
-    for node in candidates {
+    for node in find_dinput_vendors(source) {
         match source.open(&node) {
             Ok(device) => {
                 // 读写都验证过才视为打开成功(命令通道与输入流共用节点)

@@ -1,0 +1,24 @@
+name: 功能建议 / Feature Request
+description: 提出新功能想法、界面体验改进或新协议支持
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 使用场景与痛点
+      description: 你在 Linux 上玩游戏或配置 Apex 4 时遇到了什么需求？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的解决方案
+      description: 希望在 CLI、守护进程或 Web 控制台里如何呈现或交互？
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 参考实现 / 补充说明（可选）
+      description: 如有相关抓包记录、参考项目或截图欢迎附在下方。

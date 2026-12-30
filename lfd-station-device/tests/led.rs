@@ -4,7 +4,7 @@
 //! 行为与错误文案,供 socket 侧 JSON 请求复用。
 
 use lfd_station_protocol::led::{LedMode, Rgb};
-use lfd_stationd::led::{LED_SLOT_MAX, build_led_request};
+use lfd_station_device::led::{LED_SLOT_MAX, build_led_request};
 
 #[test]
 fn builds_each_preset_with_its_colour_rules() {

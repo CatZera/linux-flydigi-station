@@ -31,17 +31,18 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use lfd_station_device::mode::switch_back_to_dinput;
+use lfd_station_device::shared_device::{DEFAULT_REPLY_TIMEOUT, SharedVendor};
+use lfd_station_device::transport::CommandTransport;
+use lfd_station_device::usbfs::{UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 use lfd_station_protocol::command::{CMD_SWITCH_MODE, encode_command_frame};
+use lfd_station_protocol::ipc::LcdStatusPayload;
 use lfd_station_protocol::xinput_screen::{
-    CMD_SWITCH_TO_DINPUT, DATA_CHUNK_LEN, GIF_TYPE_GIF, SCREEN_CMD_DATA, SCREEN_CMD_END,
+    DATA_CHUNK_LEN, GIF_TYPE_GIF, SCREEN_CMD_DATA, SCREEN_CMD_END, SCREEN_CMD_END_ALL,
     SCREEN_CMD_START, encode_screen_data, encode_screen_end, encode_screen_end_all,
-    encode_screen_start, encode_xinput_command, parse_screen_reply,
+    encode_screen_start, parse_screen_reply,
 };
 use lfd_station_screen::{Animation, FRAME_LEN};
-
-use crate::shared_device::SharedVendor;
-use crate::transport::CommandTransport;
-use crate::usbfs::{DINPUT_PID, DINPUT_VID, UsbDevice, UsbFs, XINPUT_PID, XINPUT_VID};
 
 /// 一帧的数据包数:25 604 B = 984×26 + 20(末包 FF 填充)。
 pub const PACKETS_PER_FRAME: u32 = (FRAME_LEN as u32).div_ceil(DATA_CHUNK_LEN as u32);
@@ -60,6 +61,14 @@ pub struct UploadConfig {
     /// 输入报文继续等,到期上抛人话错误(工单 03 W2:修复 ep1 输入流
     /// 淹没应答时的无限等待)。
     pub reply_timeout: Duration,
+    /// `End` (`A5 D2`,触发写 Flash) 与 `EndAll` (`A5 D3`) 的应答期限。
+    pub end_reply_timeout: Duration,
+    /// 收到 `EndAll` 应答后留给屏幕 MCU 提交再发 `A5 17` 的缓冲时间。
+    pub post_end_all_delay: Duration,
+    /// 单步超时无应答时的重发次数上限(增强抗丢包能力)。
+    pub timeout_retries: u32,
+    /// 发送 `EndAll` (`A5 D3`) 之前是否短窗口排空 `End` (`A5 D2`) 残留的重复回显。
+    pub drain_before_end_all: bool,
     /// 同一包连续 ret=1 重发的上限(超过判设备异常,防固件死循环)。
     pub resend_limit: u32,
 }
@@ -71,6 +80,10 @@ impl Default for UploadConfig {
             xinput_wait_polls: 50, // 10 s:重枚举足够
             dinput_wait_polls: 50, // 10 s
             reply_timeout: Duration::from_secs(2),
+            end_reply_timeout: Duration::from_secs(20),
+            post_end_all_delay: Duration::from_millis(150),
+            timeout_retries: 3,
+            drain_before_end_all: true,
             resend_limit: 32,
         }
     }
@@ -191,6 +204,29 @@ impl UploadCell {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         mutate(&mut state);
+    }
+
+    /// 原子抢占上传槽位:若当前未在上传中,立即置为 `Switching` 并清取消旗标,
+    /// 闭合"检查→spawn"之间的 TOCTOU 竞态。
+    pub fn try_begin(&self) -> Result<(), String> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.phase.is_active() {
+            return Err("已有 LCD 上传进行中;用 lcd_status 查询进度".to_string());
+        }
+        self.cancel.store(false, Ordering::Relaxed);
+        *state = UploadSnapshot {
+            phase: UploadPhase::Switching,
+            frame: 0,
+            frames_total: 0,
+            packet: 0,
+            packets_total: PACKETS_PER_FRAME,
+            step: "idle",
+            error: None,
+        };
+        Ok(())
     }
 
     /// 上传开始(进入 Switching):进度归零、清掉上次上传残留的取消旗标。
@@ -378,7 +414,7 @@ pub fn run_upload(
     }
 
     // 3) usbfs 接管
-    let mut device = match takeover(usb) {
+    let mut device = match usb.claim_xinput() {
         Ok(device) => device,
         Err(err) => {
             let message = format!("无法接管 XInput 接口:{err}");
@@ -401,7 +437,12 @@ pub fn run_upload(
 
     // 5) 回切 + 确认回归(中继由监督者自恢复)
     progress.switching_back();
-    match back_to_dinput(Some(device), usb, config) {
+    match switch_back_to_dinput(
+        Some(device),
+        usb,
+        config.dinput_wait_polls,
+        config.poll_interval,
+    ) {
         Ok(()) => {
             progress.finish(UploadPhase::Done, None);
             Ok(())
@@ -420,7 +461,7 @@ pub fn run_upload(
     }
 }
 
-/// 轮询等 VID:PID 出现;每轮先探测后睡眠,`polls` 轮用尽报人话超时。
+/// 轮询等 VID:PID 出现;每轮先探测后睡眠,末次睡眠后再探测一次,`polls` 轮用尽报人话超时。
 fn wait_present(
     usb: &dyn UsbFs,
     vid: u16,
@@ -434,29 +475,13 @@ fn wait_present(
         }
         thread::sleep(interval);
     }
+    if usb.present(vid, pid) {
+        return Ok(());
+    }
     Err(format!(
         "等待 USB 设备 {vid:04x}:{pid:04x} 超时({}×{interval:?})",
         polls.max(1)
     ))
-}
-
-/// usbfs 接管:open → detach xpad → claim interface 0。
-fn takeover(usb: &dyn UsbFs) -> io::Result<Box<dyn UsbDevice>> {
-    let mut device = usb.open(XINPUT_VID, XINPUT_PID).map_err(|err| {
-        io::Error::new(
-            err.kind(),
-            format!("打开 {XINPUT_VID:04x}:{XINPUT_PID:04x} 失败({err})"),
-        )
-    })?;
-    device.detach_kernel_driver().map_err(|err| {
-        io::Error::other(format!(
-            "detach 内核驱动 xpad 失败(需要 root/udev 权限):{err}"
-        ))
-    })?;
-    device.claim_interface().map_err(|err| {
-        io::Error::other(format!("声明 interface 0 失败(可能被其他程序占用):{err}"))
-    })?;
-    Ok(device)
 }
 
 /// 逐帧上传 + EndAll。进度按帧/包写 `progress`;ep1 读到的报文经
@@ -477,7 +502,9 @@ fn upload_frames(
         write_and_wait(
             device,
             &start,
-            SCREEN_CMD_START,
+            &[SCREEN_CMD_START],
+            None,
+            config.reply_timeout,
             config,
             progress,
             ep1_dump,
@@ -494,7 +521,9 @@ fn upload_frames(
             write_and_wait(
                 device,
                 &data,
-                SCREEN_CMD_DATA,
+                &[SCREEN_CMD_DATA],
+                Some(offset as u16),
+                config.reply_timeout,
                 config,
                 progress,
                 ep1_dump,
@@ -509,7 +538,9 @@ fn upload_frames(
         write_and_wait(
             device,
             &end_frame,
-            SCREEN_CMD_END,
+            &[SCREEN_CMD_END],
+            None,
+            config.end_reply_timeout,
             config,
             progress,
             ep1_dump,
@@ -517,39 +548,71 @@ fn upload_frames(
         )?;
     }
 
-    // EndAll:固件以 **D2** 应答(§6 quirk)——按 SCREEN_CMD_END 对齐等
+    // 排空 End(A5 D2) 可能残留的重复回显帧,避免 EndAll 误吃上一帧的 D2。
+    if config.drain_before_end_all {
+        let drain_deadline = Instant::now() + Duration::from_millis(25);
+        for _ in 0..4 {
+            let remaining = drain_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match device.read_urb(remaining) {
+                Ok(report) => {
+                    if let Some(line) = ep1_dump.record(&report) {
+                        eprintln!("{line}");
+                    }
+                    if parse_screen_reply(&report).is_none() {
+                        break;
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::TimedOut => break,
+                Err(_) => break,
+            }
+        }
+    }
+
+    // EndAll:固件可能以 D2 或 D3 应答(§6 quirk)
     let end_all = encode_screen_end_all(total);
     progress.step("end_all");
     write_and_wait(
         device,
         &end_all,
-        SCREEN_CMD_END,
+        &[SCREEN_CMD_END, SCREEN_CMD_END_ALL],
+        None,
+        config.end_reply_timeout,
         config,
         progress,
         ep1_dump,
         "EndAll",
-    )
+    )?;
+    if !config.post_end_all_delay.is_zero() {
+        thread::sleep(config.post_end_all_delay);
+    }
+    Ok(())
 }
 
-/// 发一帧、按 `expect` 等应答;ret=1 重发同一帧(≤ resend_limit 次)。
+/// 发一帧、按 `expect_cmds` 与可选 `expected_offset` 等应答;
+/// ret=1 重发同一帧(≤ resend_limit 次),单步超时按 `timeout_retries` 重发。
 ///
-/// 等待有**总期限**(写出起 `reply_timeout`,每次重发重置):期间读到
-/// 的无关报文(普通输入报文、迟到的旧应答)跳过继续等,但绝不超过
-/// 期限——2026-11-04 实机首测曾挂在 packet 0 超 50 s,根因正是 ep1
-/// 持续推输入报文而 start 应答不至,逐次 read 都成功返回数据、单次
-/// read 的期限永远不触发(工单 03 W2)。到点上抛人话错误,点名步骤
-/// 并指路 ep1 抓取开关。等待循环逐条报文检查取消旗标(`progress`),
+/// 等待有**总期限**(写出起 `step_timeout`,每次重发重置):期间读到
+/// 的无关报文(普通输入报文、迟到的旧应答、offset 不匹配的重复 D1 回显)
+/// 跳过继续等,但绝不超过期限。到点超出重试上限后上抛人话错误,
+/// 点名步骤并指路 ep1 抓取开关。等待循环逐条报文检查取消旗标(`progress`),
 /// 置位即中止上抛(错误由调用方走既有退回路径)。
+#[allow(clippy::too_many_arguments)]
 fn write_and_wait(
     device: &mut dyn UsbDevice,
     frame: &[u8],
-    expect: u8,
+    expect_cmds: &[u8],
+    expected_offset: Option<u16>,
+    step_timeout: Duration,
     config: &UploadConfig,
     progress: &UploadCell,
     ep1_dump: &mut Ep1Dump,
     what: &str,
 ) -> Result<(), String> {
     let mut resends = 0u32;
+    let mut timeout_attempts = 0u32;
     loop {
         if progress.cancel_requested() {
             return Err(format!("{what}:已按用户请求取消"));
@@ -557,7 +620,7 @@ fn write_and_wait(
         device
             .write_urb(frame)
             .map_err(|err| format!("{what} 写失败:{err}"))?;
-        let deadline = Instant::now() + config.reply_timeout;
+        let deadline = Instant::now() + step_timeout;
         loop {
             if progress.cancel_requested() {
                 return Err(format!("{what}:已按用户请求取消"));
@@ -566,10 +629,14 @@ fn write_and_wait(
             // 超时,期限只能在这里收敛
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
+                if timeout_attempts < config.timeout_retries {
+                    timeout_attempts += 1;
+                    break; // 超时重试同一帧(期限随重写重置)
+                }
                 return Err(format!(
                     "{what} 无应答:在 {} ms 内未等到(设备可能在推输入流\
                      但应答缺失;可设 LFD_LCD_DUMP_EP1=64 抓取 ep1 报文对照)",
-                    config.reply_timeout.as_millis()
+                    step_timeout.as_millis()
                 ));
             }
             let report = match device.read_urb(remaining) {
@@ -587,7 +654,7 @@ fn write_and_wait(
             let Some(reply) = parse_screen_reply(&report) else {
                 continue; // 普通输入报文:跳过
             };
-            if reply.cmd != expect {
+            if !expect_cmds.contains(&reply.cmd) {
                 continue; // 迟到的旧应答:跳过
             }
             if reply.wants_resend() {
@@ -597,46 +664,16 @@ fn write_and_wait(
                 }
                 break; // 重发同一帧(期限随重写重置)
             }
+            if let Some(exp) = expected_offset
+                && reply.size_or_offset != exp
+            {
+                continue; // 上一包的迟到/重复 D1 回显:跳过
+            }
             return Ok(());
         }
     }
 }
 
-/// 尽力退回:持句柄时直接发 A5 17;没句柄(接管失败)重新 open 一把。
-fn back_to_dinput(
-    device: Option<Box<dyn UsbDevice>>,
-    usb: &dyn UsbFs,
-    config: &UploadConfig,
-) -> Result<(), String> {
-    let mut device = match device {
-        Some(device) => device,
-        None => match takeover(usb) {
-            Ok(device) => device,
-            Err(err) => return Err(format!("重新打开 XInput 接口失败:{err}")),
-        },
-    };
-    let frame = encode_xinput_command(CMD_SWITCH_TO_DINPUT, &[]);
-    // 尽力而为:写失败(设备已消失等)也继续等回归——等不到自然超时
-    let written = device.write_urb(&frame);
-    drop(device); // release + close(设备重枚举中,失败无声)
-    if let Err(err) = written {
-        return Err(format!("发送 A5 17 失败:{err}"));
-    }
-    wait_present(
-        usb,
-        DINPUT_VID,
-        DINPUT_PID,
-        config.dinput_wait_polls,
-        config.poll_interval,
-    )
-    .map_err(|err| format!("等待 {DINPUT_VID:04x}:{DINPUT_PID:04x} 回归失败:{err}"))
-}
-
-/// 中途失败的统一退回:尽力 A5 17 → 等 DInput 回归。退回成功 =
-/// Failed(可直接重试);失败 = NeedsReplug(需要拔插,文案明说)。
-///
-/// `device` = 还持有的 XInput 句柄(上传中途失败);`None` = 接管失败
-/// 时没拿到句柄,退回前先重新 open 一把。
 fn recover_after_failure(
     device: Option<Box<dyn UsbDevice>>,
     usb: &dyn UsbFs,
@@ -645,7 +682,7 @@ fn recover_after_failure(
     message: String,
 ) -> LcdUploadError {
     progress.switching_back();
-    match back_to_dinput(device, usb, config) {
+    match switch_back_to_dinput(device, usb, config.dinput_wait_polls, config.poll_interval) {
         Ok(()) => {
             let message = format!("{message};已自动切回 DInput,可直接重试上传");
             progress.finish(UploadPhase::Failed, Some(message.clone()));
@@ -673,26 +710,23 @@ fn recover_after_failure(
 // ---------------------------------------------------------------------------
 
 impl UploadSnapshot {
-    /// lcd_status 响应负载(字段序即输出序;字段只增不删,与 status_v1
-    /// 同一条版本化纪律)。
-    pub fn to_json(&self) -> crate::json::Json {
-        use crate::json::Json;
-        Json::obj(vec![
-            ("active", Json::Bool(self.phase.is_active())),
-            ("state", Json::str(self.phase.as_str())),
-            ("frame", Json::Num(self.frame as f64)),
-            ("frames_total", Json::Num(self.frames_total as f64)),
-            ("packet", Json::Num(self.packet as f64)),
-            ("packets_total", Json::Num(self.packets_total as f64)),
-            ("step", Json::str(self.step)),
-            (
-                "error",
-                match &self.error {
-                    Some(message) => Json::str(message.clone()),
-                    None => Json::Null,
-                },
-            ),
-        ])
+    /// lcd_status 强类型负载。
+    pub fn to_payload(&self) -> LcdStatusPayload {
+        LcdStatusPayload {
+            active: self.phase.is_active(),
+            state: self.phase.as_str().to_string(),
+            frame: self.frame,
+            frames_total: self.frames_total,
+            packet: self.packet,
+            packets_total: self.packets_total,
+            step: self.step.to_string(),
+            error: self.error.clone(),
+        }
+    }
+
+    /// lcd_status 响应负载(`serde_json::Value`)。
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::to_value(self.to_payload()).expect("LcdStatusPayload 必然可序列化")
     }
 }
 
@@ -731,9 +765,7 @@ impl ThreadedUploadLauncher {
 
 impl UploadLauncher for ThreadedUploadLauncher {
     fn launch(&self, shared: Arc<SharedVendor>, animation: Animation) -> Result<(), String> {
-        if self.cell.snapshot().phase.is_active() {
-            return Err("已有 LCD 上传进行中;用 lcd_status 查询进度".to_string());
-        }
+        self.cell.try_begin()?;
         let usb = Arc::clone(&self.usb);
         let cell = Arc::clone(&self.cell);
         let config = self.config.clone();
@@ -744,13 +776,15 @@ impl UploadLauncher for ThreadedUploadLauncher {
                 // run_upload 文档);此刻 DInput 会话若刚被拔线拆台,写
                 // 失败由 run_upload 转成"手柄可能已拔出"的人话错误
                 let send_switch = move |frame: &[u8]| -> std::io::Result<()> {
-                    shared
-                        .transport(crate::shared_device::DEFAULT_REPLY_TIMEOUT)
-                        .send(frame)
+                    shared.transport(DEFAULT_REPLY_TIMEOUT).send(frame)
                 };
                 let _ = run_upload(send_switch, &*usb, &animation, &config, &cell);
             });
-        spawned.map_err(|err| format!("上传线程无法启动:{err}"))?;
+        if let Err(err) = spawned {
+            let message = format!("上传线程无法启动:{err}");
+            self.cell.finish(UploadPhase::Failed, Some(message.clone()));
+            return Err(message);
+        }
         Ok(())
     }
 

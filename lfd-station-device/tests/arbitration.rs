@@ -7,7 +7,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use lfd_stationd::arbitration::DeviceClaim;
+use lfd_station_device::arbitration::DeviceClaim;
 
 fn lock_path(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!(

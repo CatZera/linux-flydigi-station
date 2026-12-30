@@ -11,6 +11,8 @@ pub mod command;
 pub mod discovery;
 pub mod dualsense;
 pub mod forceadapt;
+pub mod gamepad_config;
+pub mod ipc;
 pub mod keymap;
 pub mod led;
 pub mod macros;

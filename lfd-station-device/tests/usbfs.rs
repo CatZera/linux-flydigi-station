@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use lfd_stationd::usbfs::{DINPUT_PID, DINPUT_VID, SysfsUsbFs, UsbFs, XINPUT_PID, XINPUT_VID};
+use lfd_station_device::usbfs::{DINPUT_PID, DINPUT_VID, SysfsUsbFs, UsbFs, XINPUT_PID, XINPUT_VID};
 
 /// 测试用伪树:退出时自动清理。
 struct FakeSys {

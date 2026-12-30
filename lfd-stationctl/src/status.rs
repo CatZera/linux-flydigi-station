@@ -1,16 +1,15 @@
 //! `lfd-stationctl status`(M4-3 工单 02):读 daemon socket 的终端一行版。
 //!
-//! 不直连设备(与守护进程的仲裁模型无关):走 lfd-stationd 的 Unix
-//! socket 一问一答,守护进程不在/手柄不在都是一句人话,不重试。
+//! 不直连设备(与守护进程的仲裁模型无关):走 `lfd_station_protocol::ipc`
+//! 的 Unix socket 一问一答,守护进程不在/手柄不在都是一句人话,不重试。
 
 use std::path::Path;
 
-use lfd_stationd::ipc::client_round_trip;
-use lfd_stationd::json::Json;
+use lfd_station_protocol::ipc::{Response, StatusV1Payload, client_round_trip, socket_path};
 
 /// 默认路径(与守护进程同款解析:`$XDG_RUNTIME_DIR` 退化 `/tmp`)。
 pub fn default_socket_path() -> std::path::PathBuf {
-    lfd_stationd::ipc::socket_path()
+    socket_path()
 }
 
 /// 读一次 status 并渲染成一行;`Err` 也是一行人话(守护进程不在/应答错)。
@@ -21,50 +20,29 @@ pub fn run_status() -> Result<String, String> {
 /// 注入 socket 路径的本体(测试起假服务跑完整往返)。
 pub fn status_line(path: &Path) -> Result<String, String> {
     let line = client_round_trip(path, r#"{"type":"status"}"#)?;
-    let reply = Json::parse(&line).map_err(|err| format!("守护进程应答不是合法 JSON:{err}"))?;
-    if reply.get("ok").and_then(Json::as_bool) != Some(true) {
-        let error = reply
-            .get("error")
-            .and_then(Json::as_str)
-            .unwrap_or("未知错误");
-        return Err(format!("状态不可用:{error}"));
-    }
-    let data = reply.get("data").cloned().unwrap_or(Json::Null);
+    let data = Response::parse_data::<StatusV1Payload>(&line)?
+        .map_err(|error| format!("状态不可用:{error}"))?;
     Ok(render(&data))
 }
 
 /// v1 快照 → 一行终端版(在位快照给全字段,无设备给等待句)。
-fn render(data: &Json) -> String {
-    let present = data
-        .get("device_present")
-        .and_then(Json::as_bool)
-        .unwrap_or(false);
-    if !present {
+fn render(data: &StatusV1Payload) -> String {
+    if !data.device_present {
         return "手柄不在位(等待设备:插上后自动恢复)".to_string();
     }
-    let relay_hz = data.get("relay_hz").and_then(Json::as_int).unwrap_or(0);
     format!(
-        "在位 | 连接:{} | 电量:{} | 固件:{} | 报文率:{relay_hz} Hz | IMU:{}",
-        connection_wording(data.get("connection")),
-        battery_wording(data.get("battery_level"), data.get("battery_charging")),
-        data.get("firmware")
-            .and_then(Json::as_str)
-            .unwrap_or("未知"),
-        if data
-            .get("imu_streaming")
-            .and_then(Json::as_bool)
-            .unwrap_or(false)
-        {
-            "推流中"
-        } else {
-            "停"
-        },
+        "在位 | 连接:{} | 电量:{} | 固件:{} | 报文率:{} Hz | IMU:{}",
+        connection_wording(data.connection),
+        battery_wording(data.battery_level, data.battery_charging),
+        data.firmware.as_deref().unwrap_or("未知"),
+        data.relay_hz,
+        if data.imu_streaming { "推流中" } else { "停" },
     )
 }
 
 /// 连接类型:0 = 底座,1 = 有线(协议常数,与 info 子命令同源语义)。
-fn connection_wording(value: Option<&Json>) -> String {
-    match value.and_then(Json::as_int) {
+fn connection_wording(value: Option<u8>) -> String {
+    match value {
         Some(0) => "底座".to_string(),
         Some(1) => "有线".to_string(),
         Some(other) => format!("未知({other})"),
@@ -73,10 +51,8 @@ fn connection_wording(value: Option<&Json>) -> String {
 }
 
 /// 电量:0–5 级;6 是充电哨兵(不是百分比),转人话。
-fn battery_wording(level: Option<&Json>, charging: Option<&Json>) -> String {
-    let charging = charging.and_then(Json::as_bool).unwrap_or(false);
-    let level = level.and_then(Json::as_int);
-    if charging || level == Some(6) {
+fn battery_wording(level: Option<u8>, charging: Option<bool>) -> String {
+    if charging == Some(true) || level == Some(6) {
         return "充电中".to_string();
     }
     match level {

@@ -18,7 +18,7 @@ use std::time::Duration;
 use lfd_stationd::arbitration::DeviceClaim;
 use lfd_stationd::cli::{self, Options};
 use lfd_stationd::hide;
-use lfd_stationd::install;
+use lfd_station_device::install;
 use lfd_stationd::ipc::{self, DaemonIpc};
 use lfd_stationd::lifecycle::{LifecycleEvent, Supervisor};
 use lfd_stationd::status::{DaemonStatus, RealClock, StatusCore};
@@ -155,11 +155,20 @@ fn start_ipc_socket(
     }
 }
 
+fn format_dev_node(node: &str) -> String {
+    if node.starts_with('/') {
+        node.to_string()
+    } else {
+        format!("/dev/{node}")
+    }
+}
+
 /// 生命周期事件的日志面(安静 = 无事件)。
 fn report(event: LifecycleEvent) {
     match event {
         LifecycleEvent::Attached { node } => println!(
-            "lfd-stationd: 找到 Apex 4 vendor 接口 /{node},虚拟 DualSense Edge 已创建(/dev/uhid)"
+            "lfd-stationd: 找到 Apex 4 vendor 接口 {},虚拟 DualSense Edge 已创建(/dev/uhid)",
+            format_dev_node(&node)
         ),
         LifecycleEvent::SessionEnded { error: Some(err) } => {
             eprintln!("lfd-stationd: 中继会话结束:{err}(已停震、虚拟设备已销毁,回到等待)")
@@ -168,7 +177,10 @@ fn report(event: LifecycleEvent) {
             println!("lfd-stationd: 中继会话结束(已停震、虚拟设备已销毁,回到等待)")
         }
         LifecycleEvent::OpenFailed { node, error } => {
-            eprintln!("lfd-stationd: 打开 /{node} 失败:{error}(继续等待)")
+            eprintln!(
+                "lfd-stationd: 打开 {} 失败:{error}(继续等待)",
+                format_dev_node(&node)
+            )
         }
         LifecycleEvent::VirtualDeviceFailed { error } => {
             eprintln!(

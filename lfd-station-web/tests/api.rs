@@ -406,3 +406,302 @@ async fn lcd_upload_cleans_up_even_when_the_daemon_is_down() {
         "临时文件 {path} 应已删除"
     );
 }
+
+#[tokio::test]
+async fn serves_embedded_apex4_studio_webp_asset() {
+    let fake = FakeSocket::up("{}");
+    let app = router(Arc::new(fake.clone()));
+
+    let response = app
+        .oneshot(get("/assets/apex4-studio.webp"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "image/webp"
+    );
+    assert_eq!(
+        response.headers().get("cache-control").unwrap(),
+        "public, max-age=3600"
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(bytes.starts_with(b"RIFF"), "必须是合法 WebP 魔数");
+    assert!(fake.sent().is_empty(), "静态资源不碰 daemon socket");
+}
+
+#[tokio::test]
+async fn info_and_profiles_routes_proxy_to_daemon_ipc() {
+    let fake = FakeSocket::up(r#"{"ok":true,"data":{"ok":1}}"#);
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, body) = send(app.clone(), get("/api/info")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+
+    let (status, body) = send(app.clone(), get("/api/profiles")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+
+    let (status, body) = send(app.clone(), post_json("/api/profiles/use", r#"{"slot":1}"#)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+
+    let (status, body) = send(
+        app.clone(),
+        post_json("/api/profiles/title", r#"{"slot":0,"title":"Apex"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+
+    let (status, body) = send(app.clone(), post_json("/api/profiles/save", r#"{"slot":0}"#)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+
+    let (status, body) = send(app, post_json("/api/profiles/reset", r#"{"slot":0}"#)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+
+    let sent = fake.sent();
+    assert_eq!(sent.len(), 6);
+    assert_eq!(sent[0], r#"{"type":"info"}"#);
+    assert_eq!(sent[1], r#"{"type":"config_list"}"#);
+    let v2: Value = serde_json::from_str(&sent[2]).unwrap();
+    assert_eq!(v2["type"], "config_use");
+    assert_eq!(v2["slot"], 1);
+    let v3: Value = serde_json::from_str(&sent[3]).unwrap();
+    assert_eq!(v3["type"], "config_title");
+    assert_eq!(v3["slot"], 0);
+    assert_eq!(v3["title"], "Apex");
+    let v4: Value = serde_json::from_str(&sent[4]).unwrap();
+    assert_eq!(v4["type"], "config_save");
+    assert_eq!(v4["slot"], 0);
+    let v5: Value = serde_json::from_str(&sent[5]).unwrap();
+    assert_eq!(v5["type"], "config_reset");
+    assert_eq!(v5["slot"], 0);
+}
+
+#[tokio::test]
+async fn m2_config_routes_proxy_commands_and_validate_inputs() {
+    let fake = FakeSocket::up(r#"{"ok":true,"data":{"ok":1}}"#);
+    let app = router(Arc::new(fake.clone()));
+
+    // GET /api/config default slot=0 & explicit slot=3
+    let (status, _) = send(app.clone(), get("/api/config")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(app.clone(), get("/api/config?slot=3")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Invalid slot query rejected with 400
+    let (status, body) = send(app.clone(), get("/api/config?slot=8")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["ok"], serde_json::json!(false));
+
+    // POST /api/keymap, /api/forceadapt, /api/macros, /api/macros/delete
+    let (status, _) = send(
+        app.clone(),
+        post_json("/api/keymap", r#"{"slot":0,"key":"M1","target":"A"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        app.clone(),
+        post_json(
+            "/api/forceadapt",
+            r#"{"slot":0,"side":"L","mode":"lock","pos":100}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        app.clone(),
+        post_json(
+            "/api/macros",
+            r#"{"slot":0,"bind_key":"M1","enable":"press","actions":[{"delay_ms":0,"key":"A","event":"press"}]}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        app.clone(),
+        post_json("/api/macros/delete", r#"{"slot":0,"bind_key":"M1"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = fake.sent();
+    assert_eq!(sent.len(), 6);
+    assert_eq!(serde_json::from_str::<Value>(&sent[0]).unwrap()["type"], "config_read");
+    assert_eq!(serde_json::from_str::<Value>(&sent[0]).unwrap()["slot"], 0);
+    assert_eq!(serde_json::from_str::<Value>(&sent[1]).unwrap()["slot"], 3);
+    assert_eq!(serde_json::from_str::<Value>(&sent[2]).unwrap()["type"], "keymap_set");
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[3]).unwrap()["type"],
+        "force_adapt_set"
+    );
+    assert_eq!(serde_json::from_str::<Value>(&sent[4]).unwrap()["type"], "macro_write");
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[5]).unwrap()["type"],
+        "macro_delete"
+    );
+}
+
+#[tokio::test]
+async fn profiles_export_returns_binary_or_json_error_and_import_validates_body() {
+    // 1) Binary export success
+    let fake_ok = FakeSocket::up(r#"{"ok":true,"data":{"slot":2,"layout":"v3.0","len":4,"blob_hex":"00034c20"}}"#);
+    let app_ok = router(Arc::new(fake_ok.clone()));
+    let response = app_ok
+        .oneshot(get("/api/profiles/export?slot=2"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "application/octet-stream"
+    );
+    assert_eq!(
+        response.headers().get("content-disposition").unwrap(),
+        "attachment; filename=\"apex4-slot-2.fdgprofile\""
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], &[0x00, 0x03, 0x4c, 0x20]);
+
+    // 2) Export when daemon offline returns 200 JSON ok:false
+    let fake_down = FakeSocket::down("守护进程未运行");
+    let app_down = router(Arc::new(fake_down));
+    let (status, body) = send(app_down, get("/api/profiles/export?slot=0")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(false));
+
+    // 3) Import binary & empty/oversized body rejection
+    let fake_imp = FakeSocket::up(r#"{"ok":true,"data":{"message":"ok"}}"#);
+    let app_imp = router(Arc::new(fake_imp.clone()));
+
+    let (status, body) = send(
+        app_imp.clone(),
+        Request::builder()
+            .method("POST")
+            .uri("/api/profiles/import?slot=1")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["ok"], serde_json::json!(false));
+
+    let (status, body) = send(
+        app_imp.clone(),
+        Request::builder()
+            .method("POST")
+            .uri("/api/profiles/import?slot=1")
+            .body(Body::from(vec![0u8; 4097]))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["ok"], serde_json::json!(false));
+
+    let (status, body) = send(
+        app_imp,
+        Request::builder()
+            .method("POST")
+            .uri("/api/profiles/import?slot=1")
+            .body(Body::from(vec![0x00u8, 0x03, 0x4c, 0x20]))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], serde_json::json!(true));
+    let sent = fake_imp.sent();
+    assert_eq!(sent.len(), 1);
+    let req: Value = serde_json::from_str(&sent[0]).unwrap();
+    assert_eq!(req["type"], "config_import");
+    assert_eq!(req["slot"], 1);
+    assert_eq!(req["blob_hex"], "00034c20");
+}
+
+#[tokio::test]
+async fn m3_routes_proxy_to_daemon_ipc() {
+    let fake = FakeSocket::up(r#"{"ok":true,"data":{"ok":1}}"#);
+    let app = router(Arc::new(fake.clone()));
+
+    let (status, _) = send(app.clone(), get("/api/input")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(app.clone(), get("/api/modules")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        app.clone(),
+        post_json(
+            "/api/stick",
+            r#"{"slot":0,"side":"L","curve":"default","dead_zone":5,"edge":120,"p1x":30,"p1y":30,"p2x":90,"p2y":90}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        app.clone(),
+        post_json(
+            "/api/motion",
+            r#"{"slot":0,"map_type":"right_stick","enable_key1":12,"enable_key2":0,"enable_type":"press","dead_zone":4,"sensitivity":30,"use_mode":"fps"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        app.clone(),
+        post_json(
+            "/api/vibration",
+            r#"{"slot":0,"enabled":true,"left_scale":80,"right_scale":60}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        app,
+        post_json("/api/calibrate", r#"{"open":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = fake.sent();
+    assert_eq!(sent.len(), 6);
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[0]).unwrap()["type"],
+        "live_input"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[1]).unwrap()["type"],
+        "module_versions"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[2]).unwrap()["type"],
+        "stick_set"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[3]).unwrap()["type"],
+        "motion_set"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[4]).unwrap()["type"],
+        "vibration_set"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[5]).unwrap()["type"],
+        "adc_calibrate"
+    );
+}

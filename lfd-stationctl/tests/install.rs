@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use lfd_stationctl::install::{resolve_exec_in, run_install};
-use lfd_stationd::install::{SERVICE_NAME, UDEV_RULES_NAME};
+use lfd_station_device::install::{SERVICE_NAME, UDEV_RULES_NAME};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

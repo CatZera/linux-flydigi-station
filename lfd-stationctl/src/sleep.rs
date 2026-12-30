@@ -6,4 +6,4 @@
 //! CLI 不另设 `screen sleep`(字节相同即重复),裁决见
 //! docs/verified.md U6。
 
-pub use lfd_stationd::sleep::{run_sleep_get, run_sleep_set};
+pub use lfd_station_device::sleep::{run_sleep_get, run_sleep_set};

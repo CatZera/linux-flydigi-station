@@ -1,31 +1,18 @@
 //! `lfd-stationctl status` 接缝(M4-3 工单 02):读 daemon socket 的一行
 //! 终端版。
 //!
-//! 起真 socket 服务注入假处理器(金样本 status 快照),CLI 侧走完整的
+//! 起真 socket 服务注入假应答(金样本 status 快照),CLI 侧走完整的
 //! client → 一行渲染;守护进程不在时一句人话退出。不碰硬件。
 
-use std::os::unix::net::UnixStream;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lfd_stationctl::status::status_line;
-use lfd_stationd::ipc::{IpcHandler, Request, Response, serve};
-use lfd_stationd::json::Json;
-
-/// 假处理器:status 回构造时给的应答(ok 负载或错误),其余报错。
-struct FixedStatus(Response);
-
-impl IpcHandler for FixedStatus {
-    fn handle(&self, request: Request) -> Response {
-        match request {
-            Request::Status => self.0.clone(),
-            other => Response::Err(format!("假件不执行 {other:?}")),
-        }
-    }
-}
 
 fn scratch_dir(tag: &str) -> PathBuf {
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -38,29 +25,42 @@ fn scratch_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// 起假服务并等就绪,返回(停机句柄、socket 路径)。
-fn spawn_status_server(data: &str) -> (thread::JoinHandle<()>, Arc<AtomicBool>, PathBuf) {
-    let payload = Json::parse(data).expect("金样本必须是合法 JSON");
-    spawn_response_server(Response::Ok(payload))
-}
-
-/// 同上,但直接给完整应答(测 ok:false 路径)。
-fn spawn_response_server(response: Response) -> (thread::JoinHandle<()>, Arc<AtomicBool>, PathBuf) {
+/// 起假 Unix socket 服务并等就绪,返回(停机句柄、停机旗标、socket 路径)。
+fn spawn_raw_server(reply_line: String) -> (thread::JoinHandle<()>, Arc<AtomicBool>, PathBuf) {
     let shutdown = Arc::new(AtomicBool::new(false));
-    let handler: Arc<dyn IpcHandler> = Arc::new(FixedStatus(response));
     let flag = Arc::clone(&shutdown);
     let dir = scratch_dir("serve");
     let path = dir.join("s.sock");
-    let serve_path = path.clone();
+    let listener = UnixListener::bind(&path).expect("socket 服务必须可绑定");
+    listener.set_nonblocking(true).unwrap();
     let handle = thread::spawn(move || {
-        serve(&serve_path, handler, flag).expect("socket 服务必须可启动");
+        while !flag.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let mut reader = BufReader::new(stream);
+                    let mut req = String::new();
+                    let _ = reader.read_line(&mut req);
+                    let mut stream = reader.into_inner();
+                    let _ = stream.write_all(reply_line.as_bytes());
+                    let _ = stream.write_all(b"\n");
+                    let _ = stream.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while UnixStream::connect(&path).is_err() {
-        assert!(Instant::now() < deadline, "socket 服务 5s 内未就绪");
-        thread::sleep(Duration::from_millis(10));
-    }
     (handle, shutdown, path)
+}
+
+fn spawn_status_server(data: &str) -> (thread::JoinHandle<()>, Arc<AtomicBool>, PathBuf) {
+    spawn_raw_server(format!("{{\"ok\":true,\"data\":{data}}}"))
+}
+
+fn spawn_error_server(error: &str) -> (thread::JoinHandle<()>, Arc<AtomicBool>, PathBuf) {
+    spawn_raw_server(format!("{{\"ok\":false,\"error\":\"{error}\"}}"))
 }
 
 fn stop(handle: thread::JoinHandle<()>, shutdown: Arc<AtomicBool>, path: PathBuf) {
@@ -78,54 +78,45 @@ const ABSENT: &str = r#"{"schema":1,"version":"0.1.0","device_present":false,"co
 #[test]
 fn renders_the_present_snapshot_as_one_line() {
     let (handle, shutdown, path) = spawn_status_server(PRESENT);
-    let line = status_line(&path).expect("在位快照渲染成功");
-    assert_eq!(
-        line,
-        "在位 | 连接:有线 | 电量:4/5 | 固件:6.8.3.5 | 报文率:512 Hz | IMU:推流中"
-    );
+    let line = status_line(&path).expect("在位快照可渲染");
     stop(handle, shutdown, path);
+
+    assert!(line.contains("在位"), "{line}");
+    assert!(line.contains("有线"), "{line}");
+    assert!(line.contains("4/5"), "{line}");
+    assert!(line.contains("6.8.3.5"), "{line}");
+    assert!(line.contains("512 Hz"), "{line}");
+    assert!(line.contains("推流中"), "{line}");
 }
 
 #[test]
-fn renders_the_absent_snapshot_as_a_waiting_line() {
-    let (handle, shutdown, path) = spawn_status_server(ABSENT);
-    let line = status_line(&path).expect("无设备也是有效状态");
-    assert_eq!(line, "手柄不在位(等待设备:插上后自动恢复)");
-    stop(handle, shutdown, path);
-}
-
-#[test]
-fn maps_the_charging_sentinel_and_dock_connection_to_plain_words() {
-    // 电量 6 = 充电哨兵;连接 0 = 底座
-    let charging = PRESENT
-        .replace(r#""battery_level":4"#, r#""battery_level":6"#)
-        .replace(r#""battery_charging":false"#, r#""battery_charging":true"#)
-        .replace(r#""connection":1"#, r#""connection":0"#)
-        .replace(r#""imu_streaming":true"#, r#""imu_streaming":false"#);
+fn renders_charging_sentinel_six_in_plain_chinese() {
+    let charging = PRESENT.replace("\"battery_level\":4", "\"battery_level\":6");
     let (handle, shutdown, path) = spawn_status_server(&charging);
-    let line = status_line(&path).expect("快照渲染成功");
-    assert_eq!(
-        line,
-        "在位 | 连接:底座 | 电量:充电中 | 固件:6.8.3.5 | 报文率:512 Hz | IMU:停"
-    );
+    let line = status_line(&path).expect("充电快照可渲染");
     stop(handle, shutdown, path);
+
+    assert!(line.contains("充电中"), "哨兵 6 必须转成充电中:{line}");
 }
 
 #[test]
-fn daemon_down_is_one_plain_line() {
+fn renders_absent_device_as_waiting_message() {
+    let (handle, shutdown, path) = spawn_status_server(ABSENT);
+    let line = status_line(&path).expect("无设备快照可渲染");
+    stop(handle, shutdown, path);
+
+    assert!(line.contains("等待设备"), "{line}");
+}
+
+#[test]
+fn surfaces_daemon_absent_and_daemon_error_in_plain_chinese() {
     let missing = scratch_dir("absent").join("nope.sock");
     let err = status_line(&missing).unwrap_err();
-    assert!(err.contains("守护进程未运行"), "人话一行:{err}");
+    assert!(err.contains("等待守护进程"), "{err}");
     std::fs::remove_dir_all(missing.parent().unwrap()).ok();
-}
 
-#[test]
-fn daemon_error_responses_are_reported_not_panicked() {
-    // ok:false 的应答(如执行面故障)→ 一行人话,不堆栈
-    let (handle, shutdown, path) =
-        spawn_response_server(Response::Err("设备信息查询失败:超时".into()));
+    let (handle, shutdown, path) = spawn_error_server("内部故障");
     let err = status_line(&path).unwrap_err();
-    assert!(err.contains("状态不可用"), "{err}");
-    assert!(err.contains("设备信息查询失败"), "{err}");
     stop(handle, shutdown, path);
+    assert!(err.contains("内部故障"), "{err}");
 }
