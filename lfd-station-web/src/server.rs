@@ -45,8 +45,11 @@ impl DaemonSocket for UnixDaemonSocket {
     }
 }
 
-/// Option B 本地嵌入静态资源(25 KB WebP)。
+/// Option B 本地嵌入静态资源(25 KB WebP + 离线品牌图标)。
 const APEX4_STUDIO_WEBP: &[u8] = include_bytes!("../assets/apex4-studio.webp");
+const FAVICON_SVG: &[u8] = include_bytes!("../assets/favicon.svg");
+const FAVICON_ICO: &[u8] = include_bytes!("../assets/favicon.ico");
+const ICON_192_PNG: &[u8] = include_bytes!("../assets/icon-192.png");
 
 /// 面板共享状态(axum state,Clone 即可分发给 handler)。
 #[derive(Clone)]
@@ -59,6 +62,9 @@ pub fn router(socket: Arc<dyn DaemonSocket>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/assets/apex4-studio.webp", get(asset_apex4_studio_webp))
+        .route("/favicon.ico", get(asset_favicon_ico))
+        .route("/assets/favicon.svg", get(asset_favicon_svg))
+        .route("/assets/icon-192.png", get(asset_icon_192_png))
         .route("/api/status", get(api_status))
         .route("/api/info", get(api_info))
         .route("/api/lcd_status", get(api_lcd_status))
@@ -105,8 +111,8 @@ pub async fn run(addr: SocketAddr, socket: Arc<dyn DaemonSocket>) -> std::io::Re
     axum::serve(listener, router(socket)).await
 }
 
-async fn index() -> Html<&'static str> {
-    Html(page::INDEX_HTML)
+async fn index() -> ([(header::HeaderName, &'static str); 1], Html<&'static str>) {
+    ([(header::CACHE_CONTROL, "no-store")], Html(page::INDEX_HTML))
 }
 
 async fn asset_apex4_studio_webp() -> (
@@ -119,6 +125,45 @@ async fn asset_apex4_studio_webp() -> (
             (header::CACHE_CONTROL, "public, max-age=3600"),
         ],
         APEX4_STUDIO_WEBP,
+    )
+}
+
+async fn asset_favicon_svg() -> (
+    [(header::HeaderName, &'static str); 2],
+    &'static [u8],
+) {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        FAVICON_SVG,
+    )
+}
+
+async fn asset_favicon_ico() -> (
+    [(header::HeaderName, &'static str); 2],
+    &'static [u8],
+) {
+    (
+        [
+            (header::CONTENT_TYPE, "image/x-icon"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        FAVICON_ICO,
+    )
+}
+
+async fn asset_icon_192_png() -> (
+    [(header::HeaderName, &'static str); 2],
+    &'static [u8],
+) {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        ICON_192_PNG,
     )
 }
 

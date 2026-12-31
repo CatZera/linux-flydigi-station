@@ -164,9 +164,33 @@ async fn index_serves_the_panel_with_all_controls_inline() {
         "缺 GitHub Issues 引导链接"
     );
 
-    // 离线资源守卫:禁止任何外部资源加载,仅允许本地 /assets/ 以及指向本仓库的 https:// 跳转链接
+    // 离线资源守卫:禁止任何外部资源加载,仅允许本地 /assets/ 或 /favicon.ico 图标以及指向本仓库的 https:// 跳转链接
     assert!(!page.contains("http://"), "页面不许出现 http://");
-    assert!(!page.contains("<link"), "不许外链样式表");
+    assert!(
+        !page.contains("rel=\"stylesheet\"") && !page.contains("rel='stylesheet'"),
+        "不许外链样式表"
+    );
+    for rest in page.split("<link").skip(1) {
+        let tag = rest.split('>').next().unwrap_or("");
+        let after_href = tag
+            .split("href=")
+            .nth(1)
+            .unwrap_or_else(|| panic!("<link 缺 href: {tag}"));
+        let trimmed = after_href.trim_start();
+        let quote = trimmed
+            .chars()
+            .next()
+            .filter(|c| *c == '"' || *c == '\'')
+            .unwrap_or_else(|| panic!("<link href 需加引号: {tag}"));
+        let href = trimmed[1..]
+            .split(quote)
+            .next()
+            .unwrap_or("");
+        assert!(
+            href.starts_with("/assets/") || href == "/favicon.ico",
+            "<link 仅允许本地离线图标资源,实际 href={href:?}"
+        );
+    }
     assert!(!page.contains("url(http"), "CSS 不许外链资源");
     assert!(!page.contains("@import"), "CSS 不许 @import");
     assert!(!page.contains("fetch(\"http"), "fetch 不许请求外部 URL");
@@ -202,4 +226,50 @@ fn battery_sentinel_and_connection_wording_are_built_in() {
     assert!(page.contains("充电"));
     assert!(page.contains("底座"));
     assert!(page.contains("有线"));
+}
+
+#[tokio::test]
+async fn favicon_and_app_icon_routes_serve_embedded_assets() {
+    let app = router(Arc::new(DownSocket));
+
+    let ico = app
+        .clone()
+        .oneshot(Request::builder().uri("/favicon.ico").body(Body::empty()).unwrap())
+        .await
+        .expect("favicon.ico oneshot 不失败");
+    assert_eq!(ico.status(), StatusCode::OK);
+    assert_eq!(ico.headers().get("content-type").unwrap(), "image/x-icon");
+
+    let svg = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/favicon.svg")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("favicon.svg oneshot 不失败");
+    assert_eq!(svg.status(), StatusCode::OK);
+    assert_eq!(svg.headers().get("content-type").unwrap(), "image/svg+xml");
+    let svg_bytes = axum::body::to_bytes(svg.into_body(), usize::MAX)
+        .await
+        .expect("favicon.svg 体可读");
+    assert!(std::str::from_utf8(&svg_bytes).unwrap().contains("<svg"));
+
+    let png = app
+        .oneshot(
+            Request::builder()
+                .uri("/assets/icon-192.png")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("icon-192.png oneshot 不失败");
+    assert_eq!(png.status(), StatusCode::OK);
+    assert_eq!(png.headers().get("content-type").unwrap(), "image/png");
+    let png_bytes = axum::body::to_bytes(png.into_body(), usize::MAX)
+        .await
+        .expect("icon-192.png 体可读");
+    assert!(png_bytes.starts_with(b"\x89PNG"));
 }

@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Apex 4 控制台 — 旗舰暗钛 / Linux 极客</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/assets/icon-192.png">
 <style>
 /* ============================================================================
    lfd-station-web M2 — Dual-Style Self-Contained Console (100% Offline)
@@ -28,50 +31,56 @@
   --info: #5ab6e8;
 }
 
-/* ── Style A: APEX OVERDRIVE (Flagship Obsidian Titanium + Optical Fiber Light Guides) ── */
+/* ── Style A: APEX OVERDRIVE (Flagship Obsidian Titanium · Unified Accent) ── */
 html[data-theme="gamer"] {
   color-scheme: dark;
-  --bg: #06080d;
-  --bg-elev: #0a0e15;
-  --surface: #0c1018;
-  --surface-solid: #0c1018;
-  --surface-2: #121824;
-  --line: rgba(255, 255, 255, 0.09);
-  --line-strong: rgba(255, 255, 255, 0.22);
-  --text: #f0f4fa;
-  --muted: #aebad0;
-  --faint: #8493ab;
-  --accent: var(--rgb-active);
-  --btn-pri-bg: linear-gradient(180deg, #f5f8fc 0%, #d4deea 100%);
-  --btn-pri-ink: #070b12;
-  --btn-pri-line: rgba(255, 255, 255, 0.72);
-  --radius-lg: 14px;
-  --radius-md: 10px;
-  --radius-sm: 8px;
+  --bg: #070a0f;
+  --bg-rail: #0a0e15;
+  --bg-elev: #0c1119;
+  --surface: #0c1119;
+  --surface-solid: #0c1119;
+  --surface-2: #101621;
+  --surface-hover: #151e2d;
+  --line: rgba(148, 163, 184, 0.14);
+  --line-strong: rgba(148, 163, 184, 0.28);
+  --text: #edf2f7;
+  --muted: #94a3b8;
+  --faint: #8395ad;
+  --accent: #38bdf8;
+  --btn-pri-bg: #0369a1;
+  --btn-pri-hover: #0284c7;
+  --btn-pri-ink: #f8fafc;
+  --btn-pri-line: #075985;
+  --radius-lg: 4px;
+  --radius-md: 4px;
+  --radius-sm: 3px;
   --radius-pill: 999px;
   --font-ui: "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, monospace;
-  --shadow: 0 20px 44px -24px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow: none;
 }
 
-/* ── Style B: TTY // HIDRAW (Minimal-Glow Hardcore Linux Geek TUI) ── */
+/* ── Style B: TTY // HIDRAW (Full-Bleed Hardcore Linux Geek TUI) ── */
 html[data-theme="geek"] {
   color-scheme: dark;
-  --bg: #06090c;
-  --bg-elev: #0a0f14;
-  --surface: #0b1016;
-  --surface-solid: #0b1016;
-  --surface-2: #101720;
-  --line: #1d2d2a;
+  --bg: #05080b;
+  --bg-rail: #070c10;
+  --bg-elev: #090e13;
+  --surface: #090e13;
+  --surface-solid: #090e13;
+  --surface-2: #0e161d;
+  --surface-hover: #122026;
+  --line: #1a2d28;
   --line-strong: #2d8f70;
   --text: #d7f7e9;
   --muted: #9bc4b3;
-  --faint: #78a391;
+  --faint: #7ea897;
   --accent: #10e898;
-  --btn-pri-bg: #10e898;
-  --btn-pri-ink: #04140d;
+  --btn-pri-bg: #0f766e;
+  --btn-pri-hover: #14b8a6;
+  --btn-pri-ink: #f0fdfa;
   --btn-pri-line: #10e898;
-  --radius-lg: 2px;
+  --radius-lg: 0px;
   --radius-md: 2px;
   --radius-sm: 2px;
   --radius-pill: 2px;
@@ -81,7 +90,14 @@ html[data-theme="geek"] {
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; min-height: 100%; overflow-x: hidden; }
+html {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) var(--bg);
+}
+html[data-theme="geek"] {
+  scrollbar-color: rgba(45, 143, 112, 0.45) var(--bg);
+}
+html, body { margin: 0; padding: 0; min-height: 100%; overflow-x: clip; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -114,19 +130,19 @@ html[data-theme="geek"] .ambient-grid {
   background-size: 24px 24px;
 }
 
-/* Razor-thin 1px optical-fiber top rim for flagship Gamer cards */
+/* Razor-thin 1px optical-fiber top rim for flush Gamer bands */
 .optical-rim { position: relative; }
 html[data-theme="gamer"] .optical-rim::before {
-  content: ""; position: absolute; left: 10%; right: 10%; top: 0; height: 1px;
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    color-mix(in srgb, var(--rgb-1) calc(var(--rgb-bright) * 85%), transparent) 30%,
-    rgba(255, 255, 255, calc(0.25 + var(--rgb-bright) * 0.65)) 50%,
-    color-mix(in srgb, var(--rgb-2) calc(var(--rgb-bright) * 85%), transparent) 70%,
+    color-mix(in srgb, var(--rgb-1) calc(var(--rgb-bright) * 70%), transparent) 24%,
+    rgba(255, 255, 255, calc(0.2 + var(--rgb-bright) * 0.55)) 50%,
+    color-mix(in srgb, var(--rgb-2) calc(var(--rgb-bright) * 70%), transparent) 76%,
     transparent 100%
   );
-  opacity: 0.92;
+  opacity: 0.85;
   pointer-events: none;
   z-index: 2;
 }
@@ -145,8 +161,8 @@ html[data-theme="gamer"][data-motion="on"] .optical-rim.rim-pulse::before {
 .topbar {
   position: sticky; top: 0; z-index: 40;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 20px;
-  background: rgba(8, 11, 17, 0.92);
+  min-height: 46px; padding: 6px 16px;
+  background: rgba(8, 12, 18, 0.95);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
@@ -155,77 +171,89 @@ html[data-theme="geek"] .topbar { backdrop-filter: none; background: #070b0f; bo
 
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .brand-mark {
-  width: 34px; height: 34px; display: grid; place-items: center;
+  width: 30px; height: 30px; display: grid; place-items: center;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
   background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.01));
   flex-shrink: 0;
 }
-.brand-title { font-size: 13.5px; font-weight: 800; letter-spacing: 0.08em; display: flex; align-items: center; gap: 8px; }
-.brand-sub { font-size: 11px; color: var(--faint); font-family: var(--font-mono); }
+.brand-title { font-size: 13.5px; font-weight: 800; letter-spacing: 0.08em; display: flex; align-items: center; gap: 8px; line-height: 1.2; }
+.brand-sub { font-size: 11px; color: var(--faint); font-family: var(--font-mono); line-height: 1.2; }
 
-.eq-strip { display: flex; align-items: flex-end; gap: 2px; height: 14px; padding: 0 4px; }
-.eq-strip i { display: block; width: 2.5px; height: 4px; background: var(--accent); border-radius: 1px; opacity: 0.78; }
-html[data-theme="gamer"][data-state="online"][data-motion="on"] .eq-strip i:nth-child(1) { animation: eq 0.95s ease-in-out infinite; }
-html[data-theme="gamer"][data-state="online"][data-motion="on"] .eq-strip i:nth-child(2) { animation: eq 0.68s ease-in-out 0.1s infinite; }
-html[data-theme="gamer"][data-state="online"][data-motion="on"] .eq-strip i:nth-child(3) { animation: eq 0.82s ease-in-out 0.22s infinite; }
-html[data-theme="gamer"][data-state="online"][data-motion="on"] .eq-strip i:nth-child(4) { animation: eq 0.6s ease-in-out 0.08s infinite; }
-html[data-theme="gamer"][data-state="online"][data-motion="on"] .eq-strip i:nth-child(5) { animation: eq 0.76s ease-in-out 0.3s infinite; }
-html[data-theme="geek"] .eq-strip { display: none; }
-@keyframes eq { 0%, 100% { height: 3px; opacity: 0.38; } 50% { height: 13px; opacity: 0.95; } }
-html[data-state="waiting"] .eq-strip i, html[data-state="offline"] .eq-strip i, html[data-state="xinput"] .eq-strip i { height: 3px; opacity: 0.25; background: var(--faint); }
+.ctl-ico { width: 14px; height: 14px; flex-shrink: 0; display: block; }
+.nav-ico { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.78; display: block; }
+.tab-item:hover .nav-ico, .tab-item.active .nav-ico { opacity: 1; }
+.tech-note { display: none; font-family: var(--font-mono); font-size: 11px; font-weight: 500; color: var(--faint); margin-left: 4px; }
+html[data-theme="geek"] .tech-note { display: inline; }
 
-.topbar-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.topbar-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .theme-switch {
-  display: inline-flex; padding: 3px; background: #05070a;
-  border: 1px solid var(--line); border-radius: var(--radius-pill); gap: 2px;
+  display: inline-flex; padding: 0 10px 0 0; margin-right: 2px; background: transparent;
+  border: 0; border-right: 1px solid var(--line); border-radius: 0; gap: 2px;
 }
 .theme-btn {
-  border: 0; background: transparent; color: var(--muted); font: inherit;
-  font-size: 12px; font-weight: 700; padding: 5px 12px; border-radius: var(--radius-pill);
-  cursor: pointer; white-space: nowrap; transition: background 0.14s, color 0.14s;
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid transparent; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit;
+  font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: pointer; white-space: nowrap; transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
-.theme-btn:hover { color: var(--text); }
-.theme-btn.active { background: var(--btn-pri-bg); color: var(--btn-pri-ink); }
+.theme-btn:hover { color: var(--text); background: rgba(255,255,255,0.035); }
+.theme-btn.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+html[data-theme="geek"] .theme-btn.active { color: var(--accent); }
 
 .pill-ctl {
   position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 6px;
-  height: 32px; padding: 0 11px; background: var(--surface); color: var(--muted);
-  border: 1px solid var(--line); border-radius: var(--radius-pill); font: inherit; font-size: 12px; font-weight: 600;
-  cursor: pointer; white-space: nowrap; transition: border-color 0.14s, color 0.14s;
+  height: 28px; padding: 0 9px; background: transparent; color: var(--muted);
+  border: 1px solid transparent; border-radius: var(--radius-sm); font: inherit; font-size: 12px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; transition: border-color 0.14s, color 0.14s, background 0.14s;
 }
-.pill-ctl:hover { color: var(--text); border-color: var(--line-strong); }
-.pill-ctl.on { color: var(--text); border-color: var(--line-strong); background: var(--surface-2); }
+.pill-ctl:hover { color: var(--text); background: var(--surface-2); border-color: var(--line); }
+.pill-ctl.on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+}
 
 /* ── Geek-only Live Telemetry Header Strip ── */
 .geek-bus {
-  display: none; padding: 8px 20px; border-bottom: 1px solid var(--line-strong);
+  display: none; padding: 5px 16px; border-bottom: 1px solid var(--line-strong);
   background: #05080b; font-family: var(--font-mono); font-size: 11px;
   align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 html[data-theme="geek"] .geek-bus { display: flex; }
 .bus-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--muted); }
-.bus-chip { padding: 3px 8px; border: 1px solid var(--line); background: #0b1116; color: var(--text); }
+.bus-chip { padding: 2px 7px; border: 1px solid var(--line); background: #0b1116; color: var(--text); }
 .bus-chip.ok { border-color: var(--line-strong); color: var(--ok); }
 .bus-chip.err { border-color: #9e2f44; color: var(--danger); }
 
-/* ── Layout ── */
+/* ── Full-Bleed Split-Workbench Layout ── */
 .workspace {
-  display: grid; grid-template-columns: 238px minmax(0, 1fr);
-  flex: 1; max-width: 1540px; width: 100%; margin: 0 auto;
-  padding: 14px 20px 64px; gap: 16px;
+  display: grid; grid-template-columns: 224px minmax(0, 1fr);
+  flex: 1; max-width: none; width: 100%; margin: 0;
+  padding: 0 0 30px; gap: 0;
 }
 .rail {
-  display: flex; flex-direction: column; gap: 10px;
-  position: sticky; top: 64px; align-self: start; min-width: 0; max-width: 100%;
+  display: flex; flex-direction: column; gap: 0;
+  position: sticky; top: 46px; align-self: start;
+  height: calc(100vh - 46px - 30px); overflow-y: auto;
+  background: var(--bg-rail); border-right: 1px solid var(--line);
+  min-width: 0; max-width: 100%;
+}
+html[data-theme="geek"] .rail {
+  height: calc(100vh - 84px - 30px);
+  max-height: calc(100vh - 46px - 30px);
 }
 .device-mini, .nav-card, .flash-card, .card {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow); min-width: 0;
+  background: var(--surface); border: 0; border-radius: 0;
+  box-shadow: none; min-width: 0;
 }
 
-.device-mini { padding: 12px 13px; }
-.dm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.device-mini { padding: 11px 14px; background: transparent; border-bottom: 1px solid var(--line); }
+.dm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .dm-name { font-weight: 800; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
 .dm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
 html[data-state="online"] .dm-dot { background: var(--ok); }
@@ -237,37 +265,48 @@ html[data-state="uploading"] .dm-dot { background: var(--warn); }
   border: 1px solid var(--line-strong); color: var(--text); background: var(--surface-2);
 }
 .state-tag.waiting { color: var(--muted); border-color: var(--line); background: transparent; }
-.dm-rows { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
-.dm-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.dm-row b { color: var(--text); font-family: var(--font-mono); font-weight: 600; }
+.dm-meta { font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: normal; line-height: 1.45; }
+.dm-fw-line { display: none; font-family: var(--font-mono); font-size: 11px; color: var(--faint); margin-top: 2px; }
+html[data-theme="geek"] .dm-fw-line { display: block; }
 
-.nav-card { padding: 8px; display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
+.nav-card { flex: 1; background: transparent; padding: 4px 0; display: flex; flex-direction: column; gap: 1px; max-width: 100%; }
 .nav-group-label {
   font-size: 11px; font-family: var(--font-mono); color: var(--faint);
-  letter-spacing: 0.08em; text-transform: uppercase; padding: 6px 9px 3px;
+  letter-spacing: 0.08em; text-transform: uppercase; padding: 6px 14px 4px;
 }
 .tab-item {
   position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between;
-  gap: 8px; width: 100%; text-align: left; border: 1px solid transparent; background: transparent;
+  gap: 8px; width: 100%; text-align: left; border: 0; border-left: 2px solid transparent; background: transparent;
   color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600;
-  padding: 7px 10px; border-radius: var(--radius-md); cursor: pointer;
+  padding: 7px 14px; border-radius: 0; cursor: pointer;
   transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
-.tab-item:hover { color: var(--text); background: rgba(255,255,255,0.035); border-color: var(--line); }
-.tab-item.active {
-  color: var(--text); border-color: var(--line-strong);
-  background: var(--surface-2);
+.tab-item:hover {
+  color: var(--text);
+  background: rgba(255,255,255,0.035);
 }
-html[data-theme="geek"] .tab-item.active { color: var(--accent); background: rgba(16,232,152,0.08); border-color: var(--accent); }
-.tab-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tab-item.active {
+  color: var(--text);
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+html[data-theme="geek"] .tab-item.active {
+  color: var(--accent);
+  background: rgba(16,232,152,0.08);
+  border-left-color: var(--accent);
+}
+.tab-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .tab-kbd {
   font-family: var(--font-mono); font-size: 11px; color: var(--faint);
   border: 1px solid var(--line); padding: 1px 5px; border-radius: 2px;
 }
 .tab-m { font-family: var(--font-mono); font-size: 11px; color: var(--info); border: 1px solid rgba(90,182,232,0.35); padding: 1px 5px; border-radius: 2px; }
 
-.flash-card { padding: 10px 12px; display: grid; gap: 7px; max-width: 100%; }
-.flash-card.dirty { border-color: var(--warn); }
+.flash-card {
+  margin-top: auto; padding: 9px 14px; display: grid; gap: 5px; max-width: 100%;
+  border-top: 1px solid var(--line); background: rgba(255,255,255,0.015);
+}
+.flash-card.dirty { border-top-color: rgba(229,169,59,0.45); background: rgba(229,169,59,0.08); }
 .flash-status { font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .flash-badge {
   font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border-radius: var(--radius-pill);
@@ -275,53 +314,117 @@ html[data-theme="geek"] .tab-item.active { color: var(--accent); background: rgb
 }
 .flash-card.dirty .flash-badge { background: rgba(229,169,59,0.16); color: var(--warn); }
 
-/* ── Main Column ── */
-.main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.tab-panel { display: none; flex-direction: column; gap: 14px; }
+/* ── Main Column & Contextual Side-by-Side Stage ── */
+.main { min-width: 0; display: flex; flex-direction: column; gap: 0; background: var(--surface); }
+.content-area { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.content-area.stage-common {
+  display: grid; grid-template-columns: minmax(320px, 36%) minmax(0, 1fr);
+  gap: 1px; background: var(--line); flex: 1;
+}
+.content-area.stage-buttons {
+  display: grid; grid-template-columns: minmax(380px, 52%) minmax(0, 1fr);
+  gap: 1px; background: var(--line); flex: 1;
+}
+.tab-panel { display: none; flex-direction: column; gap: 0; flex: 1; min-height: 100%; min-width: 0; }
 .tab-panel.active { display: flex; }
 
-.card { padding: 16px 18px; }
-.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
-.card-title { margin: 0; font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 8px; letter-spacing: -0.01em; }
+.card { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.card-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
+}
+.card-title { margin: 0; font-size: 14.5px; font-weight: 800; display: flex; align-items: center; gap: 6px; letter-spacing: -0.01em; flex-wrap: wrap; }
 .card-title .prefix { display: none; color: var(--accent); font-family: var(--font-mono); font-size: 12px; }
 html[data-theme="geek"] .card-title .prefix { display: inline; }
 .card-sub { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+.action-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; }
 .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+
+/* Hairline-divided flat split panels */
+.tab-panel > .grid-2,
+.pane-grid-2,
+.geek-cockpit > .grid-2 {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px; background: var(--line); border-bottom: 1px solid var(--line);
+}
+.triggers-split {
+  display: grid; grid-template-columns: minmax(340px, 44%) minmax(0, 1fr);
+  gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); flex: 1;
+}
+.triggers-split > .card { border-bottom: 0; height: 100%; display: flex; flex-direction: column; padding: 18px 22px; }
+.triggers-split > .card:nth-child(2) { background: var(--surface-2); }
+.fa-mode-hint {
+  margin: 0 0 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: rgba(255,255,255,0.02); font-size: 12px; color: var(--muted); line-height: 1.5;
+}
+.geek-cockpit > .grid-2 { background: var(--line-strong); border-bottom-color: var(--line-strong); }
+.tab-panel > .grid-2 > .card,
+.pane-grid-2 > .card,
+.geek-cockpit > .grid-2 > .tui-pane {
+  border-bottom: 0; height: 100%; display: flex; flex-direction: column;
+}
+.tab-panel[data-panel="common"] > .grid-2 > .card { padding: 15px 18px; }
+.tab-panel[data-panel="common"] > .grid-2 > .card:nth-child(2),
+.tab-panel[data-panel="common"] > .grid-2 > .card:nth-child(3),
+.tab-panel[data-panel="gyro"] > .grid-2 > .card:nth-child(2),
+.tab-panel[data-panel="tester"] > .grid-2 > .card:nth-child(2),
+.tab-panel[data-panel="lcd"] > .grid-2 > .card:nth-child(2),
+.tab-panel[data-panel="feedback"] > .grid-2 > .card:nth-child(2) {
+  background: var(--surface-2);
+}
+
+/* Fill remaining viewport height — zero bottom black voids on all 10 tabs */
+.tab-panel[data-panel="overview"] > .card,
+.tab-panel[data-panel="common"] > .grid-2,
+.tab-panel[data-panel="buttons"] > .card,
+.tab-panel[data-panel="triggers"] > .triggers-split,
+.tab-panel[data-panel="macros"] > .card,
+.tab-panel[data-panel="joystick"] > .grid-2,
+.tab-panel[data-panel="gyro"] > .grid-2,
+.tab-panel[data-panel="tester"] > .grid-2:last-of-type,
+.tab-panel[data-panel="lcd"] > .grid-2,
+.tab-panel[data-panel="feedback"] > .grid-2 {
+  flex: 1;
+}
+.tab-panel[data-panel="overview"] > .card { padding: 16px 24px; }
+.tab-panel[data-panel="buttons"] > .card { padding: 20px 24px; }
+.tab-panel[data-panel="gyro"] > .grid-2 > .card,
+.tab-panel[data-panel="lcd"] > .grid-2 > .card,
+.tab-panel[data-panel="feedback"] > .grid-2 > .card { padding: 18px 22px; }
 
 /* Alert banner */
 .mode-box {
-  display: none; padding: 12px 16px; border-radius: var(--radius-md);
-  border: 1px solid rgba(229,169,59,0.45); background: rgba(229,169,59,0.08);
+  display: none; padding: 10px 18px; border-radius: 0;
+  border: 0; border-bottom: 1px solid rgba(229,169,59,0.45); background: rgba(229,169,59,0.08);
   align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
 }
 .mode-box.show { display: flex; }
-.mode-box.err { border-color: rgba(229,92,114,0.55); background: rgba(229,92,114,0.1); }
-.mode-box.info { border-color: rgba(90,182,232,0.45); background: rgba(90,182,232,0.08); }
+.mode-box.err { border-bottom-color: rgba(229,92,114,0.55); background: rgba(229,92,114,0.1); }
+.mode-box.info { border-bottom-color: rgba(90,182,232,0.45); background: rgba(90,182,232,0.08); }
 #mode-reason { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
 #mode-result { margin: 6px 0 0; font-size: 12px; color: var(--text); }
 
-/* ── GAMER HERO (CNC Dark Titanium + Controlled Floor Reflection) ── */
+/* ── GAMER HERO (Balanced Obsidian Titanium Band) ── */
 .gamer-hero {
-  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-  gap: 20px; align-items: center;
-  background: linear-gradient(180deg, #0e131d 0%, #090c12 100%);
-  border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 20px;
-  box-shadow: var(--shadow); overflow: hidden;
+  display: grid; grid-template-columns: minmax(280px, 42%) minmax(0, 1fr);
+  gap: 24px; align-items: center;
+  background: linear-gradient(180deg, #0e141f 0%, #090d14 100%);
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 18px 24px;
+  box-shadow: none; overflow: hidden;
 }
 html[data-theme="geek"] .gamer-hero { display: none; }
 .hero-visual {
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: linear-gradient(180deg, #090c12 0%, #05070b 84%, #0b1018 100%);
-  border: 1px solid var(--line); border-radius: var(--radius-md); padding: 12px 12px 14px; min-height: 256px;
+  background: transparent; border: 0; padding: 4px 0; min-height: 196px;
 }
 .hero-visual img {
-  width: 100%; max-width: 460px; height: auto; display: block; border-radius: 6px;
+  width: 100%; max-width: 420px; height: auto; display: block; border-radius: 3px;
   transition: transform 0.35s var(--ease-pop);
 }
-.hero-visual:hover img { transform: scale(1.02); }
+.hero-visual:hover img { transform: scale(1.018); }
 .hero-visual.shaking img, .stage-wrap.shaking { animation: padShake 0.09s linear infinite; }
 @keyframes padShake {
   0% { transform: translate(0, 0); }
@@ -330,50 +433,47 @@ html[data-theme="geek"] .gamer-hero { display: none; }
   75% { transform: translate(-1.5px, -1.5px); }
   100% { transform: translate(1.5px, 1px); }
 }
-.edition-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; justify-content: center; }
+.edition-bar { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 10px; justify-content: center; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+.ed-lbl { font-size: 11px; color: var(--faint); font-family: var(--font-mono); margin-right: 4px; }
 .ed-chip {
-  font-size: 11px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
-  background: rgba(12,16,24,0.9); color: var(--muted); cursor: pointer; font: inherit;
-  transition: border-color 0.14s, color 0.14s;
+  font-size: 11px; padding: 4px 8px; border-radius: 2px 2px 0 0; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--muted); cursor: pointer; font: inherit;
+  transition: border-color 0.14s, color 0.14s, background 0.14s;
 }
-.ed-chip.active { color: var(--text); border-color: var(--line-strong); background: #171e2b; }
+.ed-chip:hover { color: var(--text); background: rgba(255,255,255,0.035); }
+.ed-chip.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
 .ed-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
-.hero-kicker {
-  display: inline-flex; align-items: center; gap: 7px; width: fit-content;
-  font-size: 11px; font-family: var(--font-mono); font-weight: 600;
-  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
-  color: var(--muted); background: rgba(255,255,255,0.03);
-}
-.hero-kicker i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; }
-.hero-h1 { margin: 10px 0 8px; font-size: 27px; line-height: 1.14; font-weight: 800; letter-spacing: -0.025em; }
-.hero-desc { margin: 0 0 14px; font-size: 13px; color: var(--muted); }
-.conduit-box {
-  padding: 10px 12px; border-radius: var(--radius-md); background: #070a0f;
-  border: 1px solid var(--line); margin-bottom: 14px;
-}
-#conduit-canvas { width: 100%; height: 48px; display: block; }
+.ed-dot.rainbow { background: conic-gradient(#ef4444, #eab308, #22c55e, #06b6d4, #3b82f6, #ef4444); }
+.ed-dot.off { background: transparent; border: 1px solid var(--faint); }
+.hero-led-status { margin-top: 6px; font-size: 11.5px; color: var(--muted); min-height: 18px; text-align: center; }
+.hero-h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.18; font-weight: 800; letter-spacing: -0.025em; }
+.hero-desc { margin: 0 0 16px; font-size: 13px; color: var(--muted); max-width: 520px; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ── GEEK TILING-WM COCKPIT ── */
-.geek-cockpit { display: none; flex-direction: column; gap: 12px; }
+.geek-cockpit { display: none; flex-direction: column; gap: 0; }
 html[data-theme="geek"] .geek-cockpit { display: flex; }
 
-.tui-pane { background: #080c10; border: 1px solid var(--line-strong); border-radius: 2px; display: flex; flex-direction: column; min-width: 0; }
+.tui-pane { background: var(--surface); border: 0; border-bottom: 1px solid var(--line-strong); border-radius: 0; display: flex; flex-direction: column; min-width: 0; }
 .tui-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 12px; border-bottom: 1px solid var(--line);
+  padding: 7px 14px; border-bottom: 1px solid var(--line);
   background: #0d141b; font-family: var(--font-mono); font-size: 11.5px; font-weight: 700;
   color: var(--accent); flex-wrap: wrap;
 }
 .tui-bar span.meta { color: var(--faint); font-weight: 500; }
-.tui-body { padding: 12px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; }
+.tui-body { padding: 12px 14px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; flex: 1; }
 .net-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 12px; align-items: center; }
 .net-ascii {
   margin: 0; padding: 10px 12px; background: #05080b; border: 1px solid var(--line);
   color: #8ee8c2; font-size: 11px; line-height: 1.42; overflow-x: auto; white-space: pre;
 }
-.net-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.nm { padding: 8px 10px; background: #05080b; border: 1px solid var(--line); }
+.net-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+.nm { padding: 7px 10px; background: #05080b; border: 0; }
 .nm small { display: block; font-size: 11px; color: var(--faint); }
 .nm b { font-size: 14px; color: var(--text); }
 .nm b.ok { color: var(--ok); }
@@ -383,7 +483,7 @@ html[data-theme="geek"] .geek-cockpit { display: flex; }
 .stream-filters { display: flex; gap: 4px; }
 .sf-btn {
   border: 1px solid var(--line); background: #070b0f; color: var(--muted);
-  font-family: var(--font-mono); font-size: 11px; padding: 3px 8px; cursor: pointer;
+  font-family: var(--font-mono); font-size: 11px; padding: 3px 8px; border-radius: 2px; cursor: pointer;
 }
 .sf-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(16,232,152,0.1); }
 .code-stream {
@@ -400,47 +500,50 @@ html[data-theme="geek"] .geek-cockpit { display: flex; }
 .cs-line.hex  .cs-tag { color: #5ab6e8; }
 .cs-line.json .cs-tag { color: #22c58b; }
 
-.ai-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; max-height: 140px; overflow-y: auto; }
-.ai-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; background: #05080b; border: 1px solid var(--line); }
-.ai-item.warn { border-color: #8f6b18; }
-.ai-item.err { border-color: #8f2d42; }
+.ai-list { display: flex; flex-direction: column; gap: 0; margin-bottom: 10px; max-height: 140px; overflow-y: auto; border-top: 1px solid var(--line); }
+.ai-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 7px 10px; background: #05080b; border: 0; border-bottom: 1px solid var(--line); border-left: 2px solid var(--accent); }
+.ai-item.warn { border-left-color: var(--warn); }
+.ai-item.err { border-left-color: var(--danger); }
 .ai-badge { font-weight: 700; margin-right: 6px; color: var(--accent); }
 .ai-item.warn .ai-badge { color: var(--warn); }
 .ai-item.err .ai-badge { color: var(--danger); }
 
 .term-out { height: 96px; overflow-y: auto; background: #04070a; border: 1px solid var(--line); padding: 8px 10px; font-size: 11px; color: #a7e6cb; white-space: pre-wrap; margin-bottom: 8px; }
-.term-input-row { display: flex; align-items: center; gap: 8px; background: #04070a; border: 1px solid var(--line-strong); padding: 8px 10px; }
+.term-input-row { display: flex; align-items: center; gap: 8px; background: #04070a; border: 1px solid var(--line-strong); padding: 6px 10px; }
 .term-prompt { color: var(--ok); font-weight: 700; white-space: nowrap; }
 #term-input { flex: 1; background: transparent; border: 0; color: var(--text); font-family: var(--font-mono); font-size: 12px; outline: none; min-width: 0; }
 
 /* Wire Preview Box (Geek editing tabs) */
 .wire-preview {
-  display: none; background: #05080b; border: 1px solid var(--line-strong);
-  padding: 12px; font-family: var(--font-mono); font-size: 11.5px; color: #9de8c8;
+  display: none; background: #05080b; border: 0; border-bottom: 1px solid var(--line-strong);
+  border-radius: 0; padding: 9px 18px; font-family: var(--font-mono); font-size: 11.5px; color: #9de8c8;
   white-space: pre-wrap; word-break: break-all; margin: 0;
 }
 html[data-theme="geek"] .wire-preview { display: block; }
 
-/* ── KPI Strip ── */
-.kpi-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+/* ── KPI Strip (Flush Hairline Band) ── */
+.kpi-strip {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px; background: var(--line); border-bottom: 1px solid var(--line);
+}
 .kpi {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md);
-  padding: 11px 13px; display: flex; flex-direction: column; gap: 3px;
+  background: var(--surface-2); border: 0; border-radius: 0;
+  padding: 9px 14px; display: flex; flex-direction: column; gap: 2px;
 }
 .kpi span { font-size: 11px; color: var(--faint); font-family: var(--font-mono); }
-.kpi b { font-size: 17px; font-weight: 800; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi b { font-size: 16px; font-weight: 800; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kpi b.accent { color: var(--text); }
 .kpi b.ok { color: var(--ok); }
 
-/* ── CNC Interactive SVG Controller Stage (Physical 3-layer Light Pipes) ── */
+/* ── CNC Interactive SVG Controller Stage (Contextual Left Column) ── */
 .stage-card {
-  display: grid; grid-template-columns: minmax(0, 1fr) 244px; gap: 16px; align-items: center;
-  background: linear-gradient(180deg, #0d121b 0%, #090d14 100%);
-  border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px;
+  display: flex; flex-direction: column; justify-content: center; gap: 16px;
+  background: linear-gradient(180deg, #0d131d 0%, #090d14 100%);
+  border: 0; border-radius: 0; padding: 20px; min-width: 0;
 }
-html[data-theme="geek"] .stage-card { background: var(--surface); }
-.stage-wrap { display: flex; justify-content: center; align-items: center; min-height: 224px; }
-.stage-svg { width: 100%; max-width: 560px; height: auto; display: block; }
+html[data-theme="geek"] .stage-card { background: var(--surface-2); }
+.stage-wrap { display: flex; justify-content: center; align-items: center; min-height: 0; }
+.stage-svg { width: 100%; max-width: 500px; height: auto; display: block; }
 
 .hs { cursor: pointer; transform-box: fill-box; transform-origin: center; transition: transform 0.1s var(--ease-ui); }
 .hs:hover .hs-cap { stroke: rgba(255,255,255,0.65); fill: #202938; }
@@ -469,20 +572,33 @@ html[data-motion="on"] .rgb-pipe.gradient .pipe-sheath { animation: pipeGrad var
   100% { stroke: var(--rgb-1); }
 }
 
-.stage-side { display: flex; flex-direction: column; gap: 10px; border-left: 1px solid var(--line); padding-left: 14px; }
-.lcd-box { background: #02050a; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 8px; }
+.stage-side {
+  display: grid; grid-template-columns: 152px minmax(0, 1fr); gap: 12px; align-items: center;
+  border-left: 0; border-top: 1px solid var(--line); padding: 14px 0 0;
+}
+.stage-side-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-items: flex-start; }
+.lcd-box { background: #02050a; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 6px; }
 .lcd-box canvas { width: 100%; aspect-ratio: 2/1; display: block; image-rendering: pixelated; background: #000; }
+.lcd-big-box { max-width: 480px; }
 
-/* ── Profile Slots ── */
+/* ── Profile Slots (Hairline 4×2 Flat Tile Grid) ── */
+#slots-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px; background: var(--line); border: 1px solid var(--line);
+}
 .slot-card {
   position: relative; overflow: hidden; text-align: left;
-  background: #080b11; border: 1px solid var(--line); border-radius: var(--radius-md);
-  padding: 11px 12px; cursor: pointer; color: var(--text);
+  background: var(--surface); border: 0; border-top: 2px solid transparent; border-radius: 0;
+  padding: 10px 12px; cursor: pointer; color: var(--text);
   display: flex; flex-direction: column; gap: 5px; transition: border-color 0.14s, background 0.14s;
 }
-.slot-card:hover { border-color: var(--line-strong); background: #0e141f; }
-.slot-card.active { border-color: rgba(255,255,255,0.42); background: #141b27; box-shadow: inset 0 1px 0 var(--accent); }
-html[data-theme="geek"] .slot-card.active { border-color: var(--accent); background: rgba(16,232,152,0.08); box-shadow: none; }
+.slot-card:hover { background: var(--surface-hover); }
+.slot-card.active {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border-top-color: var(--accent);
+  box-shadow: none;
+}
+html[data-theme="geek"] .slot-card.active { border-top-color: var(--accent); background: rgba(16,232,152,0.08); box-shadow: none; }
 .slot-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .slot-id { font-family: var(--font-mono); font-size: 11px; color: var(--faint); }
 .slot-card.active .slot-id { color: var(--text); font-weight: 700; }
@@ -496,19 +612,20 @@ html[data-theme="geek"] .slot-card.active { border-color: var(--accent); backgro
 /* ── Satin Metallic Buttons & Crisp Optical Click Ring ── */
 .btn {
   position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
-  gap: 7px; min-height: 36px; padding: 0 14px; border-radius: var(--radius-md);
+  gap: 7px; min-height: 32px; padding: 0 12px; border-radius: var(--radius-md);
   border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
   font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
   transition: transform 0.09s, border-color 0.14s, background 0.14s;
 }
-.btn:hover { border-color: var(--line-strong); background: #182030; }
+.btn:hover { border-color: var(--line-strong); background: var(--surface-hover); }
 html[data-theme="geek"] .btn:hover { background: #141f2a; }
 .btn:active, .pill-ctl:active, .tab-item:active, .slot-card:active { transform: translateY(1px) scale(0.985); }
 .btn.primary { background: var(--btn-pri-bg); color: var(--btn-pri-ink); border-color: var(--btn-pri-line); }
-.btn.primary:hover { filter: brightness(0.96); }
+.btn.primary:hover { background: var(--btn-pri-hover); border-color: var(--accent); filter: none; }
+.btn.primary .tech-note { color: rgba(248, 250, 252, 0.88); }
 .btn.warn { border-color: rgba(229,169,59,0.5); color: var(--warn); background: rgba(229,169,59,0.1); }
 .btn.danger { border-color: rgba(229,92,114,0.5); color: var(--danger); background: rgba(229,92,114,0.1); }
-.btn.sm { min-height: 30px; padding: 0 10px; font-size: 12px; }
+.btn.sm { min-height: 28px; padding: 0 10px; font-size: 12px; }
 
 .click-ring {
   position: absolute; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.55);
@@ -517,49 +634,91 @@ html[data-theme="geek"] .btn:hover { background: #141f2a; }
 }
 @keyframes ringOut { to { transform: scale(2.4); opacity: 0; } }
 
-.seg { display: inline-flex; background: #070a0f; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 3px; gap: 3px; flex-wrap: wrap; }
-.seg button {
-  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700;
-  padding: 6px 12px; border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap;
+/* Flat horizontal underline tab strip (de-capsuled) */
+.seg {
+  display: inline-flex; background: transparent;
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  padding: 0; gap: 2px; flex-wrap: wrap; width: fit-content; max-width: 100%;
 }
-.seg button:hover { color: var(--text); }
-.seg button.active { background: var(--btn-pri-bg); color: var(--btn-pri-ink); }
+.seg button {
+  border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; font-weight: 700;
+  padding: 6px 11px; border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: pointer; white-space: nowrap; transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.seg button:hover { color: var(--text); background: rgba(255,255,255,0.035); }
+.seg button.active {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-bottom-color: var(--accent);
+}
+html[data-theme="geek"] .seg button.active { color: var(--accent); }
 
-.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
 .field:last-child { margin-bottom: 0; }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .field label { font-size: 12px; color: var(--muted); font-weight: 600; }
 .field-val { font-family: var(--font-mono); font-size: 12px; color: var(--text); font-weight: 700; }
 select, input[type="text"], input[type="number"] {
-  min-height: 34px; padding: 6px 10px; border-radius: var(--radius-sm);
+  min-height: 32px; padding: 5px 10px; border-radius: var(--radius-sm);
   border: 1px solid var(--line); background: #06090f; color: var(--text); font: inherit; font-size: 12.5px;
 }
-input[type="color"] { width: 38px; height: 34px; padding: 2px; background: #06090f; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+input[type="color"] { width: 38px; height: 32px; padding: 2px; background: #06090f; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 input[type="range"] { width: 100%; accent-color: #cbd5e1; }
 html[data-theme="geek"] input[type="range"] { accent-color: #10e898; }
 .swatches { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.swatch-item { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 2px; background: #06090f; }
+.swatch-item input[type="color"] { border: 0; width: 32px; height: 26px; padding: 0; background: transparent; cursor: pointer; }
+.swatch-del {
+  border: 0; background: transparent; color: var(--muted); font-size: 13px; line-height: 1;
+  padding: 0 5px; cursor: pointer; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 2px;
+}
+.swatch-del:hover { color: var(--danger); background: rgba(229,92,114,0.14); }
+.led-preset-hint {
+  display: none; margin: 0 0 10px; padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: rgba(255,255,255,0.02); font-size: 12px; color: var(--muted); line-height: 1.45;
+}
 .toggle { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-size: 12.5px; color: var(--text); }
-.toggle input { appearance: none; width: 38px; height: 22px; border-radius: 999px; background: #070a0f; border: 1px solid var(--line-strong); position: relative; cursor: pointer; flex-shrink: 0; }
-.toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform 0.16s var(--ease-pop), background 0.15s; }
-.toggle input:checked { background: #1e293b; border-color: var(--accent); }
+.toggle input { appearance: none; width: 34px; height: 18px; border-radius: 3px; background: #070a0f; border: 1px solid var(--line-strong); position: relative; cursor: pointer; flex-shrink: 0; }
+.toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 2px; background: var(--muted); transition: transform 0.16s var(--ease-pop), background 0.15s; }
+.toggle input:checked { background: color-mix(in srgb, var(--accent) 22%, #0d1520); border-color: var(--accent); }
 .toggle input:checked::after { transform: translateX(16px); background: var(--text); }
 html[data-theme="geek"] .toggle input:checked::after { background: var(--accent); }
 
-/* Macro timeline & rows */
-.macro-track { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px; background: #06090f; border: 1px solid var(--line); border-radius: var(--radius-md); min-height: 48px; }
-.m-pill { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: var(--radius-pill); border: 1px solid rgba(34,197,139,0.45); background: rgba(34,197,139,0.12); color: var(--ok); }
-.m-pill.rel { border-color: rgba(229,169,59,0.45); background: rgba(229,169,59,0.12); color: var(--warn); }
-.m-row { display: grid; grid-template-columns: 32px 92px 104px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; background: #06090f; border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.canvas-frame { background: #05080d; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-.canvas-frame canvas { width: 100%; display: block; border-radius: 4px; }
+/* Custom dark file picker */
+.file-drop {
+  display: flex; align-items: center; gap: 10px; position: relative;
+  padding: 6px 10px 6px 6px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: #06090f; cursor: pointer; transition: border-color 0.14s, background 0.14s; max-width: 480px;
+}
+.file-drop:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.sr-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.file-drop-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  height: 28px; padding: 0 11px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text);
+  font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.file-drop-name { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
-.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
-.lcd-preset { background: #070a0f; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 8px; cursor: pointer; text-align: left; color: var(--text); font: inherit; }
-.lcd-preset:hover, .lcd-preset.active { border-color: var(--line-strong); }
+/* Macro timeline & proportioned step table */
+.macro-track { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 12px; background: #070a10; border: 1px solid var(--line); border-radius: var(--radius-sm); min-height: 44px; }
+.m-pill { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; padding: 3px 8px; border-radius: var(--radius-sm); border: 1px solid var(--line); border-left: 2px solid var(--ok); background: rgba(34,197,139,0.08); color: var(--ok); }
+.m-pill.rel { border-color: var(--line); border-left-color: var(--warn); background: rgba(229,169,59,0.08); color: var(--warn); }
+#mc-steps { gap: 0 !important; border-top: 1px solid var(--line); max-width: 720px; }
+.m-row { display: grid; grid-template-columns: 38px 104px 116px minmax(180px, 280px) auto; justify-content: start; gap: 10px; align-items: center; padding: 7px 8px; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.m-row:nth-child(even) { background: rgba(255,255,255,0.018); }
+.canvas-frame { background: #05080d; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.canvas-frame canvas { width: 100%; display: block; border-radius: 2px; }
+
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.lcd-preset { background: #070a0f; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; cursor: pointer; text-align: left; color: var(--text); font: inherit; transition: border-color 0.14s, background 0.14s; }
+.lcd-preset:hover { border-color: var(--line-strong); background: var(--surface-hover); }
+.lcd-preset.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, #070a0f); }
 .lcd-preset canvas { width: 100%; aspect-ratio: 2/1; display: block; image-rendering: pixelated; background: #000; margin-bottom: 5px; }
 .lcd-preset span { font-size: 12px; font-weight: 700; display: block; }
 
-.progress-bar { height: 8px; border-radius: 999px; background: #070a0f; border: 1px solid var(--line); overflow: hidden; }
+.progress-bar { height: 6px; border-radius: 2px; background: #070a0f; border: 1px solid var(--line); overflow: hidden; }
 .progress-fill { height: 100%; width: 0%; background: var(--btn-pri-bg); transition: width 0.2s; }
 
 .tag { display: inline-flex; align-items: center; font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: var(--radius-pill); border: 1px solid var(--line); color: var(--muted); }
@@ -575,7 +734,7 @@ th { font-family: var(--font-mono); font-size: 11px; color: var(--faint); }
 /* Bottom Dock */
 .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; background: rgba(6,9,13,0.96); border-top: 1px solid var(--line); font-family: var(--font-mono); font-size: 11.5px; }
 html[data-theme="geek"] .dock { border-top-color: var(--line-strong); }
-.dock-inner { max-width: 1540px; margin: 0 auto; padding: 7px 20px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.dock-inner { max-width: none; width: 100%; margin: 0; padding: 5px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .dock-left { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
 .dock-tmux { display: none; color: var(--muted); font-size: 11px; gap: 10px; white-space: nowrap; }
 html[data-theme="geek"] .dock-tmux { display: flex; }
@@ -587,26 +746,26 @@ html[data-theme="geek"] .dock-tmux { display: flex; }
 .modal { background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); padding: 18px; max-width: 460px; width: 100%; }
 
 /* M3 Components */
-.lamp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); gap: 6px; margin-bottom: 12px; }
+.lamp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); gap: 5px; margin-bottom: 10px; }
 .btn-lamp {
-  display: flex; align-items: center; justify-content: center; min-height: 32px; padding: 8px 6px;
-  border-radius: var(--radius-sm); border: 1px solid var(--line); background: #06090f;
+  display: flex; align-items: center; justify-content: center; min-height: 30px; padding: 6px 5px;
+  border-radius: 2px; border: 1px solid var(--line); background: #06090f;
   font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--muted);
   transition: border-color 0.08s, background 0.08s, color 0.08s;
 }
 .btn-lamp.lit { border-color: var(--ok); background: rgba(34,197,139,0.18); color: var(--ok); }
 html[data-theme="geek"] .btn-lamp.lit { border-color: #10e898; background: rgba(16,232,152,0.16); color: #10e898; }
 
-.analog-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-bottom: 12px; }
-.analog-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.analog-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 14px; margin-bottom: 10px; }
+.analog-row { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .analog-head { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
-.analog-bar { height: 8px; border-radius: 999px; background: #06090f; border: 1px solid var(--line); overflow: hidden; }
+.analog-bar { height: 6px; border-radius: 2px; background: #06090f; border: 1px solid var(--line); overflow: hidden; }
 .analog-fill { height: 100%; width: 50%; background: var(--btn-pri-bg); transition: width 0.05s linear; }
 
-.hex-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+.hex-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
 .hex-cell {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  padding: 8px 3px; background: #06090f; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 7px 3px; background: #06090f; border: 1px solid var(--line); border-radius: 2px;
   font-family: var(--font-mono); min-width: 0;
 }
 .hex-cell.changed { border-color: var(--warn); background: rgba(229,169,59,0.14); }
@@ -614,7 +773,7 @@ html[data-theme="geek"] .btn-lamp.lit { border-color: #10e898; background: rgba(
 .hex-val { font-size: 12px; font-weight: 800; color: var(--text); }
 .hex-tag { font-size: 11px; color: var(--muted); white-space: nowrap; }
 
-.blob-map { display: flex; width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; background: #06090f; margin-bottom: 10px; }
+.blob-map { display: flex; width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; background: #06090f; margin-bottom: 10px; }
 .blob-seg {
   display: flex; align-items: center; justify-content: center; padding: 8px 6px; border: 0; border-right: 1px solid var(--line);
   background: transparent; color: var(--text); font-family: var(--font-mono); font-size: 11px; font-weight: 700;
@@ -626,8 +785,8 @@ html[data-theme="geek"] .btn-lamp.lit { border-color: #10e898; background: rgba(
 .blob-seg.cfg { background: rgba(34,197,139,0.08); }
 
 .warn-banner {
-  display: none; padding: 10px 14px; border-radius: var(--radius-md); border: 1px solid rgba(229,169,59,0.5);
-  background: rgba(229,169,59,0.1); color: var(--warn); font-size: 12px; margin-bottom: 14px;
+  display: none; padding: 9px 18px; border-radius: 0; border: 0; border-bottom: 1px solid rgba(229,169,59,0.5);
+  background: rgba(229,169,59,0.1); color: var(--warn); font-size: 12px; margin-bottom: 0;
 }
 .warn-banner.show { display: block; }
 .radar-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
@@ -636,29 +795,72 @@ html[data-theme="geek"] .btn-lamp.lit { border-color: #10e898; background: rgba(
 .metric-pill { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: #06090f; font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); text-align: center; min-width: 0; }
 .metric-pill b { display: block; color: var(--text); font-size: 12.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.stick-top-zone { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 12px; }
-.stick-radar-box { padding: 8px; align-items: center; }
-.stick-radar-box canvas { max-width: 220px; width: 100%; height: auto; aspect-ratio: 1/1; }
-.stick-metrics-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+/* Dual Joystick High-Density Flat Layout */
+.stick-toolbar-card { padding: 9px 18px; background: var(--surface-2); }
+.stick-toolbar-card > .card-head { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; align-items: center; }
+.stick-card-L, .stick-card-R { padding: 12px 16px; }
+.stick-card-L > .card-head,
+.stick-card-R > .card-head {
+  margin: -12px -16px 10px;
+  padding: 9px 16px;
+  background: rgba(255,255,255,0.02);
+  border-bottom: 1px solid var(--line);
+}
+.stick-card-R { background: var(--surface-2); }
+.stick-top-zone { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 12px; align-items: stretch; margin-bottom: 8px; }
+.stick-radar-box { padding: 6px; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: #05080d; border: 1px solid var(--line); }
+.stick-radar-box canvas { width: 164px; height: 164px; max-width: 100%; aspect-ratio: 1 / 1; display: block; }
+#fa-canvas { width: 100%; height: 260px; display: block; }
+#gyro-canvas { width: 100%; height: 240px; display: block; }
+#tester-hz-canvas { width: 100%; height: 110px; display: block; }
+.gyro-form-wrap { max-width: 540px; }
+.stick-metrics-col {
+  display: flex; flex-direction: column; justify-content: center; gap: 0; min-width: 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.stick-metrics-col .metric-pill {
+  display: flex; align-items: center; justify-content: space-between; text-align: left; gap: 8px;
+  padding: 8px 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  background: transparent;
+}
+.stick-metrics-col .metric-pill:nth-child(even) { background: rgba(255,255,255,0.02); }
+.stick-metrics-col .metric-pill:last-child { border-bottom: 0; }
+.stick-metrics-col .metric-pill b { margin-top: 0; font-size: 13px; text-align: right; }
+.stick-curve-frame { padding: 8px; border-radius: var(--radius-sm); margin-bottom: 8px; }
+.stick-curve-frame canvas { width: 100%; height: 168px; display: block; }
+.stick-sliders { gap: 4px 14px; }
+.stick-sliders .field { margin-bottom: 6px; gap: 3px; }
 .stick-card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .stick-toolbar-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.adc-footer-card { padding: 11px 18px; background: var(--surface-2); }
+.adc-footer-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) auto; gap: 14px; align-items: center; }
 
-.fb-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+/* Gyro flat readout list */
+.gyro-readouts { display: flex; flex-direction: column; gap: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.gyro-readouts > div { padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.gyro-readouts > div:nth-child(even) { background: rgba(255,255,255,0.02); }
+.gyro-readouts > div:last-child { border-bottom: 0; }
+
+/* Feedback flat hairline list */
+.fb-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; border-top: 1px solid var(--line); }
 .fb-link {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 12px 14px; border-radius: var(--radius-md); border: 1px solid var(--line);
-  background: #06090f; color: var(--text); text-decoration: none;
+  padding: 12px 10px; border-radius: 0; border: 0; border-bottom: 1px solid var(--line);
+  border-left: 2px solid transparent; background: transparent; color: var(--text); text-decoration: none;
   transition: border-color 0.14s, background 0.14s, transform 0.09s;
 }
-.fb-link:hover { border-color: var(--line-strong); background: var(--surface-2); }
-html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background: rgba(16,232,152,0.06); }
+.fb-link:hover {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-2));
+}
+html[data-theme="geek"] .fb-link:hover { border-left-color: var(--accent); background: rgba(16,232,152,0.06); }
 .fb-link:active { transform: translateY(1px); }
 .fb-link-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .fb-link-title { font-size: 13px; font-weight: 700; color: var(--text); }
 .fb-link-desc { font-size: 11.5px; color: var(--muted); }
 .fb-link-arrow { font-family: var(--font-mono); font-size: 14px; color: var(--accent); flex-shrink: 0; }
 #fb-diag-text {
-  width: 100%; min-height: 230px; resize: vertical; padding: 10px 12px;
+  width: 100%; flex: 1; min-height: 280px; resize: vertical; padding: 10px 12px;
   border-radius: var(--radius-sm); border: 1px solid var(--line);
   background: #05080d; color: var(--text); font-family: var(--font-mono);
   font-size: 11.5px; line-height: 1.5;
@@ -666,32 +868,68 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
 
 @media (max-width: 1120px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
-  .rail { position: static; width: 100%; min-width: 0; }
-  .nav-card { flex-direction: row; overflow-x: auto; width: 100%; }
+  .rail, html[data-theme="geek"] .rail {
+    position: static; height: auto; max-height: none; width: 100%; min-width: 0;
+    border-right: 0; border-bottom: 1px solid var(--line); overflow-y: visible;
+  }
+  .nav-card {
+    flex-direction: row; overflow-x: auto; width: 100%;
+    padding: 0; gap: 0; border-bottom: 1px solid var(--line);
+  }
   .nav-group-label, .tab-kbd { display: none; }
-  .tab-item { width: auto; white-space: nowrap; flex-shrink: 0; }
-  .gamer-hero, .net-grid, .stage-card { grid-template-columns: minmax(0, 1fr); }
-  .stage-side { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; padding-top: 10px; }
+  .tab-item {
+    width: auto; white-space: nowrap; flex-shrink: 0;
+    border-left: 0; border-bottom: 2px solid transparent; padding: 9px 12px;
+  }
+  .tab-item:hover {
+    border-left-color: transparent;
+    border-bottom-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  .tab-item.active {
+    border-left-color: transparent;
+    border-bottom-color: var(--accent);
+  }
+  html[data-theme="geek"] .tab-item.active {
+    border-left-color: transparent;
+    border-bottom-color: var(--accent);
+  }
+  .flash-card { margin-top: 0; }
+  .content-area.stage-common, .content-area.stage-buttons, .triggers-split { grid-template-columns: minmax(0, 1fr); }
+  .gamer-hero, .net-grid, .adc-footer-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 820px) {
-  .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
-  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-2, .grid-3, .tab-panel > .grid-2, .pane-grid-2, .geek-cockpit > .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .grid-4, #slots-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .m-row { grid-template-columns: 28px 1fr 1fr; }
+  .m-row { grid-template-columns: 32px 92px 98px minmax(110px, 1fr) auto; gap: 6px; }
   .hex-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .analog-list, .metrics-row { grid-template-columns: minmax(0, 1fr); }
   .dock-tmux { display: none !important; }
+  .card { padding: 12px 14px; }
+  .stick-card-L > .card-head, .stick-card-R > .card-head { margin: -12px -14px 10px; padding: 9px 14px; }
+}
+@media (max-width: 640px) {
+  .m-row { grid-template-columns: 28px 1fr 1fr; }
+  .stage-side { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   .stick-top-zone { grid-template-columns: minmax(0, 1fr); }
-  .stick-metrics-col { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .stick-metrics-col .metric-pill { padding: 6px 4px; font-size: 11px; }
-  .stick-metrics-col .metric-pill b { font-size: 11.5px; }
+  .stick-radar-box canvas { width: 180px; height: 180px; max-width: 100%; }
+  .stick-metrics-col { flex-direction: row; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+  .stick-metrics-col .metric-pill {
+    flex: 1; flex-direction: column; align-items: center; text-align: center;
+    border-bottom: 0; border-right: 1px solid var(--line);
+    padding: 7px 4px; font-size: 11px; gap: 2px;
+  }
+  .stick-metrics-col .metric-pill:last-child { border-right: 0; }
+  .stick-metrics-col .metric-pill b { font-size: 11.5px; text-align: center; }
 }
 @media (max-width: 480px) {
   .topbar, .geek-bus, .dock-inner { padding-left: 12px; padding-right: 12px; }
-  .workspace { padding: 12px 12px 64px; }
-  .grid-4 { grid-template-columns: minmax(0, 1fr); }
+  .topbar-controls { gap: 4px; }
+  .theme-switch { border-right: 0; padding-right: 0; margin-right: 0; }
+  .workspace { padding: 0 0 32px; }
+  .grid-4, #slots-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
@@ -705,15 +943,14 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-          <path d="M3 6.5L12 19L21 6.5L16.5 8.5L12 14L7.5 8.5L3 6.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" style="color:var(--text)"/>
-          <path d="M12 4.5L14 8L12 10.2L10 8L12 4.5Z" fill="currentColor" style="color:var(--accent)"/>
+        <svg width="22" height="22" viewBox="0 0 32 32" fill="none">
+          <path d="M4.2 10.2L9.8 12.1L16 20.4L22.2 12.1L27.8 10.2L16 26.8Z" fill="var(--text)"/>
+          <path d="M16 5.2L19.1 10.4L16 15.2L12.9 10.4Z" fill="var(--accent)"/>
         </svg>
       </div>
       <div>
         <div class="brand-title">
           <span id="brand-name">APEX OVERDRIVE</span>
-          <div class="eq-strip" title="500 Hz 中继节拍"><i></i><i></i><i></i><i></i><i></i></div>
         </div>
         <div class="brand-sub" id="brand-sub">Flydigi Apex 4 · 暗钛控制台 · 免停服调参</div>
       </div>
@@ -721,12 +958,12 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
 
     <div class="topbar-controls">
       <div class="theme-switch" role="group" aria-label="界面风格">
-        <button class="theme-btn active" data-theme-set="gamer">◈ 旗舰暗钛</button>
-        <button class="theme-btn" data-theme-set="geek">&gt;_ Linux 极客</button>
+        <button class="theme-btn active" data-theme-set="gamer"><svg class="ctl-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5.5 8h5M8 5.5v5"/></svg>旗舰暗钛</button>
+        <button class="theme-btn" data-theme-set="geek"><svg class="ctl-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L7 8l-4 3.5M8.5 11.5h4.5"/></svg>Linux 极客</button>
       </div>
-      <button class="pill-ctl" id="sfx-toggle" title="WebAudio 音效 (M)">🔇 音效关</button>
-      <button class="pill-ctl on" id="motion-toggle" title="暂停/开启动效">⏸ 动效开</button>
-      <button class="pill-ctl" id="kbd-btn" title="快捷键 (?)">⌨ 快捷键</button>
+      <button class="pill-ctl" id="sfx-toggle" title="WebAudio 音效 (M)"><svg class="ctl-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.2h2.6L9.2 3.4v9.2L5.6 9.8H3z"/><path d="M11.6 6.2a2.6 2.6 0 0 1 0 3.6"/></svg><span class="ctl-lbl">音效关</span></button>
+      <button class="pill-ctl on" id="motion-toggle" title="暂停/开启动效"><svg class="ctl-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M6.6 5.8v4.4M9.4 5.8v4.4"/></svg><span class="ctl-lbl">动效开</span></button>
+      <button class="pill-ctl" id="kbd-btn" title="快捷键 (?)"><svg class="ctl-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3.8" width="12.4" height="8.4" rx="1.6"/><path d="M4.5 6.8h.8M7.6 6.8h.8M10.7 6.8h.8M5 9.6h6"/></svg><span class="ctl-lbl">快捷键</span></button>
     </div>
   </header>
 
@@ -746,31 +983,27 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
 
   <div class="workspace">
     <aside class="rail">
-      <div class="device-mini optical-rim">
+      <div class="device-mini">
         <div class="dm-head">
           <div class="dm-name"><span class="dm-dot"></span><span id="device">Apex 4</span></div>
           <span class="state-tag waiting" id="state">等待守护进程</span>
         </div>
-        <div class="dm-rows">
-          <div class="dm-row"><span>连接</span><b id="dm-conn">—</b></div>
-          <div class="dm-row"><span>电量</span><b id="dm-bat">—</b></div>
-          <div class="dm-row"><span>固件</span><b id="dm-fw">—</b></div>
-          <div class="dm-row"><span>中继率</span><b id="dm-hz">0 Hz</b></div>
-        </div>
+        <div class="dm-meta"><span id="dm-conn">—</span> · 电量 <span id="dm-bat">—</span> · <span id="dm-hz">0 Hz</span></div>
+        <div class="dm-fw-line">fw <span id="dm-fw">—</span></div>
       </div>
 
       <nav class="nav-card" aria-label="功能导航">
-        <div class="nav-group-label">APEX 4 · 控制台</div>
-        <button class="tab-item active" data-tab="overview"><span class="tab-left">◈ 总览与配置档</span><span class="tab-kbd">1</span></button>
-        <button class="tab-item" data-tab="common"><span class="tab-left">✦ RGB / 震动 / 休眠</span><span class="tab-kbd">2</span></button>
-        <button class="tab-item" data-tab="buttons"><span class="tab-left">⊞ 按键与背键</span><span class="tab-kbd">3</span></button>
-        <button class="tab-item" data-tab="triggers"><span class="tab-left">⟐ 力反馈扳机</span><span class="tab-kbd">4</span></button>
-        <button class="tab-item" data-tab="macros"><span class="tab-left">≡ 宏编辑器</span><span class="tab-kbd">5</span></button>
-        <button class="tab-item" data-tab="joystick"><span class="tab-left">◎ 摇杆与曲线</span><span class="tab-kbd">6</span></button>
-        <button class="tab-item" data-tab="gyro"><span class="tab-left">⟡ 体感陀螺仪</span><span class="tab-kbd">7</span></button>
-        <button class="tab-item" data-tab="tester"><span class="tab-left">⬡ 实机测试与诊断</span><span class="tab-kbd">8</span></button>
-        <button class="tab-item" data-tab="lcd"><span class="tab-left">▣ 小屏 160×80</span><span class="tab-kbd">9</span></button>
-        <button class="tab-item" data-tab="feedback"><span class="tab-left">✦ 反馈与社区</span><span class="tab-kbd">0</span></button>
+        <div class="nav-group-label">控制台</div>
+        <button class="tab-item active" data-tab="overview"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>总览与配置档</span><span class="tab-kbd">1</span></button>
+        <button class="tab-item" data-tab="common"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"/></svg>RGB / 震动 / 休眠</span><span class="tab-kbd">2</span></button>
+        <button class="tab-item" data-tab="buttons"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3.2" width="12" height="9.6" rx="2.4"/><path d="M5.6 6.4v3.2M4 8h3.2M10.4 6.8h.01M12 8.4h.01M10.4 10h.01"/></svg>按键与背键</span><span class="tab-kbd">3</span></button>
+        <button class="tab-item" data-tab="triggers"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 4.2h9.6M4.2 4.2c0 4.5 1.8 7.6 5.6 8.6l2-1.8c-2.2-1.2-3.4-3.4-3.6-6.8"/></svg>力反馈扳机</span><span class="tab-kbd">4</span></button>
+        <button class="tab-item" data-tab="macros"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.2h3.5M8.2 4.2h5.3M2.5 8h6.2M11 8h2.5M2.5 11.8h4.2M9 11.8h4.5"/></svg>宏编辑器</span><span class="tab-kbd">5</span></button>
+        <button class="tab-item" data-tab="joystick"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><circle cx="8" cy="8" r="2.2"/><path d="M8 2.4v1.4M8 12.2v1.4M2.4 8h1.4M12.2 8h1.4"/></svg>摇杆与曲线</span><span class="tab-kbd">6</span></button>
+        <button class="tab-item" data-tab="gyro"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="8" rx="6" ry="2.6"/><ellipse cx="8" cy="8" rx="6" ry="2.6" transform="rotate(60 8 8)"/><circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none"/></svg>体感陀螺仪</span><span class="tab-kbd">7</span></button>
+        <button class="tab-item" data-tab="tester"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 8.2h2.8l1.8-4.2 2.4 8 1.8-3.8h3.6"/></svg>实机测试与诊断</span><span class="tab-kbd">8</span></button>
+        <button class="tab-item" data-tab="lcd"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1.4"/><path d="M5 9.2l2.2-2.2 1.9 1.8 2.1-2.4"/></svg>小屏 160×80</span><span class="tab-kbd">9</span></button>
+        <button class="tab-item" data-tab="feedback"><span class="tab-left"><svg class="nav-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 3.6h10.8a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.6L3.4 14v-2.2h-.8a1 1 0 0 1-1-1V4.6a1 1 0 0 1 1-1z"/></svg>反馈与社区</span><span class="tab-kbd">0</span></button>
       </nav>
 
       <div class="flash-card" id="flash-card">
@@ -778,8 +1011,8 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           <span>板载存储</span>
           <span class="flash-badge" id="flash-badge">已同步</span>
         </div>
-        <div style="font-size:11.5px;color:var(--muted);" id="flash-note">内存修改后需固化到 Flash 才断电保留。</div>
-        <button class="btn primary sm" id="rail-flash-btn">固化到 Flash (05 50 03)</button>
+        <div style="font-size:11.5px;color:var(--muted);" id="flash-note">内存修改后需固化到板载存储才断电保留。</div>
+        <button class="btn primary sm" id="rail-flash-btn">固化到板载存储 <span class="tech-note">(05 50 03)</span></button>
       </div>
     </aside>
 
@@ -793,8 +1026,10 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
         <button class="btn primary sm" id="mode-switch-back" style="display:none;">切回 DInput</button>
       </div>
 
-      <!-- Persistent CNC Interactive Stage (shared by Common / Buttons / Triggers / Macros) -->
-      <section class="stage-card optical-rim rim-pulse" id="interactive-stage" style="display:none;">
+      <!-- Contextual Content Area (side-by-side stage on Common & Buttons only) -->
+      <div class="content-area" id="content-area">
+      <!-- Persistent CNC Interactive Stage (shown only on Common / Buttons) -->
+      <section class="stage-card" id="interactive-stage" style="display:none;">
         <div class="stage-wrap" id="stage-wrap">
           <svg class="stage-svg" viewBox="0 0 600 296" id="pad-svg" role="img" aria-label="Apex 4 CNC 交互式手柄图示">
             <defs>
@@ -873,29 +1108,33 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
         </div>
         <div class="stage-side">
           <div class="lcd-box"><canvas id="lcd-mirror" width="160" height="80"></canvas></div>
-          <button class="btn sm" id="stage-lcd-toggle" style="width:100%;">▶ 慢速预览小屏</button>
-          <div style="font-size:12px;color:var(--muted);">当前槽：<b id="led-slot-lbl" class="mono" style="color:var(--text)">槽 0</b> · 选中键：<b id="stage-key-lbl" class="mono" style="color:var(--accent)">M1</b></div>
-          <div style="font-size:11.5px;color:var(--faint);" id="stage-key-info">点击图示任意按键或背键 M1–M4 直接联动编辑；两侧灯带为三层导光柱物理渲染。</div>
+          <div class="stage-side-meta">
+            <div style="font-size:12px;color:var(--muted);">当前槽：<b id="led-slot-lbl" class="mono" style="color:var(--text)">槽 0</b> · 选中键：<b id="stage-key-lbl" class="mono" style="color:var(--accent)">M1</b></div>
+            <div style="font-size:11.5px;color:var(--faint);" id="stage-key-info">点击图示任意按键或背键 M1–M4 直接联动编辑；两侧灯带实时同步 RGB 配置。</div>
+            <button class="btn sm" id="stage-lcd-toggle">慢速预览小屏</button>
+          </div>
         </div>
       </section>
 
       <!-- ════════════ TAB 1: OVERVIEW & PROFILES ════════════ -->
       <section class="tab-panel active" data-panel="overview">
-        <div class="gamer-hero optical-rim rim-pulse">
+        <div class="gamer-hero">
           <div class="hero-visual" id="hero-visual">
             <img src="/assets/apex4-studio.webp" alt="Flydigi Apex 4 旗舰手柄棚拍图">
-            <div class="edition-bar">
-              <button class="ed-chip active" data-ed-c1="#38bdf8" data-ed-c2="#0ea5e9"><span class="ed-dot" style="background:#38bdf8"></span>冰川银</button>
-              <button class="ed-chip" data-ed-c1="#e5a93b" data-ed-c2="#22c58b"><span class="ed-dot" style="background:#e5a93b"></span>玉金黑</button>
-              <button class="ed-chip" data-ed-c1="#e55c72" data-ed-c2="#e5a93b"><span class="ed-dot" style="background:#e55c72"></span>炽焰钛</button>
-              <button class="ed-chip" data-ed-c1="#e2e8f0" data-ed-c2="#94a3b8"><span class="ed-dot" style="background:#e2e8f0"></span>极光白</button>
+            <div class="edition-bar" aria-label="快捷灯效">
+              <span class="ed-lbl">快捷灯效</span>
+              <button class="ed-chip active" data-ed-preset="gradient" data-ed-c1="#38bdf8" data-ed-c2="#0ea5e9"><span class="ed-dot" style="background:#38bdf8"></span>冰川蓝</button>
+              <button class="ed-chip" data-ed-preset="gradient" data-ed-c1="#e5a93b" data-ed-c2="#22c58b"><span class="ed-dot" style="background:#e5a93b"></span>玉金绿</button>
+              <button class="ed-chip" data-ed-preset="gradient" data-ed-c1="#e55c72" data-ed-c2="#e5a93b"><span class="ed-dot" style="background:#e55c72"></span>炽焰橙</button>
+              <button class="ed-chip" data-ed-preset="on" data-ed-c1="#e2e8f0"><span class="ed-dot" style="background:#e2e8f0"></span>极光白</button>
+              <button class="ed-chip" data-ed-preset="rainbow"><span class="ed-dot rainbow"></span>彩虹</button>
+              <button class="ed-chip" data-ed-preset="off"><span class="ed-dot off"></span>关灯</button>
             </div>
+            <div id="hero-led-status" class="hero-led-status"></div>
           </div>
           <div>
-            <div class="hero-kicker" id="hero-kicker"><i></i><span>等待守护进程连接</span></div>
             <h1 class="hero-h1">Flydigi Apex 4 控制台</h1>
-            <p class="hero-desc">暗钛光学界面 · 单通道 500 Hz 注入虚拟 DualSense Edge，免停服完成 8 槽配置档、灯效、背键、力反馈扳机、宏与小屏管理。</p>
-            <div class="conduit-box"><canvas id="conduit-canvas" width="460" height="48"></canvas></div>
+            <p class="hero-desc">单通道 500 Hz 注入虚拟 DualSense Edge，免停服完成 8 槽配置档、灯效、背键、力反馈扳机、宏与小屏管理。</p>
             <div class="hero-actions">
               <button class="btn primary" data-jump="triggers">力反馈扳机</button>
               <button class="btn" data-jump="buttons">按键与背键</button>
@@ -977,8 +1216,8 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
         <div class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title"><span class="prefix">[01]</span>板载配置档 · 8 槽管理（0–3 手柄 / 4–7 NS）</h2>
-              <p class="card-sub">内存写入即时生效但断电回退；固化 Flash 执行两步确认 (<code>05 50 02 → 05 50 03</code>)。</p>
+              <h2 class="card-title"><span class="prefix">[01]</span>板载配置档 · 8 槽管理 <span class="tech-note">(0–3 手柄 / 4–7 NS)</span></h2>
+              <p class="card-sub">内存修改即时生效；如需断电保留，请点击左下角「固化到板载存储」。</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn sm" id="export-fdg-btn">导出 .fdgprofile</button>
@@ -988,20 +1227,17 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
             </div>
           </div>
           <div class="grid-4" id="slots-grid">
-            <div style="grid-column:1/-1;color:var(--muted);font-size:12.5px;">正在等待守护进程返回槽位列表…</div>
+            <div style="grid-column:1/-1;padding:12px 14px;background:var(--surface);color:var(--muted);font-size:12.5px;">正在等待守护进程返回槽位列表…</div>
           </div>
-          <div class="grid-2" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);align-items:end;">
-            <div class="field" style="margin-bottom:0;">
+          <div style="display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);">
+            <div class="field" style="margin-bottom:0;flex:1;min-width:220px;max-width:360px;">
               <div class="field-row">
-                <label for="slot-title-input">当前槽标题（UTF-16LE，≤10 码元）</label>
+                <label for="slot-title-input">当前槽标题（≤10 字符）</label>
                 <span class="field-val" id="slot-char-cnt">0 / 10</span>
               </div>
               <input type="text" id="slot-title-input" maxlength="10" placeholder="例如：赛车">
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn primary sm" id="slot-title-btn">更新标题 (内存)</button>
-              <button class="btn warn sm" id="slot-flash-btn">固化到 Flash</button>
-            </div>
+            <button class="btn primary sm" id="slot-title-btn">更新标题</button>
           </div>
         </div>
       </section>
@@ -1009,9 +1245,14 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
       <!-- ════════════ TAB 2: COMMON (RGB / RUMBLE / SLEEP / VIBRATION) ════════════ -->
       <section class="tab-panel" data-panel="common">
         <pre class="wire-preview" id="common-wire-preview">// WIRE_PREVIEW</pre>
-        <div class="grid-2">
+        <div class="grid-2 pane-grid-2">
           <div class="card">
-            <div class="card-head"><h2 class="card-title"><span class="prefix">[02.1]</span>RGB 灯效（按槽独立）</h2></div>
+            <div class="card-head">
+              <div>
+                <h2 class="card-title"><span class="prefix">[02.1]</span>RGB 灯效</h2>
+                <p class="card-sub">按当前槽独立保存</p>
+              </div>
+            </div>
             <div class="field">
               <label for="led-preset">预设模式</label>
               <select id="led-preset">
@@ -1023,46 +1264,54 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
                 <option value="default">default（出厂）</option>
               </select>
             </div>
-            <div class="field">
-              <div class="field-row"><label>颜色（默认双色，最多 5 色）</label><button class="btn sm" id="led-add-btn">+ 色</button></div>
+            <p id="led-preset-hint" class="led-preset-hint"></p>
+            <div class="field" id="led-colors-field">
+              <div class="field-row"><label id="led-colors-label">颜色（2–5 色）</label><button type="button" class="btn sm" id="led-add-btn">+ 色</button></div>
               <div class="swatches" id="led-swatches">
                 <input type="color" id="led-color-1" value="#38bdf8" aria-label="颜色 1">
                 <input type="color" id="led-color-2" value="#0ea5e9" aria-label="颜色 2">
+                <div id="led-extra-swatches" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;"></div>
               </div>
             </div>
-            <div class="field">
+            <div class="field" id="led-speed-field">
               <div class="field-row"><label for="led-speed">速度</label><span class="field-val" id="led-speed-val">50</span></div>
               <input type="range" id="led-speed" min="0" max="100" value="50">
             </div>
-            <div class="field">
+            <div class="field" id="led-bright-field">
               <div class="field-row"><label for="led-brightness">亮度</label><span class="field-val" id="led-bright-val">85</span></div>
               <input type="range" id="led-brightness" min="0" max="100" value="85">
             </div>
-            <button class="btn primary" id="led-apply" style="width:100%;">应用灯效</button>
-            <div id="led-result" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+            <div class="action-row">
+              <button class="btn primary sm" id="led-apply">应用灯效</button>
+              <span id="led-result" style="font-size:12px;color:var(--muted);"></span>
+            </div>
           </div>
 
           <div class="card">
-            <div class="card-head"><h2 class="card-title"><span class="prefix">[02.2]</span>震动测试 (05 0F)</h2></div>
+            <div class="card-head"><h2 class="card-title"><span class="prefix">[02.2]</span>震动测试 <span class="tech-note">(05 0F)</span></h2></div>
             <div class="field"><div class="field-row"><label for="rumble-left">左马达强度</label><span class="field-val" id="rl-val">180</span></div><input type="range" id="rumble-left" min="0" max="255" value="180"></div>
             <div class="field"><div class="field-row"><label for="rumble-right">右马达强度</label><span class="field-val" id="rr-val">160</span></div><input type="range" id="rumble-right" min="0" max="255" value="160"></div>
             <div class="field"><label for="rumble-duration">时长（ms）</label><input type="number" id="rumble-duration" min="50" max="5000" step="50" value="450"></div>
-            <button class="btn primary" id="rumble-btn" style="width:100%;">震动测试</button>
-            <div id="rumble-result" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+            <div class="action-row">
+              <button class="btn primary sm" id="rumble-btn">震动测试</button>
+              <span id="rumble-result" style="font-size:12px;color:var(--muted);"></span>
+            </div>
           </div>
 
           <div class="card">
-            <div class="card-head"><h2 class="card-title"><span class="prefix">[02.3]</span>屏幕与手柄休眠 (U6)</h2></div>
+            <div class="card-head"><h2 class="card-title"><span class="prefix">[02.3]</span>自动休眠 <span class="tech-note">(U6 · 05 F2)</span></h2></div>
             <div class="field"><label for="sleep-minutes">自动休眠时长（分钟，0 = 从不）</label><input type="number" id="sleep-minutes" min="0" max="255" value="15"></div>
-            <button class="btn" id="sleep-set" style="width:100%;">设置休眠</button>
-            <div id="sleep-result" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
-            <p style="font-size:11.5px;color:var(--faint);margin:12px 0 0;border-top:1px solid var(--line);padding-top:10px;">遵循 U6 裁决：手柄与小屏共享同一对字节（<code>05 F2 02/03</code>）。</p>
+            <div class="action-row">
+              <button class="btn sm" id="sleep-set">设置休眠</button>
+              <span id="sleep-result" style="font-size:12px;color:var(--muted);"></span>
+            </div>
+            <p style="font-size:11.5px;color:var(--faint);margin:12px 0 0;border-top:1px solid var(--line);padding-top:10px;">手柄与小屏共享同一休眠计时器<span class="tech-note">（<code>05 F2 02/03</code>）</span>。</p>
           </div>
 
           <div class="card">
-            <div class="card-head"><h2 class="card-title"><span class="prefix">[02.4]</span>板载握把震动缩放 (offset 145..154)</h2></div>
+            <div class="card-head"><h2 class="card-title"><span class="prefix">[02.4]</span>握把震动缩放 <span class="tech-note">(offset 145..154)</span></h2></div>
             <div class="field">
-              <label class="toggle"><input type="checkbox" id="vib-enabled" checked><span>握把震动总开关 (enabled)</span></label>
+              <label class="toggle"><input type="checkbox" id="vib-enabled" checked><span>握把震动总开关</span></label>
             </div>
             <div class="field">
               <div class="field-row"><label for="vib-left-scale">左马达缩放 (%)</label><span class="field-val" id="vib-ls-val">80</span></div>
@@ -1072,12 +1321,14 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
               <div class="field-row"><label for="vib-right-scale">右马达缩放 (%)</label><span class="field-val" id="vib-rs-val">80</span></div>
               <input type="range" id="vib-right-scale" min="0" max="100" value="80">
             </div>
-            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;">
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:4px;">
               <label class="toggle"><input type="checkbox" id="vib-left-en" checked><span>左马达启用</span></label>
               <label class="toggle"><input type="checkbox" id="vib-right-en" checked><span>右马达启用</span></label>
             </div>
-            <button class="btn primary" id="vib-apply-btn" style="width:100%;">写入握把震动配置 (内存)</button>
-            <div id="vib-result" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+            <div class="action-row">
+              <button class="btn primary sm" id="vib-apply-btn">写入握把震动</button>
+              <span id="vib-result" style="font-size:12px;color:var(--muted);"></span>
+            </div>
           </div>
         </div>
       </section>
@@ -1088,8 +1339,8 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
         <div class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title"><span class="prefix">[03]</span>按键与背键映射（键表 offset 13..109）</h2>
-              <p class="card-sub">点击上方手柄图示任意按键（推荐先选 <b>M1–M4</b>）设置重映射 / 连发 / 宏 / 键鼠标记。</p>
+              <h2 class="card-title"><span class="prefix">[03]</span>按键与背键映射 <span class="tech-note">(offset 13..109)</span></h2>
+              <p class="card-sub">点击左侧手柄图示任意按键（推荐先选 <b>M1–M4</b>）设置重映射 / 连发 / 宏 / 键鼠标记。</p>
             </div>
             <div style="display:flex;gap:8px;align-items:center;">
               <span class="tag info" id="km-cur-tag">编辑键: M1</span>
@@ -1098,15 +1349,15 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           </div>
 
           <div class="seg" id="km-mode-seg" style="margin-bottom:14px;">
-            <button class="active" data-km-mode="click">单击映射 Click</button>
+            <button class="active" data-km-mode="click">单击映射</button>
             <button data-km-mode="turbo">连发 Turbo</button>
-            <button data-km-mode="macro">宏绑定 (0x20)</button>
-            <button data-km-mode="special">键鼠标记 (0xFE)</button>
+            <button data-km-mode="macro">宏绑定</button>
+            <button data-km-mode="special">键鼠标记</button>
           </div>
 
-          <div class="grid-2">
-            <div class="field">
-              <label for="km-target">目标输出（<code>ControllerKey</code>）</label>
+          <div style="max-width:480px;display:flex;flex-direction:column;gap:12px;">
+            <div class="field" style="margin-bottom:0;">
+              <label for="km-target">目标输出</label>
               <select id="km-target">
                 <option value="identity">保持本体 (0xFF)</option>
                 <option value="a">A</option><option value="b">B</option><option value="x">X</option><option value="y">Y</option>
@@ -1117,75 +1368,79 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
               </select>
             </div>
             <div id="km-turbo-box" style="display:none;" class="grid-2">
-              <div class="field"><label for="km-turbo-en">连发模式</label><select id="km-turbo-en"><option value="press">按住连发 (press)</option><option value="click">点击开关 (click)</option></select></div>
-              <div class="field"><div class="field-row"><label for="km-turbo-freq">频率</label><span class="field-val" id="km-tf-val">12</span></div><input type="range" id="km-turbo-freq" min="1" max="30" value="12"></div>
+              <div class="field" style="margin-bottom:0;"><label for="km-turbo-en">连发模式</label><select id="km-turbo-en"><option value="press">按住连发</option><option value="click">点击开关</option></select></div>
+              <div class="field" style="margin-bottom:0;"><div class="field-row"><label for="km-turbo-freq">频率</label><span class="field-val" id="km-tf-val">12</span></div><input type="range" id="km-turbo-freq" min="1" max="30" value="12"></div>
             </div>
-            <div id="km-extra-note" style="font-size:12px;color:var(--muted);align-self:center;"></div>
+            <div id="km-extra-note" style="font-size:12px;color:var(--muted);"></div>
           </div>
 
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
-            <button class="btn primary sm" id="km-apply-btn">写入键表 (内存)</button>
+          <div class="action-row">
+            <button class="btn primary sm" id="km-apply-btn">写入键表</button>
             <button class="btn sm" id="km-reset-btn">恢复该键默认</button>
-            <span id="km-result" style="font-size:12px;color:var(--muted);align-self:center;"></span>
+            <span id="km-result" style="font-size:12px;color:var(--muted);"></span>
           </div>
 
-          <div id="km-summary" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);"></div>
+          <div id="km-summary" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);"></div>
         </div>
       </section>
 
       <!-- ════════════ TAB 4: FORCEADAPT TRIGGERS (REAL M2) ════════════ -->
       <section class="tab-panel" data-panel="triggers">
         <pre class="wire-preview" id="fa-wire-preview">// WIRE_PREVIEW</pre>
-        <div class="card">
-          <div class="card-head">
+        <div class="card" style="padding:12px 22px;background:var(--surface-2);">
+          <div class="card-head" style="margin-bottom:10px;padding-bottom:8px;">
             <div>
-              <h2 class="card-title"><span class="prefix">[04]</span>力反馈自适应扳机（offset 185..225）</h2>
-              <p class="card-sub">覆盖全部 6 种实测硬件模式；右侧绘制行程阻力剖面曲线并支持模拟拉动。</p>
+              <h2 class="card-title"><span class="prefix">[04]</span>力反馈扳机 <span class="tech-note">(offset 185..225)</span></h2>
+              <p class="card-sub">覆盖全部 6 种硬件模式；右侧实时绘制行程阻力剖面曲线。</p>
             </div>
             <div class="seg" id="fa-side-seg">
               <button class="active" data-fa-side="L">左扳机 LT</button>
               <button data-fa-side="R">右扳机 RT</button>
             </div>
           </div>
-
-          <div class="seg" id="fa-mode-seg" style="margin-bottom:14px;">
-            <button data-fa-mode="normal">常规 Normal</button>
-            <button data-fa-mode="racing">赛车 Racing</button>
-            <button class="active" data-fa-mode="recoil">后坐力/机枪 Recoil</button>
-            <button data-fa-mode="sniper">狙击 Sniper</button>
-            <button data-fa-mode="lock">扳机锁 Lock</button>
+          <div class="seg" id="fa-mode-seg">
+            <button data-fa-mode="normal">常规</button>
+            <button data-fa-mode="racing">赛车</button>
+            <button class="active" data-fa-mode="recoil">后坐力</button>
+            <button data-fa-mode="sniper">狙击</button>
+            <button data-fa-mode="lock">扳机锁</button>
             <button data-fa-mode="vibration">握把同步震动</button>
           </div>
+        </div>
 
-          <div class="grid-2">
-            <div>
-              <div class="grid-2" id="fa-fields">
-                <div class="field" data-fa-field="start"><div class="field-row"><label for="fa-start">起始位置 (start)</label><span class="field-val" id="fa-start-v">60</span></div><input type="range" id="fa-start" min="0" max="192" value="60"></div>
-                <div class="field" data-fa-field="damping"><div class="field-row"><label for="fa-damping">阻尼 (damping)</label><span class="field-val" id="fa-damping-v">30</span></div><input type="range" id="fa-damping" min="1" max="255" value="30"></div>
-                <div class="field" data-fa-field="start_force"><div class="field-row"><label for="fa-start-force">初段力 (start_force)</label><span class="field-val" id="fa-start-force-v">60</span></div><input type="range" id="fa-start-force" min="1" max="255" value="60"></div>
-                <div class="field" data-fa-field="strength"><div class="field-row"><label for="fa-strength">强度 (strength)</label><span class="field-val" id="fa-strength-v">80</span></div><input type="range" id="fa-strength" min="1" max="255" value="80"></div>
-                <div class="field" data-fa-field="freq"><div class="field-row"><label for="fa-freq">频率 (freq)</label><span class="field-val" id="fa-freq-v">15</span></div><input type="range" id="fa-freq" min="1" max="255" value="15"></div>
-                <div class="field" data-fa-field="stroke"><div class="field-row"><label for="fa-stroke">行程 (stroke)</label><span class="field-val" id="fa-stroke-v">40</span></div><input type="range" id="fa-stroke" min="1" max="192" value="40"></div>
-                <div class="field" data-fa-field="resistance"><div class="field-row"><label for="fa-resistance">阻力 (resistance)</label><span class="field-val" id="fa-resistance-v">180</span></div><input type="range" id="fa-resistance" min="1" max="255" value="180"></div>
-                <div class="field" data-fa-field="scale"><div class="field-row"><label for="fa-scale">震动缩放 (scale)</label><span class="field-val" id="fa-scale-v">80</span></div><input type="range" id="fa-scale" min="1" max="100" value="80"></div>
-                <div class="field" data-fa-field="block"><div class="field-row"><label for="fa-block">阻滞段 (block)</label><span class="field-val" id="fa-block-v">0</span></div><input type="range" id="fa-block" min="0" max="100" value="0"></div>
-                <div class="field" data-fa-field="pos"><div class="field-row"><label for="fa-pos">锁位 (pos)</label><span class="field-val" id="fa-pos-v">80</span></div><input type="range" id="fa-pos" min="20" max="200" value="80"></div>
-                <div class="field" data-fa-field="zero"><div class="field-row"><label for="fa-zero">起 deadzone (zero)</label><span class="field-val" id="fa-zero-v">0</span></div><input type="range" id="fa-zero" min="0" max="100" value="0"></div>
-              </div>
-              <div class="field" data-fa-field="out"><label class="toggle"><input type="checkbox" id="fa-out" checked><span><code>--out</code> 到达起始点立即输出满行程 (100%)</span></label></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-                <button class="btn primary sm" id="fa-apply-btn">写入扳机 (内存)</button>
-                <button class="btn sm" data-fa-preset="race">赛车预设</button>
-                <button class="btn sm" data-fa-preset="fps">FPS 步枪</button>
-                <button class="btn sm" data-fa-preset="sniper">狙击两段</button>
-                <button class="btn sm" data-fa-preset="lock">格斗锁</button>
-              </div>
-              <div id="fa-result" style="font-size:12px;color:var(--muted);"></div>
+        <div class="triggers-split">
+          <div class="card">
+            <p class="fa-mode-hint" id="fa-mode-hint"></p>
+            <div class="grid-2" id="fa-fields">
+              <div class="field" data-fa-field="start"><div class="field-row"><label for="fa-start">起始位置 <span class="tech-note">start</span></label><span class="field-val" id="fa-start-v">60</span></div><input type="range" id="fa-start" min="0" max="192" value="60"></div>
+              <div class="field" data-fa-field="damping"><div class="field-row"><label for="fa-damping">阻尼 <span class="tech-note">damping</span></label><span class="field-val" id="fa-damping-v">30</span></div><input type="range" id="fa-damping" min="1" max="255" value="30"></div>
+              <div class="field" data-fa-field="start_force"><div class="field-row"><label for="fa-start-force">初段力 <span class="tech-note">start_force</span></label><span class="field-val" id="fa-start-force-v">60</span></div><input type="range" id="fa-start-force" min="1" max="255" value="60"></div>
+              <div class="field" data-fa-field="strength"><div class="field-row"><label for="fa-strength">强度 <span class="tech-note">strength</span></label><span class="field-val" id="fa-strength-v">80</span></div><input type="range" id="fa-strength" min="1" max="255" value="80"></div>
+              <div class="field" data-fa-field="freq"><div class="field-row"><label for="fa-freq">频率 <span class="tech-note">freq</span></label><span class="field-val" id="fa-freq-v">15</span></div><input type="range" id="fa-freq" min="1" max="255" value="15"></div>
+              <div class="field" data-fa-field="stroke"><div class="field-row"><label for="fa-stroke">行程 <span class="tech-note">stroke</span></label><span class="field-val" id="fa-stroke-v">40</span></div><input type="range" id="fa-stroke" min="1" max="192" value="40"></div>
+              <div class="field" data-fa-field="resistance"><div class="field-row"><label for="fa-resistance">阻力 <span class="tech-note">resistance</span></label><span class="field-val" id="fa-resistance-v">180</span></div><input type="range" id="fa-resistance" min="1" max="255" value="180"></div>
+              <div class="field" data-fa-field="scale"><div class="field-row"><label for="fa-scale">震动缩放 <span class="tech-note">scale</span></label><span class="field-val" id="fa-scale-v">80</span></div><input type="range" id="fa-scale" min="1" max="100" value="80"></div>
+              <div class="field" data-fa-field="block"><div class="field-row"><label for="fa-block">阻滞段 <span class="tech-note">block</span></label><span class="field-val" id="fa-block-v">0</span></div><input type="range" id="fa-block" min="0" max="100" value="0"></div>
+              <div class="field" data-fa-field="pos"><div class="field-row"><label for="fa-pos">锁位 <span class="tech-note">pos</span></label><span class="field-val" id="fa-pos-v">80</span></div><input type="range" id="fa-pos" min="20" max="200" value="80"></div>
+              <div class="field" data-fa-field="zero"><div class="field-row"><label for="fa-zero">起死区 <span class="tech-note">zero</span></label><span class="field-val" id="fa-zero-v">0</span></div><input type="range" id="fa-zero" min="0" max="100" value="0"></div>
             </div>
+            <div class="field" data-fa-field="out"><label class="toggle"><input type="checkbox" id="fa-out" checked><span>到达起始点立即输出满行程 (100%)</span></label></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <button class="btn sm" data-fa-preset="race">赛车预设</button>
+              <button class="btn sm" data-fa-preset="fps">FPS 步枪</button>
+              <button class="btn sm" data-fa-preset="sniper">狙击两段</button>
+              <button class="btn sm" data-fa-preset="lock">格斗锁</button>
+            </div>
+            <div class="action-row">
+              <button class="btn primary sm" id="fa-apply-btn">写入扳机</button>
+              <span id="fa-result" style="font-size:12px;color:var(--muted);"></span>
+            </div>
+          </div>
 
-            <div class="canvas-frame">
-              <div class="field-row"><span style="font-size:12px;font-weight:700;">行程阻力剖面曲线</span><span class="field-val" id="fa-pull-lbl">模拟拉动 35%</span></div>
-              <canvas id="fa-canvas" width="440" height="220"></canvas>
+          <div class="card">
+            <div class="canvas-frame" style="padding:14px;">
+              <div class="field-row"><span style="font-size:12.5px;font-weight:700;">行程阻力剖面曲线</span><span class="field-val" id="fa-pull-lbl">模拟拉动 35%</span></div>
+              <canvas id="fa-canvas" width="440" height="260"></canvas>
               <input type="range" id="fa-pull" min="0" max="100" value="35" aria-label="模拟拉动扳机">
             </div>
           </div>
@@ -1198,24 +1453,24 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
         <div class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title"><span class="prefix">[05]</span>宏编辑器（offset 230..768，最多 5 宏 × 64 步）</h2>
-              <p class="card-sub">10ms 精度动作时间线；可勾选保存时同步将绑定键在键表设为 <code>macro (0x20)</code>。</p>
+              <h2 class="card-title"><span class="prefix">[05]</span>宏编辑器 <span class="tech-note">(offset 230..768 · 5 宏 × 64 步)</span></h2>
+              <p class="card-sub">10ms 精度动作时间线；可勾选保存时同步绑定按键为宏触发。</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn sm" id="mc-add-btn">+ 添加步骤</button>
               <button class="btn danger sm" id="mc-del-btn">删除当前绑定宏</button>
-              <button class="btn primary sm" id="mc-save-btn">写入宏区 (内存)</button>
+              <button class="btn primary sm" id="mc-save-btn">写入宏区</button>
             </div>
           </div>
 
-          <div class="grid-3" style="margin-bottom:12px;">
+          <div class="grid-3" style="margin-bottom:12px;max-width:720px;">
             <div class="field" style="margin-bottom:0;"><label for="mc-bind">绑定按键</label><select id="mc-bind"><option>M1</option><option>M2</option><option selected>M3</option><option>M4</option></select></div>
-            <div class="field" style="margin-bottom:0;"><label for="mc-enable">触发模式</label><select id="mc-enable"><option value="once">单次执行 (once)</option><option value="press">按住循环 (press)</option><option value="click">点击开关 (click)</option></select></div>
-            <div class="field" style="margin-bottom:0;"><label>联动选项</label><label class="toggle" style="min-height:34px;"><input type="checkbox" id="mc-bind-km" checked><span>同步键表 → 0x20</span></label></div>
+            <div class="field" style="margin-bottom:0;"><label for="mc-enable">触发模式</label><select id="mc-enable"><option value="once">单次执行</option><option value="press">按住循环</option><option value="click">点击开关</option></select></div>
+            <div class="field" style="margin-bottom:0;"><label>联动选项</label><label class="toggle" style="min-height:32px;"><input type="checkbox" id="mc-bind-km" checked><span>同步绑定键表</span></label></div>
           </div>
 
-          <div class="macro-track" id="mc-track"></div>
-          <div id="mc-steps" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;"></div>
+          <div class="macro-track" id="mc-track" style="max-width:720px;"></div>
+          <div id="mc-steps" style="display:flex;flex-direction:column;margin-top:12px;"></div>
           <div id="mc-result" style="margin-top:10px;font-size:12px;color:var(--muted);"></div>
         </div>
       </section>
@@ -1223,27 +1478,26 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
       <!-- ════════════ TAB 6: DUAL JOYSTICK & CALIBRATION ════════════ -->
       <section class="tab-panel" data-panel="joystick">
         <pre class="wire-preview" id="stick-wire-preview">// WIRE_PREVIEW</pre>
-        <div class="card">
-          <div class="card-head" style="margin-bottom:0;">
+        <div class="card stick-toolbar-card">
+          <div class="card-head">
             <div>
-              <h2 class="card-title"><span class="prefix">[06]</span>双摇杆曲线与 60 Hz 实时圆度测试 <span class="tag ok" id="stick-fps-lbl">— Hz</span></h2>
-              <p class="card-sub">左右摇杆同屏联动、独立调参；拖拽曲线上的 <b>P1 / P2</b> 控制点自动切换自定义曲线，沿外圈画满一周统计 36 扇区平滑圆度。</p>
+              <h2 class="card-title"><span class="prefix">[06]</span>双摇杆与圆度测试 <span class="tag ok" id="stick-fps-lbl">— Hz</span></h2>
             </div>
             <div class="stick-toolbar-actions">
               <button class="btn sm" id="stick-reload-btn">读取当前槽</button>
               <button class="btn sm" id="circ-reset-both-btn">重置双摇杆圆度</button>
-              <button class="btn primary sm" id="stick-apply-both-btn">写入双摇杆 (内存)</button>
+              <button class="btn primary sm" id="stick-apply-both-btn">写入双摇杆</button>
             </div>
           </div>
         </div>
 
-        <div class="grid-2">
+        <div class="grid-2 pane-grid-2">
           <!-- Left Stick Card -->
-          <div class="card">
+          <div class="card stick-card-L">
             <div class="card-head">
               <div>
                 <h2 class="card-title"><span class="prefix">[06.L]</span>左摇杆 L</h2>
-                <p class="card-sub">offset 109..115 · 独立雷达与贝塞尔曲线</p>
+                <p class="card-sub">拖拽 P1/P2 切换自定义曲线<span class="tech-note"> · offset 109..115</span></p>
               </div>
               <button class="btn sm" id="circ-reset-L">重置圆度</button>
             </div>
@@ -1259,18 +1513,18 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
               </div>
             </div>
 
-            <div class="seg" id="stick-curve-seg-L" style="margin-bottom:10px;">
+            <div class="seg" id="stick-curve-seg-L" style="margin-bottom:8px;">
               <button class="active" data-stick-side="L" data-stick-curve="default">默认</button>
               <button data-stick-side="L" data-stick-curve="quick">快响</button>
               <button data-stick-side="L" data-stick-curve="slow">细腻</button>
               <button data-stick-side="L" data-stick-curve="custom">自定义</button>
             </div>
 
-            <div class="canvas-frame" style="margin-bottom:12px;">
-              <canvas id="stick-curve-L" width="420" height="210" style="cursor:crosshair;touch-action:none;"></canvas>
+            <div class="canvas-frame stick-curve-frame">
+              <canvas id="stick-curve-L" width="420" height="168" style="cursor:crosshair;touch-action:none;"></canvas>
             </div>
 
-            <div class="grid-2">
+            <div class="grid-2 stick-sliders">
               <div class="field"><div class="field-row"><label for="st-L-dz">中心死区 (dead_zone)</label><span class="field-val" id="st-L-dz-v">5</span></div><input type="range" id="st-L-dz" min="0" max="127" value="5"></div>
               <div class="field"><div class="field-row"><label for="st-L-edge">外圈边缘 (edge)</label><span class="field-val" id="st-L-edge-v">127</span></div><input type="range" id="st-L-edge" min="0" max="127" value="127"></div>
               <div class="field"><div class="field-row"><label for="st-L-p1x">P1 X</label><span class="field-val" id="st-L-p1x-v">32</span></div><input type="range" id="st-L-p1x" min="0" max="127" value="32"></div>
@@ -1279,18 +1533,18 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
               <div class="field"><div class="field-row"><label for="st-L-p2y">P2 Y</label><span class="field-val" id="st-L-p2y-v">96</span></div><input type="range" id="st-L-p2y" min="0" max="127" value="96"></div>
             </div>
 
-            <div class="stick-card-actions" style="margin-top:8px;">
-              <button class="btn primary sm" id="stick-apply-L">写入左摇杆 (内存)</button>
+            <div class="stick-card-actions" style="margin-top:6px;">
+              <button class="btn primary sm" id="stick-apply-L">写入左摇杆</button>
               <span id="stick-result-L" style="font-size:12px;color:var(--muted);"></span>
             </div>
           </div>
 
           <!-- Right Stick Card -->
-          <div class="card">
+          <div class="card stick-card-R">
             <div class="card-head">
               <div>
                 <h2 class="card-title"><span class="prefix">[06.R]</span>右摇杆 R</h2>
-                <p class="card-sub">offset 116..122 · 独立雷达与贝塞尔曲线</p>
+                <p class="card-sub">拖拽 P1/P2 切换自定义曲线<span class="tech-note"> · offset 116..122</span></p>
               </div>
               <button class="btn sm" id="circ-reset-R">重置圆度</button>
             </div>
@@ -1306,18 +1560,18 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
               </div>
             </div>
 
-            <div class="seg" id="stick-curve-seg-R" style="margin-bottom:10px;">
+            <div class="seg" id="stick-curve-seg-R" style="margin-bottom:8px;">
               <button class="active" data-stick-side="R" data-stick-curve="default">默认</button>
               <button data-stick-side="R" data-stick-curve="quick">快响</button>
               <button data-stick-side="R" data-stick-curve="slow">细腻</button>
               <button data-stick-side="R" data-stick-curve="custom">自定义</button>
             </div>
 
-            <div class="canvas-frame" style="margin-bottom:12px;">
-              <canvas id="stick-curve-R" width="420" height="210" style="cursor:crosshair;touch-action:none;"></canvas>
+            <div class="canvas-frame stick-curve-frame">
+              <canvas id="stick-curve-R" width="420" height="168" style="cursor:crosshair;touch-action:none;"></canvas>
             </div>
 
-            <div class="grid-2">
+            <div class="grid-2 stick-sliders">
               <div class="field"><div class="field-row"><label for="st-R-dz">中心死区 (dead_zone)</label><span class="field-val" id="st-R-dz-v">5</span></div><input type="range" id="st-R-dz" min="0" max="127" value="5"></div>
               <div class="field"><div class="field-row"><label for="st-R-edge">外圈边缘 (edge)</label><span class="field-val" id="st-R-edge-v">127</span></div><input type="range" id="st-R-edge" min="0" max="127" value="127"></div>
               <div class="field"><div class="field-row"><label for="st-R-p1x">P1 X</label><span class="field-val" id="st-R-p1x-v">32</span></div><input type="range" id="st-R-p1x" min="0" max="127" value="32"></div>
@@ -1326,48 +1580,54 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
               <div class="field"><div class="field-row"><label for="st-R-p2y">P2 Y</label><span class="field-val" id="st-R-p2y-v">96</span></div><input type="range" id="st-R-p2y" min="0" max="127" value="96"></div>
             </div>
 
-            <div class="stick-card-actions" style="margin-top:8px;">
-              <button class="btn primary sm" id="stick-apply-R">写入右摇杆 (内存)</button>
+            <div class="stick-card-actions" style="margin-top:6px;">
+              <button class="btn primary sm" id="stick-apply-R">写入右摇杆</button>
               <span id="stick-result-R" style="font-size:12px;color:var(--muted);"></span>
             </div>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-head">
+        <div class="card adc-footer-card">
+          <div class="card-head" style="margin-bottom:8px;padding-bottom:7px;">
             <div>
-              <h2 class="card-title"><span class="prefix">[06.3]</span>ADC 校准向导（05 E2 01 / 02）</h2>
+              <h2 class="card-title"><span class="prefix">[06.3]</span>ADC 校准向导 <span class="tech-note">(05 E2 01/02)</span></h2>
             </div>
             <span class="tag warn" id="cal-stage">空闲</span>
           </div>
-          <p style="font-size:12px;color:var(--warn);margin:0 0 10px;">05 E2 01 开启校准期间手柄小屏显示 Calibrating，且硬件暂停上报摇杆与扳机移动，因此向导按计时执行（24 秒双摇杆绕圈 + 10 秒双扳机按到底）。</p>
-          <div class="field-row" style="margin-bottom:6px;"><span style="font-size:12px;color:var(--muted);">校准进度</span><span class="field-val" id="cal-timer">0 / 34 s</span></div>
-          <div class="progress-bar" style="margin-bottom:12px;"><div class="progress-fill" id="cal-progress"></div></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn primary sm" id="cal-start-btn">开始校准 (05 E2 01)</button>
-            <button class="btn danger sm" id="cal-stop-btn">立即结束 (05 E2 02)</button>
+          <div class="adc-footer-grid">
+            <div>
+              <p style="font-size:12px;color:var(--warn);margin:0;">校准期间手柄小屏显示 Calibrating，硬件暂停上报摇杆与扳机移动，按计时执行（24 秒绕圈 + 10 秒按扳机）。</p>
+              <p style="font-size:11px;color:var(--faint);margin:4px 0 0;">Apex 4 固件无摇杆回弹/防抖独立开关。</p>
+            </div>
+            <div>
+              <div class="field-row" style="margin-bottom:5px;"><span style="font-size:12px;color:var(--muted);">校准进度</span><span class="field-val" id="cal-timer">0 / 34 s</span></div>
+              <div class="progress-bar"><div class="progress-fill" id="cal-progress"></div></div>
+              <div id="cal-result" style="margin-top:5px;font-size:11.5px;color:var(--muted);"></div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn primary sm" id="cal-start-btn">开始校准 <span class="tech-note">(05 E2 01)</span></button>
+              <button class="btn danger sm" id="cal-stop-btn">立即结束 <span class="tech-note">(05 E2 02)</span></button>
+            </div>
           </div>
-          <div id="cal-result" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
-          <p style="font-size:11.5px;color:var(--faint);margin:12px 0 0;border-top:1px solid var(--line);padding-top:10px;">注：Apex 4 (k2) 固件无摇杆回弹/防抖独立开关（仅 k5/f5 机型支持），不提供假开关。</p>
         </div>
       </section>
 
       <!-- ════════════ TAB 7: GYRO & MOTION MAPPING ════════════ -->
       <section class="tab-panel" data-panel="gyro">
         <pre class="wire-preview" id="gyro-wire-preview">// WIRE_PREVIEW</pre>
-        <div class="warn-banner" id="gyro-off-warn">注意：Apex 4 固件在板载体感映射为 Off 时会停止推送六轴 IMU 数据（DualSense Edge 虚拟体感节点也会静默）。如需持续体感流，请将映射设为左摇杆 / 右摇杆 / 鼠标并写入。</div>
-        <div class="grid-2">
+        <div class="warn-banner" id="gyro-off-warn">注意：Apex 4 固件在板载体感映射为 Off 时会停止推送六轴 IMU 数据。如需持续体感流，请将映射设为左摇杆 / 右摇杆 / 鼠标并写入。</div>
+        <div class="grid-2 pane-grid-2">
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[07.1]</span>实时六轴姿态与地平线</h2>
-                <p class="card-sub">由 <code>0x04</code> 实时 <code>accel</code> / <code>gyro</code> 驱动，60 Hz 无锁快通道实时刷新。</p>
+                <h2 class="card-title"><span class="prefix">[07.1]</span>实时六轴姿态</h2>
+                <p class="card-sub">60 Hz 实时加速度与角速度姿态显示<span class="tech-note"> · 0x04</span></p>
               </div>
             </div>
             <div class="canvas-frame" style="margin-bottom:12px;">
               <canvas id="gyro-canvas" width="440" height="240"></canvas>
             </div>
-            <div style="display:flex;flex-direction:column;gap:6px;font-family:var(--font-mono);font-size:12px;color:var(--muted);">
+            <div class="gyro-readouts">
               <div id="gyro-raw-lbl">gyro raw: [0, 0, 0]</div>
               <div id="accel-raw-lbl">accel raw: [0, 0, 0]</div>
               <div id="imu-g-lbl">accel ≈ (0.00, 0.00, 0.00) g</div>
@@ -1377,85 +1637,89 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[07.2]</span>板载体感映射（offset 137..145）</h2>
-                <p class="card-sub">配置硬件内置体感辅助映射；写入内存后需固化到 Flash。</p>
+                <h2 class="card-title"><span class="prefix">[07.2]</span>板载体感映射 <span class="tech-note">(offset 137..145)</span></h2>
+                <p class="card-sub">配置硬件内置体感辅助映射；写入后如需断电保留请固化。</p>
               </div>
             </div>
-            <div class="field" style="margin-bottom:10px;">
-              <label for="mo-map-type">映射目标 (map_type)</label>
-              <select id="mo-map-type">
-                <option value="off">关闭 (off)</option>
-                <option value="left_stick">左摇杆 (left_stick)</option>
-                <option value="right_stick">右摇杆 (right_stick)</option>
-                <option value="mouse">鼠标 (mouse)</option>
-              </select>
-            </div>
-            <div class="grid-2">
-              <div class="field">
-                <label for="mo-enable-type">启用方式 (enable_type)</label>
-                <select id="mo-enable-type">
-                  <option value="press">按住启用 (press)</option>
-                  <option value="click">点击切换 (click)</option>
+            <div class="gyro-form-wrap">
+              <div class="field" style="margin-bottom:10px;">
+                <label for="mo-map-type">映射目标</label>
+                <select id="mo-map-type">
+                  <option value="off">关闭 (off)</option>
+                  <option value="left_stick">左摇杆 (left_stick)</option>
+                  <option value="right_stick">右摇杆 (right_stick)</option>
+                  <option value="mouse">鼠标 (mouse)</option>
                 </select>
               </div>
-              <div class="field">
-                <label for="mo-use-mode">使用场景 (use_mode)</label>
-                <select id="mo-use-mode">
-                  <option value="fps">射击 (fps)</option>
-                  <option value="racer">赛车 (racer)</option>
-                </select>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="mo-enable-type">启用方式</label>
+                  <select id="mo-enable-type">
+                    <option value="press">按住启用</option>
+                    <option value="click">点击切换</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="mo-use-mode">使用场景</label>
+                  <select id="mo-use-mode">
+                    <option value="fps">射击 (FPS)</option>
+                    <option value="racer">赛车 (Racer)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="mo-key1">触发键 1</label>
+                  <select id="mo-key1">
+                    <option value="255">常开 / 无 (0xFF)</option>
+                    <option value="12">L2 / LT (12)</option>
+                    <option value="13">R2 / RT (13)</option>
+                    <option value="10">L1 / LB (10)</option>
+                    <option value="11">R1 / RB (11)</option>
+                    <option value="14">L3 (14)</option>
+                    <option value="15">R3 (15)</option>
+                    <option value="18">M1 (18)</option>
+                    <option value="19">M2 (19)</option>
+                    <option value="20">M3 (20)</option>
+                    <option value="21">M4 (21)</option>
+                    <option value="4">A (4)</option>
+                    <option value="5">B (5)</option>
+                    <option value="7">X (7)</option>
+                    <option value="8">Y (8)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="mo-key2">触发键 2</label>
+                  <select id="mo-key2">
+                    <option value="255">常开 / 无 (0xFF)</option>
+                    <option value="12">L2 / LT (12)</option>
+                    <option value="13">R2 / RT (13)</option>
+                    <option value="10">L1 / LB (10)</option>
+                    <option value="11">R1 / RB (11)</option>
+                    <option value="14">L3 (14)</option>
+                    <option value="15">R3 (15)</option>
+                    <option value="18">M1 (18)</option>
+                    <option value="19">M2 (19)</option>
+                    <option value="20">M3 (20)</option>
+                    <option value="21">M4 (21)</option>
+                    <option value="4">A (4)</option>
+                    <option value="5">B (5)</option>
+                    <option value="7">X (7)</option>
+                    <option value="8">Y (8)</option>
+                  </select>
+                </div>
               </div>
               <div class="field">
-                <label for="mo-key1">触发键 1 (enable_key1)</label>
-                <select id="mo-key1">
-                  <option value="255">常开 / 无 (0xFF)</option>
-                  <option value="12">L2 / LT (12)</option>
-                  <option value="13">R2 / RT (13)</option>
-                  <option value="10">L1 / LB (10)</option>
-                  <option value="11">R1 / RB (11)</option>
-                  <option value="14">L3 (14)</option>
-                  <option value="15">R3 (15)</option>
-                  <option value="18">M1 (18)</option>
-                  <option value="19">M2 (19)</option>
-                  <option value="20">M3 (20)</option>
-                  <option value="21">M4 (21)</option>
-                  <option value="4">A (4)</option>
-                  <option value="5">B (5)</option>
-                  <option value="7">X (7)</option>
-                  <option value="8">Y (8)</option>
-                </select>
+                <div class="field-row"><label for="mo-dz">体感死区</label><span class="field-val" id="mo-dz-v">4</span></div>
+                <input type="range" id="mo-dz" min="0" max="100" value="4">
               </div>
               <div class="field">
-                <label for="mo-key2">触发键 2 (enable_key2)</label>
-                <select id="mo-key2">
-                  <option value="255">常开 / 无 (0xFF)</option>
-                  <option value="12">L2 / LT (12)</option>
-                  <option value="13">R2 / RT (13)</option>
-                  <option value="10">L1 / LB (10)</option>
-                  <option value="11">R1 / RB (11)</option>
-                  <option value="14">L3 (14)</option>
-                  <option value="15">R3 (15)</option>
-                  <option value="18">M1 (18)</option>
-                  <option value="19">M2 (19)</option>
-                  <option value="20">M3 (20)</option>
-                  <option value="21">M4 (21)</option>
-                  <option value="4">A (4)</option>
-                  <option value="5">B (5)</option>
-                  <option value="7">X (7)</option>
-                  <option value="8">Y (8)</option>
-                </select>
+                <div class="field-row"><label for="mo-sens">灵敏度</label><span class="field-val" id="mo-sens-v">30</span></div>
+                <input type="range" id="mo-sens" min="0" max="100" value="30">
+              </div>
+              <div class="action-row">
+                <button class="btn primary sm" id="motion-apply-btn">写入体感配置</button>
+                <span id="motion-result" style="font-size:12px;color:var(--muted);"></span>
               </div>
             </div>
-            <div class="field">
-              <div class="field-row"><label for="mo-dz">体感死区 (dead_zone)</label><span class="field-val" id="mo-dz-v">4</span></div>
-              <input type="range" id="mo-dz" min="0" max="100" value="4">
-            </div>
-            <div class="field">
-              <div class="field-row"><label for="mo-sens">灵敏度 (sensitivity)</label><span class="field-val" id="mo-sens-v">30</span></div>
-              <input type="range" id="mo-sens" min="0" max="100" value="30">
-            </div>
-            <button class="btn primary" id="motion-apply-btn" style="width:100%;">写入体感配置 (内存)</button>
-            <div id="motion-result" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
           </div>
         </div>
       </section>
@@ -1463,11 +1727,11 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
       <!-- ════════════ TAB 8: REAL HARDWARE TESTER & DIAGNOSTICS ════════════ -->
       <section class="tab-panel" data-panel="tester">
         <pre class="wire-preview" id="tester-wire-preview">// WIRE_PREVIEW</pre>
-        <div class="grid-2" style="margin-bottom:14px;">
+        <div class="grid-2 pane-grid-2">
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[08.1]</span>全键实时输入测试器</h2>
+                <h2 class="card-title"><span class="prefix">[08.1]</span>全键实时输入测试</h2>
                 <p class="card-sub">21 颗按键与 6 路模拟量实时反馈。</p>
               </div>
               <span class="tag info" id="tester-seq-lbl">seq=0 · 0 Hz</span>
@@ -1504,15 +1768,15 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
               <div class="analog-row"><div class="analog-head"><span>R2</span><span id="val-r2">0</span></div><div class="analog-bar"><div class="analog-fill" id="bar-r2" style="width:0%;"></div></div></div>
             </div>
             <div class="canvas-frame">
-              <canvas id="tester-hz-canvas" width="420" height="110" style="height:110px;"></canvas>
+              <canvas id="tester-hz-canvas" width="420" height="110"></canvas>
             </div>
           </div>
 
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[08.2]</span>实时 32 字节 <code>0x04</code> Wire Hex 监视器</h2>
-                <p class="card-sub">按字节高亮相对于上一帧 <code>seq</code> 发生变化的位。</p>
+                <h2 class="card-title"><span class="prefix">[08.2]</span>32B 协议报文监视</h2>
+                <p class="card-sub">高亮相对于上一帧发生变化的字节<span class="tech-note"> · 0x04</span></p>
               </div>
             </div>
             <div class="hex-grid" id="raw-hex-inspector"></div>
@@ -1523,8 +1787,8 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[08.3]</span>790B Config Blob 分区图</h2>
-                <p class="card-sub">点击分区可快速跳转到对应调参页。</p>
+                <h2 class="card-title"><span class="prefix">[08.3]</span>配置分区图 <span class="tech-note">(790B Blob)</span></h2>
+                <p class="card-sub">点击分区快速跳转到对应调参页。</p>
               </div>
             </div>
             <div class="blob-map" id="blob-map">
@@ -1544,9 +1808,9 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[08.4]</span>Linux 诊断与子模组版本 (05 F5 01)</h2>
+                <h2 class="card-title"><span class="prefix">[08.4]</span>设备诊断与固件版本 <span class="tech-note">(05 F5 01)</span></h2>
               </div>
-              <button class="btn sm" id="mod-refresh-btn">读取子模组版本 (05 F5 01)</button>
+              <button class="btn sm" id="mod-refresh-btn">读取子模组版本</button>
             </div>
             <table style="margin-bottom:12px;">
               <tr><td>活动 hidraw 节点</td><td class="mono" id="diag-node">—</td></tr>
@@ -1568,24 +1832,31 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[09.1]</span>智能小屏工作室（160×80 RGB565）</h2>
-                <p class="card-sub">上传 PNG/GIF 或直接推送右侧原创程序化动效单帧。</p>
+                <h2 class="card-title"><span class="prefix">[09.1]</span>智能小屏 (160×80)</h2>
+                <p class="card-sub">上传 PNG/GIF 或直接推送右侧内置动效单帧。</p>
               </div>
               <span class="tag warn">XInput · 有线</span>
             </div>
-            <div class="lcd-box" style="margin-bottom:12px;"><canvas id="lcd-big" width="320" height="160"></canvas></div>
-            <div class="field"><label for="lcd-file">选择图像文件（PNG / GIF，≤35 帧）</label><input type="file" id="lcd-file" accept="image/png,image/gif,image/jpeg"></div>
+            <div class="lcd-box lcd-big-box" style="margin-bottom:12px;"><canvas id="lcd-big" width="320" height="160"></canvas></div>
+            <div class="field">
+              <label for="lcd-file">图像文件（PNG / GIF，≤35 帧）</label>
+              <label class="file-drop" for="lcd-file">
+                <input type="file" id="lcd-file" accept="image/png,image/gif,image/jpeg" class="sr-file-input">
+                <span class="file-drop-btn">选择图像文件</span>
+                <span class="file-drop-name" id="lcd-file-name">未选择文件（支持 160×80 PNG / GIF）</span>
+              </label>
+            </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
               <button class="btn primary sm" id="lcd-start">开始上传</button>
               <button class="btn danger sm" id="lcd-cancel">取消上传</button>
               <button class="btn sm" id="lcd-push-preset">推送当前预设帧</button>
             </div>
-            <div class="field-row" style="margin-bottom:6px;"><span id="lcd-progress-text" style="font-size:12px;color:var(--muted);">空闲</span><span id="lcd-pct" class="field-val">0%</span></div>
-            <div class="progress-bar"><div class="progress-fill" id="lcd-progress"></div></div>
-            <p id="lcd-status" style="margin:10px 0 0;font-size:12px;color:var(--muted);">上传期间手柄暂时离线（游戏输入暂停，每帧约 4.5 秒）；若异常请重新拔插 USB 恢复。</p>
+            <div class="field-row" style="margin-bottom:6px;max-width:480px;"><span id="lcd-progress-text" style="font-size:12px;color:var(--muted);">空闲</span><span id="lcd-pct" class="field-val">0%</span></div>
+            <div class="progress-bar" style="max-width:480px;"><div class="progress-fill" id="lcd-progress"></div></div>
+            <p id="lcd-status" style="margin:10px 0 0;font-size:12px;color:var(--muted);max-width:480px;">上传期间手柄暂时离线（游戏输入暂停，每帧约 4.5 秒）；若异常请重新拔插 USB 恢复。</p>
           </div>
           <div class="card">
-            <div class="card-head"><h2 class="card-title"><span class="prefix">[09.2]</span>原创程序化动效预览（零版权依赖）</h2></div>
+            <div class="card-head"><h2 class="card-title"><span class="prefix">[09.2]</span>内置预设动效</h2></div>
             <div class="preset-grid" id="lcd-presets"></div>
           </div>
         </div>
@@ -1597,7 +1868,7 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[00.1]</span>开源项目与 GitHub Issue 引导</h2>
+                <h2 class="card-title"><span class="prefix">[00.1]</span>开源项目与社区反馈</h2>
                 <p class="card-sub">MIT License · <code>CatZera/linux-flydigi-station</code></p>
               </div>
               <span class="tag ok">开源社区</span>
@@ -1643,7 +1914,7 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title"><span class="prefix">[00.2]</span>一键复制诊断报告（提 Issue 推荐附带）</h2>
+                <h2 class="card-title"><span class="prefix">[00.2]</span>诊断报告（提 Issue 附带）</h2>
                 <p class="card-sub">自动汇总当前运行状态与版本信息，不含 MAC 地址（已脱敏）。</p>
               </div>
               <div class="stick-toolbar-actions">
@@ -1656,6 +1927,7 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
           </div>
         </div>
       </section>
+      </div>
     </main>
   </div>
 
@@ -1676,7 +1948,7 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
 
 <div class="modal-bg" id="kbd-modal">
   <div class="modal">
-    <div class="card-head"><h2 class="card-title">⌨ 快捷键</h2><button class="btn sm" id="kbd-close">关闭</button></div>
+    <div class="card-head"><h2 class="card-title">快捷键</h2><button class="btn sm" id="kbd-close">关闭</button></div>
     <table>
       <tr><td class="mono"><b>1 – 9, 0</b></td><td>切换全部 10 个功能页面</td></tr>
       <tr><td class="mono"><b>T</b></td><td>瞬间切换 旗舰暗钛 ⇄ Linux 极客</td></tr>
@@ -1714,6 +1986,24 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   };
 
   function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function fitCanvas(cv, ctx, fallbackW, fallbackH) {
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+    const rect = cv.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) {
+      return { W: fallbackW, H: fallbackH, dpr, hidden: true };
+    }
+    const W = Math.round(rect.width);
+    const H = Math.round(rect.height);
+    const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+    if (cv.width !== pw || cv.height !== ph) {
+      cv.width = pw;
+      cv.height = ph;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { W, H, dpr, hidden: false };
+  }
+  const CANVAS_MONO_FONT = '11.5px "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, monospace';
+  const STICK_PAD = { l: 24, r: 24, t: 20, b: 24 };
   function applyTheme(t) {
     st.theme = t === 'geek' ? 'geek' : 'gamer';
     document.documentElement.dataset.theme = st.theme;
@@ -1767,11 +2057,15 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     st.activeTab = name;
     document.querySelectorAll('.tab-item').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.dataset.panel === name));
-    const showStage = ['common','buttons','triggers','macros'].includes(name);
-    document.getElementById('interactive-stage').style.display = showStage ? 'grid' : 'none';
+    const showStage = ['common','buttons'].includes(name);
+    const ca = document.getElementById('content-area');
+    ca.classList.toggle('stage-common', name === 'common');
+    ca.classList.toggle('stage-buttons', name === 'buttons');
+    document.getElementById('interactive-stage').style.display = showStage ? 'flex' : 'none';
     const tabNum = (tabList.indexOf(name) + 1) % 10;
     document.getElementById('tmux-tab').textContent = `${tabNum}:${name}*`;
     if (showStage) drawPreset(mirLcd, st.lcdPreset, st.lastLcdTimeSec, 160, 80);
+    if (name === 'overview') drawRtt();
     if (name === 'triggers') { updateFaVisibility(); drawFaCurve(); }
     if (['buttons','macros','joystick','gyro'].includes(name)) loadConfig(st.activeSlot, true);
     if (name === 'joystick') drawAllStickCanvases();
@@ -1784,6 +2078,7 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
       }
     }
     if (['joystick','gyro','tester'].includes(name)) kickInputLoop();
+    requestAnimationFrame(redrawVisibleCanvases);
     updateAllPreviews();
   }
   document.querySelectorAll('.tab-item').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
@@ -1791,13 +2086,13 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   document.querySelectorAll('.theme-btn').forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.themeSet)));
   document.getElementById('sfx-toggle').addEventListener('click', (e) => {
     st.sfx = !st.sfx; e.currentTarget.classList.toggle('on', st.sfx);
-    e.currentTarget.textContent = st.sfx ? '🔊 音效开' : '🔇 音效关';
+    e.currentTarget.querySelector('.ctl-lbl').textContent = st.sfx ? '音效开' : '音效关';
     if (st.sfx) clickSfx(980);
   });
   document.getElementById('motion-toggle').addEventListener('click', (e) => {
     st.motion = !st.motion; document.documentElement.dataset.motion = st.motion ? 'on' : 'off';
     e.currentTarget.classList.toggle('on', st.motion);
-    e.currentTarget.textContent = st.motion ? '⏸ 动效开' : '▶ 动效关';
+    e.currentTarget.querySelector('.ctl-lbl').textContent = st.motion ? '动效开' : '动效关';
   });
   document.getElementById('kbd-btn').addEventListener('click', () => document.getElementById('kbd-modal').classList.add('open'));
   document.getElementById('kbd-close').addEventListener('click', () => document.getElementById('kbd-modal').classList.remove('open'));
@@ -1867,19 +2162,22 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   // RTT sparkline
   const rttCanvas = document.getElementById('rtt-canvas'), rttCtx = rttCanvas.getContext('2d');
   function drawRtt() {
-    const W = rttCanvas.width, H = rttCanvas.height;
+    const { W, H, hidden } = fitCanvas(rttCanvas, rttCtx, 380, 64);
+    if (hidden) return;
     rttCtx.clearRect(0, 0, W, H); rttCtx.fillStyle = '#05080b'; rttCtx.fillRect(0, 0, W, H);
     if (st.rttHist.length < 2) return;
     const max = Math.max(10, ...st.rttHist) * 1.15;
-    rttCtx.strokeStyle = '#10e898'; rttCtx.lineWidth = 1.6; rttCtx.beginPath();
+    rttCtx.strokeStyle = '#10e898'; rttCtx.lineWidth = 1.6;
+    rttCtx.lineJoin = 'round'; rttCtx.lineCap = 'round';
+    rttCtx.beginPath();
     st.rttHist.forEach((v, i) => {
       const x = (i / (st.rttHist.length - 1)) * (W - 8) + 4;
-      const y = H - 6 - (v / max) * (H - 12);
+      const y = H - 6 - (v / max) * (H - 14);
       if (i === 0) rttCtx.moveTo(x, y); else rttCtx.lineTo(x, y);
     });
     rttCtx.stroke();
-    rttCtx.fillStyle = '#78a391'; rttCtx.font = '10px monospace';
-    rttCtx.fillText(`RTT max ${max.toFixed(0)}ms`, 6, 12);
+    rttCtx.fillStyle = '#78a391'; rttCtx.font = '11px "JetBrains Mono", ui-monospace, monospace';
+    rttCtx.fillText(`RTT max ${max.toFixed(0)}ms`, 6, 13);
   }
 
   // Offline AI heuristic diagnostics
@@ -1928,7 +2226,6 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     if (!res.ok) {
       document.documentElement.dataset.state = 'waiting';
       stateEl.textContent = '等待守护进程'; stateEl.className = 'state-tag waiting';
-      document.getElementById('hero-kicker').innerHTML = '<i></i><span>等待守护进程</span>';
       ['connection','battery','firmware','relay-hz','imu','dm-conn','dm-bat','dm-fw'].forEach(id => document.getElementById(id).textContent = '—');
       document.getElementById('dm-hz').textContent = '0 Hz';
       mb.className = 'mode-box show info'; mt.textContent = '等待守护进程'; mr.textContent = res.error || '等待守护进程';
@@ -1938,7 +2235,6 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     if (!d.device_present) {
       document.documentElement.dataset.state = st.uploading ? 'uploading' : 'offline';
       stateEl.textContent = st.uploading ? '上传中' : '等待设备'; stateEl.className = 'state-tag waiting';
-      document.getElementById('hero-kicker').innerHTML = `<i></i><span>${st.uploading ? '手柄暂时离线（上传中）' : '等待设备'}</span>`;
       ['connection','battery','firmware','imu','dm-conn','dm-bat','dm-fw'].forEach(id => document.getElementById(id).textContent = '—');
       ['relay-hz','dm-hz','bus-hz'].forEach(id => document.getElementById(id).textContent = '0 Hz');
       document.getElementById('tmux-hz').textContent = '0Hz';
@@ -1947,7 +2243,6 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     } else {
       document.documentElement.dataset.state = 'online';
       stateEl.textContent = '在线中继'; stateEl.className = 'state-tag';
-      document.getElementById('hero-kicker').innerHTML = '<i></i><span>DINPUT 在线 · 免停服调参</span>';
       const c = connLabel(d.connection), b = batLabel(d.battery_level, d.battery_charging), fw = d.firmware || '—';
       document.getElementById('connection').textContent = c;
       document.getElementById('battery').textContent = b;
@@ -2000,7 +2295,7 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   }
   function renderSlots() {
     const g = document.getElementById('slots-grid');
-    if (!st.slots.length) { g.innerHTML = '<div style="grid-column:1/-1;color:var(--muted);font-size:12.5px;">暂无槽位数据。</div>'; return; }
+    if (!st.slots.length) { g.innerHTML = '<div style="grid-column:1/-1;padding:12px 14px;background:var(--surface);color:var(--muted);font-size:12.5px;">暂无槽位数据。</div>'; return; }
     g.innerHTML = '';
     st.slots.forEach(s => {
       const btn = document.createElement('button');
@@ -2040,7 +2335,6 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     });
     if (res.ok) { setDirty(false); toast('已固化到 Flash'); } else toast(res.error);
   }
-  document.getElementById('slot-flash-btn').addEventListener('click', saveFlash);
   document.getElementById('rail-flash-btn').addEventListener('click', saveFlash);
   document.getElementById('slot-reset-btn').addEventListener('click', async () => {
     const res = await apiJson('/api/profiles/reset', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ slot: st.activeSlot }) }, {
@@ -2170,11 +2464,21 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     lock: ['pos','zero'],
     vibration: ['block','scale','stroke','freq','zero'],
   };
+  const FA_MODE_HINTS = {
+    normal: '常规线性模式：关闭力反馈电机，保持原生顺滑无阻力扳机手感，仅保留起点死区调节。',
+    racing: '赛车阻尼模式：跨过起始位置后施加渐进线性阻尼，适合模拟油门与刹车踏板脚感。',
+    recoil: '后坐力模式：在扣动超过起始点时产生周期性冲击震动，模拟步枪与冲锋枪连射反馈。',
+    sniper: '狙击两段模式：到达起始点后提供清晰击发墙阻力，突破行程后释放清脆扳机回落。',
+    lock: '扳机锁模式：在设定锁位形成硬限位阻挡，将长行程扳机缩短为微动快速击发。',
+    vibration: '握把同步震动模式：根据游戏握把震动信号实时驱动扳机振动与脉冲反馈。',
+  };
   function updateFaVisibility() {
     const allowed = new Set(FA_FIELDS_BY_MODE[st.faMode] || ['zero']);
     document.querySelectorAll('[data-fa-field]').forEach(el => {
       el.style.display = allowed.has(el.dataset.faField) ? '' : 'none';
     });
+    const hint = document.getElementById('fa-mode-hint');
+    if (hint) hint.textContent = FA_MODE_HINTS[st.faMode] || '';
   }
   function applyFaSnapshot(fa) {
     if (!fa || !fa.mode) return;
@@ -2198,7 +2502,9 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   }
   const faCanvas = document.getElementById('fa-canvas'), faCtx = faCanvas.getContext('2d');
   function drawFaCurve() {
-    const W = faCanvas.width, H = faCanvas.height, pad = 32, iw = W - pad * 2, ih = H - pad * 2;
+    const { W, H, hidden } = fitCanvas(faCanvas, faCtx, 440, 260);
+    if (hidden) return;
+    const padL = 40, padR = 16, padT = 18, padB = 26, iw = W - padL - padR, ih = H - padT - padB;
     const start = +document.getElementById('fa-start').value;
     const damp = +document.getElementById('fa-damping').value;
     const startForce = +document.getElementById('fa-start-force').value;
@@ -2212,14 +2518,16 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     const pull = +document.getElementById('fa-pull').value;
     const col = st.theme === 'geek' ? '#10e898' : '#e2e8f0';
     faCtx.clearRect(0, 0, W, H); faCtx.fillStyle = '#05080d'; faCtx.fillRect(0, 0, W, H);
-    faCtx.strokeStyle = 'rgba(255,255,255,0.08)';
+    faCtx.strokeStyle = 'rgba(255,255,255,0.08)'; faCtx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
-      faCtx.beginPath(); faCtx.moveTo(pad + (iw * i)/4, pad); faCtx.lineTo(pad + (iw * i)/4, H - pad); faCtx.stroke();
-      faCtx.beginPath(); faCtx.moveTo(pad, pad + (ih * i)/4); faCtx.lineTo(W - pad, pad + (ih * i)/4); faCtx.stroke();
+      const gx = Math.floor(padL + (iw * i) / 4) + 0.5;
+      const gy = Math.floor(padT + (ih * i) / 4) + 0.5;
+      faCtx.beginPath(); faCtx.moveTo(gx, padT); faCtx.lineTo(gx, H - padB); faCtx.stroke();
+      faCtx.beginPath(); faCtx.moveTo(padL, gy); faCtx.lineTo(W - padR, gy); faCtx.stroke();
     }
     faCtx.beginPath();
     for (let i = 0; i <= 100; i++) {
-      const x = pad + (i / 100) * iw;
+      const x = padL + (i / 100) * iw;
       const sPct = st.faMode === 'lock' ? (pos / 200) * 90 : (start / 192) * 85;
       let y = 0.08;
       if (st.faMode === 'racing') y = i < sPct ? 0.08 : 0.25 + ((i - sPct)/(100 - sPct + 1)) * (damp/255) * 0.7;
@@ -2233,15 +2541,21 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
         const ePct = Math.min(100, bPct + (stroke / 192) * 80);
         y = (i >= bPct && i <= ePct) ? 0.35 + Math.sin(i * (freq/10 + 1)) * (scale/100) * 0.28 : 0.12;
       }
-      const py = H - pad - Math.max(0, Math.min(1, y)) * ih;
+      const py = H - padB - Math.max(0, Math.min(1, y)) * ih;
       if (i === 0) faCtx.moveTo(x, py); else faCtx.lineTo(x, py);
     }
-    faCtx.strokeStyle = col; faCtx.lineWidth = 2.4; faCtx.stroke();
-    const px = pad + (pull / 100) * iw;
-    faCtx.strokeStyle = '#e5a93b'; faCtx.lineWidth = 1.6; faCtx.setLineDash([4, 3]);
-    faCtx.beginPath(); faCtx.moveTo(px, pad); faCtx.lineTo(px, H - pad); faCtx.stroke(); faCtx.setLineDash([]);
-    faCtx.fillStyle = '#8493ab'; faCtx.font = '10px monospace';
-    faCtx.fillText('0%', pad, H - 10); faCtx.fillText('100%', pad + iw - 28, H - 10); faCtx.fillText('阻力', 6, pad + 6);
+    faCtx.strokeStyle = col; faCtx.lineWidth = 2.2;
+    faCtx.lineJoin = 'round'; faCtx.lineCap = 'round';
+    faCtx.stroke();
+    const px = Math.floor(padL + (pull / 100) * iw) + 0.5;
+    faCtx.strokeStyle = '#e5a93b'; faCtx.lineWidth = 1.5; faCtx.setLineDash([4, 3]);
+    faCtx.beginPath(); faCtx.moveTo(px, padT); faCtx.lineTo(px, H - padB); faCtx.stroke(); faCtx.setLineDash([]);
+    faCtx.fillStyle = '#94a3b8'; faCtx.font = CANVAS_MONO_FONT;
+    faCtx.fillText('0%', padL, H - 8);
+    faCtx.textAlign = 'right';
+    faCtx.fillText('100%', W - padR, H - 8);
+    faCtx.textAlign = 'start';
+    faCtx.fillText('阻力', 6, padT + 9);
     document.getElementById('fa-pull-lbl').textContent = `模拟拉动 ${pull}%`;
   }
   ['fa-start','fa-damping','fa-start-force','fa-strength','fa-freq','fa-stroke','fa-resistance','fa-scale','fa-block','fa-pos','fa-zero','fa-pull'].forEach(id => {
@@ -2341,16 +2655,75 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     if (res.ok) { setDirty(true); toast(`已删除 ${bind_key.toUpperCase()} 宏`); } else toast(res.error);
   });
 
-  // RGB / Rumble / Sleep
-  function getLedColors() { return [document.getElementById('led-color-1').value, document.getElementById('led-color-2').value, ...st.extraColors]; }
+  // RGB / Rumble / Sleep (matches lfd-station-device/src/led.rs preset color rules)
+  function getLedColors(preset = document.getElementById('led-preset').value) {
+    if (['off','default','rainbow'].includes(preset)) return [];
+    const c1 = document.getElementById('led-color-1').value;
+    if (['on','breath'].includes(preset)) return [c1];
+    const c2 = document.getElementById('led-color-2').value;
+    return [c1, c2, ...st.extraColors];
+  }
+  function renderExtraSwatches() {
+    const box = document.getElementById('led-extra-swatches');
+    box.innerHTML = '';
+    st.extraColors.forEach((col, idx) => {
+      const wrap = document.createElement('span');
+      wrap.className = 'swatch-item';
+      const inp = document.createElement('input');
+      inp.type = 'color'; inp.value = col; inp.setAttribute('aria-label', `颜色 ${idx + 3}`);
+      inp.addEventListener('input', () => { st.extraColors[idx] = inp.value; syncRgbVisual(); });
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'swatch-del'; del.title = '删除此颜色'; del.setAttribute('aria-label', '删除颜色');
+      del.textContent = '×';
+      del.addEventListener('click', () => {
+        st.extraColors.splice(idx, 1);
+        renderExtraSwatches();
+        syncRgbVisual();
+      });
+      wrap.appendChild(inp); wrap.appendChild(del);
+      box.appendChild(wrap);
+    });
+    document.getElementById('led-add-btn').disabled = st.extraColors.length >= 3;
+  }
+  const LED_PRESET_HINTS = {
+    off: '关闭灯效无需颜色，点击「应用灯效」直接熄灭灯带。',
+    default: '出厂模式使用固件内置灯效，无需选色。',
+    rainbow: '彩虹模式内置 5 色渐变循环，无需手动选色。',
+  };
+  function syncLedPresetUi() {
+    const preset = document.getElementById('led-preset').value;
+    const isZero = ['off','default','rainbow'].includes(preset);
+    const isSingle = ['on','breath'].includes(preset);
+    const isGrad = preset === 'gradient';
+    const colorsField = document.getElementById('led-colors-field');
+    const hintEl = document.getElementById('led-preset-hint');
+    colorsField.style.display = isZero ? 'none' : '';
+    document.getElementById('led-colors-label').textContent = isSingle ? '颜色（单色）' : '颜色（2–5 色）';
+    document.getElementById('led-color-2').style.display = isGrad ? '' : 'none';
+    document.getElementById('led-extra-swatches').style.display = isGrad ? 'inline-flex' : 'none';
+    document.getElementById('led-add-btn').style.display = isGrad ? '' : 'none';
+    document.getElementById('led-add-btn').disabled = st.extraColors.length >= 3;
+    document.getElementById('led-speed-field').style.display = (preset === 'off' || preset === 'on') ? 'none' : '';
+    document.getElementById('led-bright-field').style.display = preset === 'off' ? 'none' : '';
+    if (isZero) {
+      hintEl.textContent = LED_PRESET_HINTS[preset];
+      hintEl.style.display = 'block';
+    } else {
+      hintEl.style.display = 'none';
+    }
+  }
   function syncRgbVisual() {
-    const preset = document.getElementById('led-preset').value, cols = getLedColors();
+    syncLedPresetUi();
+    const preset = document.getElementById('led-preset').value, cols = getLedColors(preset);
     const bright = +document.getElementById('led-brightness').value, speed = +document.getElementById('led-speed').value;
     document.getElementById('led-bright-val').textContent = bright;
     document.getElementById('led-speed-val').textContent = speed;
+    const p1 = preset === 'rainbow' ? '#ff0000' : (preset === 'default' ? '#38bdf8' : (cols[0] || document.getElementById('led-color-1').value));
+    const p2 = preset === 'rainbow' ? '#ffff00' : (preset === 'default' ? '#0ea5e9' : (cols[1] || p1));
+    const p3 = preset === 'rainbow' ? '#00ff00' : (cols[2] || '#10e898');
     const root = document.documentElement.style;
-    root.setProperty('--rgb-1', cols[0]); root.setProperty('--rgb-2', cols[1] || cols[0]); root.setProperty('--rgb-3', cols[2] || '#10e898');
-    root.setProperty('--rgb-active', preset === 'off' ? '#64748b' : cols[0]);
+    root.setProperty('--rgb-1', p1); root.setProperty('--rgb-2', p2); root.setProperty('--rgb-3', p3);
+    root.setProperty('--rgb-active', preset === 'off' ? '#64748b' : p1);
     root.setProperty('--rgb-bright', preset === 'off' ? '0.05' : (bright / 100).toFixed(2));
     root.setProperty('--rgb-speed', Math.max(0.9, 5.2 - (speed / 100) * 4.0).toFixed(2) + 's');
     ['pipe-l','pipe-r'].forEach(id => {
@@ -2363,9 +2736,9 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     updateAllPreviews();
   }
   function updateAllPreviews() {
-    const preset = document.getElementById('led-preset').value, cols = getLedColors();
+    const preset = document.getElementById('led-preset').value, cols = getLedColors(preset);
     const speed = +document.getElementById('led-speed').value, bright = +document.getElementById('led-brightness').value;
-    document.getElementById('common-wire-preview').textContent = `// Rust\nRequest::Led { preset: "${preset}", colors: ${JSON.stringify(cols)}, speed: Some(${speed}), brightness: Some(${bright}), slot: Some(${st.activeSlot}) }\n// Wire\n05 E7 0${st.activeSlot} 32 ... -> 50x (05 33 <10B> A0 <idx>)\n// CLI\nlfd-stationctl led ${preset} ${cols.join(' ')} --speed ${speed} --brightness ${bright} --slot ${st.activeSlot}`;
+    document.getElementById('common-wire-preview').textContent = `// Rust\nRequest::Led { preset: "${preset}", colors: ${JSON.stringify(cols)}, speed: Some(${speed}), brightness: Some(${bright}), slot: Some(${st.activeSlot}) }\n// Wire\n05 E7 0${st.activeSlot} 32 ... -> 50x (05 33 <10B> A0 <idx>)\n// CLI\nlfd-stationctl led ${preset}${cols.length ? ' ' + cols.join(' ') : ''} --speed ${speed} --brightness ${bright} --slot ${st.activeSlot}`;
     document.getElementById('keymap-wire-preview').textContent = `// Rust\nRequest::KeymapSet { slot: ${st.activeSlot}, key: "${st.selectedKey.toLowerCase()}", target: "${st.kmMode === 'macro' ? 'macro' : (st.kmMode === 'special' ? 'kbm' : document.getElementById('km-target').value)}", .. }\n// CLI\nlfd-stationctl keymap set ${st.selectedKey} ${st.kmMode === 'special' ? 'kbm' : document.getElementById('km-target').value} --slot ${st.activeSlot} --yes`;
     document.getElementById('fa-wire-preview').textContent = `// Rust\nRequest::ForceAdaptSet { slot: ${st.activeSlot}, side: "${st.faSide}", mode: "${st.faMode}", .. }\n// CLI\nlfd-stationctl forceadapt set ${st.faSide} ${st.faMode} --slot ${st.activeSlot} --yes`;
     document.getElementById('macro-wire-preview').textContent = `// Rust\nRequest::MacroWrite { slot: ${st.activeSlot}, bind_key: "${document.getElementById('mc-bind').value.toLowerCase()}", enable: "${document.getElementById('mc-enable').value}", actions: ${st.macros.length} }\n// CLI\nlfd-stationctl macro write ./macro-${document.getElementById('mc-bind').value.toLowerCase()}.json --slot ${st.activeSlot} --yes`;
@@ -2373,30 +2746,38 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     document.getElementById('gyro-wire-preview').textContent = `// Rust\nRequest::MotionSet { slot: ${st.activeSlot}, map_type: "${document.getElementById('mo-map-type').value}", enable_type: "${document.getElementById('mo-enable-type').value}", use_mode: "${document.getElementById('mo-use-mode').value}", .. }\n// Wire\n05 EA 4F A0 0${st.activeSlot} (offset 137..144)`;
     document.getElementById('tester-wire-preview').textContent = `// Rust\nRequest::LiveInput -> LiveInputPayload (0x04 32B) | Request::ModuleVersions -> 05 F5 01\n// HTTP\nGET /api/input (60 Hz adaptive tap) | GET /api/modules`;
   }
+  async function applyLed(statusElId = 'led-result', toastLabel = '') {
+    const preset = document.getElementById('led-preset').value, cols = getLedColors(preset);
+    const speed = +document.getElementById('led-speed').value, brightness = +document.getElementById('led-brightness').value;
+    const res = await apiJson('/api/led', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ preset, colors: cols, speed, brightness, slot: st.activeSlot }) }, {
+      rust: `Request::Led { preset: "${preset}", slot: Some(${st.activeSlot}), .. }`, hex: `05 E7 0${st.activeSlot} 32 -> 50x 05 33`, cli: `lfd-stationctl led ${preset}${cols.length ? ' ' + cols.join(' ') : ''} --speed ${speed} --brightness ${brightness} --slot ${st.activeSlot}`
+    });
+    const statusEl = document.getElementById(statusElId);
+    if (statusEl) statusEl.textContent = res.ok ? (toastLabel ? `已应用：${toastLabel}` : res.data.message) : res.error;
+    toast(res.ok ? (toastLabel ? `已切换灯效：${toastLabel}` : '灯效已下发') : res.error);
+    return res;
+  }
   document.getElementById('led-add-btn').addEventListener('click', () => {
     if (st.extraColors.length >= 3) return;
-    const inp = document.createElement('input'); inp.type = 'color'; inp.value = ['#10e898','#e5a93b','#e55c72'][st.extraColors.length];
-    const idx = st.extraColors.length; st.extraColors.push(inp.value);
-    inp.addEventListener('input', () => { st.extraColors[idx] = inp.value; syncRgbVisual(); });
-    document.getElementById('led-swatches').appendChild(inp); syncRgbVisual();
+    st.extraColors.push(['#10e898','#e5a93b','#e55c72'][st.extraColors.length]);
+    renderExtraSwatches();
+    syncRgbVisual();
   });
   ['led-preset','led-color-1','led-color-2','led-speed','led-brightness'].forEach(id => {
     document.getElementById(id).addEventListener('input', syncRgbVisual);
     document.getElementById(id).addEventListener('change', syncRgbVisual);
   });
-  document.getElementById('led-apply').addEventListener('click', async () => {
-    const preset = document.getElementById('led-preset').value, cols = getLedColors();
-    const speed = +document.getElementById('led-speed').value, brightness = +document.getElementById('led-brightness').value;
-    const res = await apiJson('/api/led', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ preset, colors: cols, speed, brightness, slot: st.activeSlot }) }, {
-      rust: `Request::Led { preset: "${preset}", slot: Some(${st.activeSlot}), .. }`, hex: `05 E7 0${st.activeSlot} 32 -> 50x 05 33`, cli: `lfd-stationctl led ${preset} ${cols.join(' ')} --speed ${speed} --brightness ${brightness} --slot ${st.activeSlot}`
-    });
-    document.getElementById('led-result').textContent = res.ok ? res.data.message : res.error;
-    toast(res.ok ? '灯效已下发' : res.error);
-  });
+  document.getElementById('led-apply').addEventListener('click', () => applyLed('led-result'));
   document.querySelectorAll('.ed-chip').forEach(c => c.addEventListener('click', () => {
     document.querySelectorAll('.ed-chip').forEach(x => x.classList.remove('active')); c.classList.add('active');
-    document.getElementById('led-color-1').value = c.dataset.edC1; document.getElementById('led-color-2').value = c.dataset.edC2;
+    const preset = c.dataset.edPreset || 'gradient';
+    document.getElementById('led-preset').value = preset;
+    if (c.dataset.edC1) document.getElementById('led-color-1').value = c.dataset.edC1;
+    if (c.dataset.edC2) document.getElementById('led-color-2').value = c.dataset.edC2;
+    st.extraColors = [];
+    renderExtraSwatches();
     syncRgbVisual();
+    applyLed('hero-led-status', c.textContent.trim());
   }));
   document.getElementById('rumble-left').addEventListener('input', e => document.getElementById('rl-val').textContent = e.target.value);
   document.getElementById('rumble-right').addEventListener('input', e => document.getElementById('rr-val').textContent = e.target.value);
@@ -2500,29 +2881,35 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   }
   function drawStickCurve(side) {
     const cv = stickCanvases[side].curve, ctx = stickCanvases[side].curveCtx;
-    const W = cv.width, H = cv.height, pad = 26, iw = W - pad * 2, ih = H - pad * 2;
+    const { W, H, hidden } = fitCanvas(cv, ctx, 420, 168);
+    if (hidden) return;
+    const padL = STICK_PAD.l, padR = STICK_PAD.r, padT = STICK_PAD.t, padB = STICK_PAD.b;
+    const iw = W - padL - padR, ih = H - padT - padB;
     const c = stickCoords(side);
-    const toX = v => pad + (v / 127) * iw;
-    const toY = v => H - pad - (v / 127) * ih;
+    const toX = v => padL + (v / 127) * iw;
+    const toY = v => H - padB - (v / 127) * ih;
     ctx.clearRect(0, 0, W, H); ctx.fillStyle = '#05080d'; ctx.fillRect(0, 0, W, H);
     // Shaded dead_zone & edge bands
     ctx.fillStyle = 'rgba(229,169,59,0.1)';
-    ctx.fillRect(pad, pad, (c.dz / 127) * iw, ih);
+    ctx.fillRect(padL, padT, (c.dz / 127) * iw, ih);
     ctx.fillStyle = 'rgba(90,182,232,0.1)';
-    ctx.fillRect(toX(c.edge), pad, ((127 - c.edge) / 127) * iw, ih);
-    // Grid
+    ctx.fillRect(toX(c.edge), padT, ((127 - c.edge) / 127) * iw, ih);
+    // Grid (half-pixel snapped)
     ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
-      ctx.beginPath(); ctx.moveTo(pad + (iw * i)/4, pad); ctx.lineTo(pad + (iw * i)/4, H - pad); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(pad, pad + (ih * i)/4); ctx.lineTo(W - pad, pad + (ih * i)/4); ctx.stroke();
+      const gx = Math.floor(padL + (iw * i) / 4) + 0.5;
+      const gy = Math.floor(padT + (ih * i) / 4) + 0.5;
+      ctx.beginPath(); ctx.moveTo(gx, padT); ctx.lineTo(gx, H - padB); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
     }
     // Linear reference
-    ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.setLineDash([4, 4]);
     ctx.beginPath(); ctx.moveTo(toX(0), toY(0)); ctx.lineTo(toX(127), toY(127)); ctx.stroke();
     ctx.setLineDash([]);
     // Piecewise + cubic curve
     const col = st.theme === 'geek' ? '#10e898' : '#e2e8f0';
-    ctx.strokeStyle = col; ctx.lineWidth = 2.4;
+    ctx.strokeStyle = col; ctx.lineWidth = 2.2;
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(toX(0), toY(0));
     ctx.lineTo(toX(c.dz), toY(0));
@@ -2531,10 +2918,13 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     ctx.stroke();
     // Draggable P1 & P2 handles
     [[c.p1x, c.p1y, 'P1'], [c.p2x, c.p2y, 'P2']].forEach(([px, py, lbl]) => {
-      ctx.fillStyle = '#0a0e15'; ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(toX(px), toY(py), 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 11px monospace';
-      ctx.fillText(lbl, toX(px) + 9, toY(py) - 6);
+      const cx = toX(px), cy = toY(py);
+      ctx.fillStyle = '#0a0e15'; ctx.strokeStyle = st.theme === 'geek' ? '#10e898' : '#38bdf8'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 11.5px "JetBrains Mono", ui-monospace, monospace';
+      const lx = cx > W - 44 ? cx - 24 : cx + 9;
+      const ly = cy < 18 ? cy + 14 : cy - 6;
+      ctx.fillText(lbl, lx, ly);
     });
     // Live deflection dot from /api/input
     const inp = st.lastInput && st.lastInput.input;
@@ -2545,13 +2935,18 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
       ctx.beginPath(); ctx.arc(toX(mag), toY(mag), 5, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.2; ctx.stroke();
     }
-    ctx.fillStyle = '#8493ab'; ctx.font = '10.5px monospace';
-    ctx.fillText('0', pad - 4, H - 8); ctx.fillText('127', W - pad - 18, H - 8);
+    ctx.fillStyle = '#94a3b8'; ctx.font = CANVAS_MONO_FONT;
+    ctx.fillText('0', padL - 3, H - 7);
+    ctx.textAlign = 'right';
+    ctx.fillText('127', W - padR, H - 7);
+    ctx.textAlign = 'start';
   }
   function drawStickRadar(side) {
     const cv = stickCanvases[side].radar, ctx = stickCanvases[side].radarCtx;
     const sd = st.sticks[side];
-    const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2, R = W / 2 - 16;
+    const { W, H, hidden } = fitCanvas(cv, ctx, 164, 164);
+    if (hidden) return;
+    const cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 12;
     const dz = +stickEl(side, 'dz').value;
     ctx.clearRect(0, 0, W, H); ctx.fillStyle = '#05080d'; ctx.fillRect(0, 0, W, H);
     // Dashed crosshair
@@ -2704,19 +3099,20 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     let dragHandle = null;
     const ptrToVal = (e) => {
       const r = cv.getBoundingClientRect();
-      const x = (e.clientX - r.left) * (cv.width / r.width);
-      const y = (e.clientY - r.top) * (cv.height / r.height);
-      const pad = 26, iw = cv.width - pad * 2, ih = cv.height - pad * 2;
+      const W = Math.max(1, r.width), H = Math.max(1, r.height);
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      const iw = W - STICK_PAD.l - STICK_PAD.r, ih = H - STICK_PAD.t - STICK_PAD.b;
       return {
-        x, y,
-        vx: Math.max(0, Math.min(127, Math.round(((x - pad) / iw) * 127))),
-        vy: Math.max(0, Math.min(127, Math.round(((cv.height - pad - y) / ih) * 127))),
+        x, y, W, H,
+        vx: Math.max(0, Math.min(127, Math.round(((x - STICK_PAD.l) / iw) * 127))),
+        vy: Math.max(0, Math.min(127, Math.round(((H - STICK_PAD.b - y) / ih) * 127))),
       };
     };
     cv.addEventListener('pointerdown', (e) => {
-      const pt = ptrToVal(e), c = stickCoords(side), pad = 26, iw = cv.width - pad * 2, ih = cv.height - pad * 2;
-      const d1 = Math.hypot(pt.x - (pad + (c.p1x / 127) * iw), pt.y - (cv.height - pad - (c.p1y / 127) * ih));
-      const d2 = Math.hypot(pt.x - (pad + (c.p2x / 127) * iw), pt.y - (cv.height - pad - (c.p2y / 127) * ih));
+      const pt = ptrToVal(e), c = stickCoords(side);
+      const iw = pt.W - STICK_PAD.l - STICK_PAD.r, ih = pt.H - STICK_PAD.t - STICK_PAD.b;
+      const d1 = Math.hypot(pt.x - (STICK_PAD.l + (c.p1x / 127) * iw), pt.y - (pt.H - STICK_PAD.b - (c.p1y / 127) * ih));
+      const d2 = Math.hypot(pt.x - (STICK_PAD.l + (c.p2x / 127) * iw), pt.y - (pt.H - STICK_PAD.b - (c.p2y / 127) * ih));
       if (d1 < 22 || d2 < 22) { dragHandle = d1 <= d2 ? 'p1' : 'p2'; cv.setPointerCapture(e.pointerId); }
     });
     cv.addEventListener('pointermove', (e) => {
@@ -2867,13 +3263,15 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
 
   const gyroCanvas = document.getElementById('gyro-canvas'), gyroCtx = gyroCanvas.getContext('2d');
   function drawGyro() {
-    const W = gyroCanvas.width, H = gyroCanvas.height;
+    const { W, H, hidden } = fitCanvas(gyroCanvas, gyroCtx, 440, 240);
+    if (hidden) return;
     const inp = st.lastInput && st.lastInput.input;
     const accel = inp ? inp.accel : [-6, -98, 805];
     const gyro = inp ? inp.gyro : [0, 0, 0];
     gyroCtx.clearRect(0, 0, W, H); gyroCtx.fillStyle = '#05080d'; gyroCtx.fillRect(0, 0, W, H);
     // Artificial horizon on left half
-    const cx = 110, cy = H / 2, r = 82;
+    const r = Math.min(82, H * 0.36, W * 0.21);
+    const cx = Math.max(r + 22, W * 0.24), cy = H / 2;
     const roll = Math.atan2(accel[0], accel[2] || 1);
     const pitch = Math.atan2(accel[1], Math.hypot(accel[0], accel[2]) || 1);
     gyroCtx.save();
@@ -2888,14 +3286,17 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     gyroCtx.strokeStyle = 'rgba(255,255,255,0.22)'; gyroCtx.lineWidth = 1.5;
     gyroCtx.beginPath(); gyroCtx.arc(cx, cy, r, 0, Math.PI * 2); gyroCtx.stroke();
     // 3 horizontal gyro rate bars on right half
-    const bx = 225, bw = W - bx - 20;
+    const bx = Math.round(cx + r + 32), bw = Math.max(80, W - bx - 18);
+    const barGap = Math.max(48, (H - 36) / 3);
+    const barStart = Math.round((H - barGap * 2 - 14) / 2) + 4;
     ['Pitch', 'Yaw', 'Roll'].forEach((lbl, idx) => {
-      const y = 44 + idx * 62;
+      const y = Math.round(barStart + idx * barGap);
       const val = Math.max(-1, Math.min(1, (gyro[idx] || 0) / 4096));
-      gyroCtx.fillStyle = '#8493ab'; gyroCtx.font = 'bold 11px monospace';
+      gyroCtx.fillStyle = '#94a3b8'; gyroCtx.font = 'bold 11.5px "JetBrains Mono", ui-monospace, monospace';
       gyroCtx.fillText(`${lbl}: ${gyro[idx] || 0}`, bx, y - 8);
       gyroCtx.fillStyle = '#0c121b'; gyroCtx.fillRect(bx, y, bw, 14);
-      gyroCtx.strokeStyle = 'rgba(255,255,255,0.12)'; gyroCtx.strokeRect(bx, y, bw, 14);
+      gyroCtx.strokeStyle = 'rgba(255,255,255,0.12)'; gyroCtx.lineWidth = 1;
+      gyroCtx.strokeRect(Math.floor(bx) + 0.5, Math.floor(y) + 0.5, bw, 14);
       const mid = bx + bw / 2;
       gyroCtx.fillStyle = st.theme === 'geek' ? '#10e898' : '#38bdf8';
       gyroCtx.fillRect(val >= 0 ? mid : mid + val * (bw / 2), y + 2, Math.abs(val) * (bw / 2), 10);
@@ -2935,20 +3336,22 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   }
   const hzCanvas = document.getElementById('tester-hz-canvas'), hzCtx = hzCanvas.getContext('2d');
   function drawTesterHz() {
-    const W = hzCanvas.width, H = hzCanvas.height;
+    const { W, H, hidden } = fitCanvas(hzCanvas, hzCtx, 420, 110);
+    if (hidden) return;
     hzCtx.clearRect(0, 0, W, H); hzCtx.fillStyle = '#05080d'; hzCtx.fillRect(0, 0, W, H);
-    const padL = 36, padR = 8, padT = 18, padB = 10, iw = W - padL - padR, ih = H - padT - padB;
+    const padL = 38, padR = 10, padT = 18, padB = 10, iw = W - padL - padR, ih = H - padT - padB;
     const max = Math.max(600, ...st.hzHist, 550);
     hzCtx.strokeStyle = 'rgba(255,255,255,0.08)'; hzCtx.lineWidth = 1;
-    hzCtx.fillStyle = '#8493ab'; hzCtx.font = '10px monospace';
+    hzCtx.fillStyle = '#94a3b8'; hzCtx.font = '11px "JetBrains Mono", ui-monospace, monospace';
     [0, 0.5, 1].forEach(frac => {
-      const y = padT + ih * (1 - frac);
+      const y = Math.floor(padT + ih * (1 - frac)) + 0.5;
       hzCtx.beginPath(); hzCtx.moveTo(padL, y); hzCtx.lineTo(W - padR, y); hzCtx.stroke();
       hzCtx.fillText(Math.round(max * frac), 4, y + 3);
     });
     hzCtx.fillText('Relay Hz (live)', padL, 12);
     if (st.hzHist.length < 2) return;
     hzCtx.strokeStyle = st.theme === 'geek' ? '#10e898' : '#38bdf8'; hzCtx.lineWidth = 2;
+    hzCtx.lineJoin = 'round'; hzCtx.lineCap = 'round';
     hzCtx.beginPath();
     st.hzHist.forEach((v, i) => {
       const x = padL + (i / (st.hzHist.length - 1)) * iw;
@@ -3161,8 +3564,12 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   }
   document.getElementById('stage-lcd-toggle').addEventListener('click', (e) => {
     st.stageLcdPlaying = !st.stageLcdPlaying;
-    e.currentTarget.textContent = st.stageLcdPlaying ? '⏸ 暂停小屏预览' : '▶ 慢速预览小屏';
+    e.currentTarget.textContent = st.stageLcdPlaying ? '暂停小屏预览' : '慢速预览小屏';
     drawPreset(mirLcd, st.lcdPreset, st.lastLcdTimeSec, 160, 80);
+  });
+  document.getElementById('lcd-file').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    document.getElementById('lcd-file-name').textContent = f ? f.name : '未选择文件（支持 160×80 PNG / GIF）';
   });
   async function uploadBytes(blob, label) {
     const res = await apiJson('/api/lcd', { method: 'POST', headers: {'content-type':'application/octet-stream'}, body: blob }, { rust: 'Request::LcdUpload { path }', hex: '05 ED -> A5 D0..D3 -> A5 17', cli: 'POST /api/lcd' });
@@ -3247,30 +3654,36 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     else if (e.key === 'ArrowDown') { st.histIdx = Math.max(-1, st.histIdx - 1); e.target.value = st.histIdx < 0 ? '' : st.cmdHist[st.histIdx]; }
   });
 
-  // Minimalist Optical Conduit Canvas
-  const condCanvas = document.getElementById('conduit-canvas'), condCtx = condCanvas.getContext('2d');
-  let pulsePhase = 0;
-  function drawConduit() {
-    const W = condCanvas.width, online = document.documentElement.dataset.state === 'online';
-    const acc = getLedColors()[0] || '#38bdf8';
-    condCtx.clearRect(0, 0, W, 48);
-    const nodes = [{ x: 46, t: 'Apex 4' }, { x: W/2, t: 'lfd-stationd' }, { x: W - 46, t: 'DSE /uhid' }];
-    condCtx.strokeStyle = online ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.1)';
-    condCtx.lineWidth = 1.5;
-    condCtx.beginPath(); condCtx.moveTo(nodes[0].x, 19); condCtx.lineTo(nodes[2].x, 19); condCtx.stroke();
-    if (online && st.motion) {
-      const px = nodes[0].x + (pulsePhase % 1) * (nodes[2].x - nodes[0].x);
-      const grad = condCtx.createLinearGradient(px - 28, 0, px + 8, 0);
-      grad.addColorStop(0, 'transparent'); grad.addColorStop(0.7, acc); grad.addColorStop(1, '#ffffff');
-      condCtx.strokeStyle = grad; condCtx.lineWidth = 2;
-      condCtx.beginPath(); condCtx.moveTo(Math.max(nodes[0].x, px - 28), 19); condCtx.lineTo(px, 19); condCtx.stroke();
-    }
-    nodes.forEach(n => {
-      condCtx.fillStyle = '#0a0e15'; condCtx.strokeStyle = online ? 'rgba(255,255,255,0.68)' : '#475569';
-      condCtx.lineWidth = 1.4; condCtx.beginPath(); condCtx.arc(n.x, 19, 4.5, 0, Math.PI * 2); condCtx.fill(); condCtx.stroke();
-      condCtx.fillStyle = '#aebad0'; condCtx.font = '600 10.5px monospace'; condCtx.textAlign = 'center'; condCtx.fillText(n.t, n.x, 40);
+  let resizeTimer = null;
+  function redrawVisibleCanvases() {
+    if (st.activeTab === 'overview') drawRtt();
+    else if (st.activeTab === 'triggers') drawFaCurve();
+    else if (st.activeTab === 'joystick') drawAllStickCanvases();
+    else if (st.activeTab === 'gyro') drawGyro();
+    else if (st.activeTab === 'tester') drawTesterHz();
+  }
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(redrawVisibleCanvases, 80);
+  });
+  if ('ResizeObserver' in window) {
+    const canvasDrawMap = new Map([
+      [faCanvas, () => drawFaCurve()],
+      [stickCanvases.L.curve, () => drawStickCurve('L')],
+      [stickCanvases.R.curve, () => drawStickCurve('R')],
+      [stickCanvases.L.radar, () => drawStickRadar('L')],
+      [stickCanvases.R.radar, () => drawStickRadar('R')],
+      [gyroCanvas, () => drawGyro()],
+      [hzCanvas, () => drawTesterHz()],
+      [rttCanvas, () => drawRtt()],
+    ]);
+    const ro = new ResizeObserver((entries) => {
+      entries.forEach((entry) => {
+        const fn = canvasDrawMap.get(entry.target);
+        if (fn && entry.contentRect.width >= 2 && entry.contentRect.height >= 2) fn();
+      });
     });
-    condCtx.textAlign = 'start';
+    canvasDrawMap.forEach((_, cv) => { if (cv) ro.observe(cv); });
   }
 
   const bigLcd = document.getElementById('lcd-big').getContext('2d');
@@ -3279,12 +3692,10 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
     if (st.motion) {
       const tSec = (now - lcdStartMs) / 1000;
       st.lastLcdTimeSec = tSec;
-      pulsePhase += 0.009;
-      if (st.activeTab === 'overview') drawConduit();
       if (st.activeTab === 'lcd') {
         drawPreset(bigLcd, st.lcdPreset, tSec, 320, 160);
         document.querySelectorAll('#lcd-presets canvas').forEach(cv => drawPreset(cv.getContext('2d'), +cv.dataset.pi, tSec, 160, 80));
-      } else if (st.stageLcdPlaying && ['common','buttons','triggers','macros'].includes(st.activeTab)) {
+      } else if (st.stageLcdPlaying && ['common','buttons'].includes(st.activeTab)) {
         drawPreset(mirLcd, st.lcdPreset, tSec, 160, 80);
       }
     }
@@ -3298,7 +3709,6 @@ html[data-theme="geek"] .fb-link:hover { border-color: var(--accent); background
   updateFaVisibility();
   syncGyroWarn();
   renderRawHexGrid();
-  drawConduit();
   drawFaCurve();
   drawAllStickCanvases();
   drawGyro();
