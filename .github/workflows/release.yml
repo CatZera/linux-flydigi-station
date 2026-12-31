@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-x86_64:
+    name: Build, Verify & Publish x86_64 Linux Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build and strip release binaries
+        run: |
+          cargo build --release --locked --bins
+          strip \
+            target/release/lfd-stationd \
+            target/release/lfd-stationctl \
+            target/release/lfd-station-web
+
+      - name: Verify binaries and dynamic dependencies
+        run: |
+          for BIN in lfd-stationd lfd-stationctl lfd-station-web; do
+            PATH_BIN="target/release/${BIN}"
+            test -x "${PATH_BIN}"
+            "${PATH_BIN}" --help >/dev/null
+            echo "=== readelf -d ${PATH_BIN} ==="
+            DYN_DEPS="$(readelf -d "${PATH_BIN}")"
+            echo "${DYN_DEPS}"
+            if echo "${DYN_DEPS}" | grep -Eqi 'libgtk|libgdk|libwebkit|javascriptcoregtk|libayatana|libEGL|libwayland|libGLESv2|libGL\.|libX11'; then
+              echo "::error::Unexpected desktop GUI DT_NEEDED dependency detected in ${PATH_BIN}"
+              exit 1
+            fi
+          done
+
+      - name: Package release archive & SHA256SUMS
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ARCHIVE="linux-flydigi-station-${TAG}-x86_64-linux.tar.gz"
+          STAGE_DIR="$(mktemp -d)"
+
+          install -Dm755 target/release/lfd-stationd "${STAGE_DIR}/bin/lfd-stationd"
+          install -Dm755 target/release/lfd-stationctl "${STAGE_DIR}/bin/lfd-stationctl"
+          install -Dm755 target/release/lfd-station-web "${STAGE_DIR}/bin/lfd-station-web"
+          install -Dm644 lfd-station-web/assets/favicon.svg \
+            "${STAGE_DIR}/share/icons/hicolor/scalable/apps/lfd-station.svg"
+          install -Dm644 lfd-station-web/assets/icon-192.png \
+            "${STAGE_DIR}/share/icons/hicolor/192x192/apps/lfd-station.png"
+          install -Dm644 LICENSE \
+            "${STAGE_DIR}/share/licenses/linux-flydigi-station/LICENSE"
+          install -Dm644 lfd-station-device/assets/72-lfd-stationd.rules \
+            "${STAGE_DIR}/share/lfd-stationd/72-lfd-stationd.rules"
+
+          mkdir -p dist
+          tar -C "${STAGE_DIR}" --owner=0 --group=0 --numeric-owner \
+            -czf "dist/${ARCHIVE}" bin share
+          rm -rf "${STAGE_DIR}"
+
+          tar -tzf "dist/${ARCHIVE}"
+
+          (
+            cd dist
+            sha256sum "${ARCHIVE}" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          cat dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ARCHIVE="linux-flydigi-station-${TAG}-x86_64-linux.tar.gz"
+          PRERELEASE_ARGS=()
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE_ARGS+=(--prerelease)
+          fi
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "dist/${ARCHIVE}" \
+              "dist/SHA256SUMS" \
+              --clobber \
+              --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${TAG}" \
+              "dist/${ARCHIVE}" \
+              "dist/SHA256SUMS" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "linux-flydigi-station ${TAG}" \
+              --generate-notes \
+              --verify-tag \
+              "${PRERELEASE_ARGS[@]}"
+          fi

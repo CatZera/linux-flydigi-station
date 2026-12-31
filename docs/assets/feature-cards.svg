@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 144" width="1200" height="144" role="img" aria-label="Linux Flydigi Station Key Technical Highlights">
+  <defs>
+    <linearGradient id="card-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#101724"/>
+      <stop offset="100%" stop-color="#080c14"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Card 1: 500 Hz DualSense Edge Relay -->
+  <g transform="translate(0, 4)">
+    <rect width="286" height="136" rx="14" fill="url(#card-bg)" stroke="#1e2b3e" stroke-width="1.2"/>
+    <rect x="20" y="0" width="80" height="3" rx="1.5" fill="#38bdf8"/>
+    <text x="24" y="48" fill="#38bdf8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="800" letter-spacing="-0.5">500 Hz</text>
+    <text x="24" y="82" fill="#edf2f7" font-family="ui-sans-serif, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14.5" font-weight="600">虚拟 DualSense Edge 中继</text>
+    <text x="24" y="108" fill="#8fa3bd" font-family="ui-sans-serif, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12">6 轴陀螺仪 · 背键 · Steam 原生识别</text>
+  </g>
+
+  <!-- Card 2: Sub-ms Offline Web Console -->
+  <g transform="translate(304, 4)">
+    <rect width="286" height="136" rx="14" fill="url(#card-bg)" stroke="#1e2b3e" stroke-width="1.2"/>
+    <rect x="20" y="0" width="80" height="3" rx="1.5" fill="#22c58b"/>
+    <text x="24" y="48" fill="#22c58b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="800" letter-spacing="-0.5">&lt; 1 ms</text>
+    <text x="24" y="82" fill="#edf2f7" font-family="ui-sans-serif, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14.5" font-weight="600">离线双风格 Web 空间站</text>
+    <text x="24" y="108" fill="#8fa3bd" font-family="ui-sans-serif, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12">10 屏实装 · 暗钛 / 极客 · 零外链</text>
+  </g>
+
+  <!-- Card 3: ForceAdapt + Dual-Stick + 8 Slots -->
+  <g transform="translate(608, 4)">
+    <rect width="286" height="136" rx="14" fill="url(#card-bg)" stroke="#1e2b3e" stroke-width="1.2"/>
+    <rect x="20" y="0" width="80" height="3" rx="1.5" fill="#e5a93b"/>
+    <text x="24" y="48" fill="#e5a93b" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="800" letter-spacing="-0.5">6 Modes</text>
+    <text x="24" y="82" fill="#edf2f7" font-family="ui-sans-serif, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14.5" font-weight="600">力反馈扳机 · 宏 · 8 槽档</text>
+    <text x="24" y="108" fill="#8fa3bd" font-family="ui-sans-serif, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12">60 Hz 双摇杆圆度 · .fdgprofile 互导</text>
+  </g>
+
+  <!-- Card 4: 160x80 LCD Upload -->
+  <g transform="translate(912, 4)">
+    <rect width="288" height="136" rx="14" fill="url(#card-bg)" stroke="#1e2b3e" stroke-width="1.2"/>
+    <rect x="20" y="0" width="80" height="3" rx="1.5" fill="#a78bfa"/>
+    <text x="24" y="48" fill="#a78bfa" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="800" letter-spacing="-0.5">160×80</text>
+    <text x="24" y="82" fill="#edf2f7" font-family="ui-sans-serif, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14.5" font-weight="600">免 Root 小屏壁纸与动图</text>
+    <text x="24" y="108" fill="#8fa3bd" font-family="ui-sans-serif, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12">PNG / ≤35 帧 GIF · 自动切模恢复</text>
+  </g>
+</svg>

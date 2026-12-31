@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="Linux Flydigi Station — Pure-Rust Open-Source Driver &amp; Offline Web Console for Flydigi Apex 4">
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06090f"/>
+      <stop offset="55%" stop-color="#0b111c"/>
+      <stop offset="100%" stop-color="#080c14"/>
+    </linearGradient>
+
+    <radialGradient id="ice-glow" cx="78%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="48%" stop-color="#0284c7" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="mint-glow" cx="14%" cy="14%" r="36%">
+      <stop offset="0%" stop-color="#22c58b" stop-opacity="0.11"/>
+      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="border-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#334155" stop-opacity="0.75"/>
+      <stop offset="50%" stop-color="#1e293b" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.5"/>
+    </linearGradient>
+
+    <linearGradient id="title-ice" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#7dd3fc"/>
+    </linearGradient>
+
+    <linearGradient id="pad-shell" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1f293a"/>
+      <stop offset="50%" stop-color="#131926"/>
+      <stop offset="100%" stop-color="#0b0f18"/>
+    </linearGradient>
+
+    <linearGradient id="pad-plate" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2b374b"/>
+      <stop offset="55%" stop-color="#1b2434"/>
+      <stop offset="100%" stop-color="#121824"/>
+    </linearGradient>
+
+    <pattern id="tech-grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="#ffffff" stroke-opacity="0.032" stroke-width="1"/>
+    </pattern>
+
+    <clipPath id="card-clip">
+      <rect x="2" y="2" width="1196" height="356" rx="22"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#card-clip)">
+    <rect x="2" y="2" width="1196" height="356" fill="url(#bg-grad)"/>
+    <rect x="2" y="2" width="1196" height="356" fill="url(#tech-grid)"/>
+    <rect x="2" y="2" width="1196" height="356" fill="url(#mint-glow)"/>
+    <rect x="2" y="2" width="1196" height="356" fill="url(#ice-glow)"/>
+
+    <!-- Subtle top optical beam -->
+    <rect x="84" y="2" width="430" height="2" fill="url(#title-ice)" opacity="0.65"/>
+
+    <!-- Subtle radar rings behind controller -->
+    <circle cx="932" cy="190" r="146" fill="none" stroke="#38bdf8" stroke-opacity="0.11" stroke-width="1.2" stroke-dasharray="6 8"/>
+    <circle cx="932" cy="190" r="108" fill="none" stroke="#22c58b" stroke-opacity="0.09" stroke-width="1"/>
+
+    <!-- LEFT CONTENT COLUMN -->
+    <g transform="translate(54, 44)">
+      <rect x="0" y="0" width="362" height="30" rx="15" fill="#0d1724" stroke="#38bdf8" stroke-opacity="0.42" stroke-width="1"/>
+      <circle cx="18" cy="15" r="4.2" fill="#22c58b"/>
+      <text x="32" y="19.5" fill="#7dd3fc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.1">OPEN-SOURCE LINUX SUITE · FLYDIGI APEX 4</text>
+    </g>
+
+    <!-- Brand mark + Hero Title -->
+    <text x="54" y="148" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="56" font-weight="800" letter-spacing="-1.2">
+      <tspan fill="#f1f5f9">Flydigi</tspan><tspan dx="14" fill="url(#title-ice)">Station</tspan>
+    </text>
+
+    <!-- Chinese Tagline -->
+    <text x="56" y="196" fill="#e2e8f0" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="21" font-weight="600">
+      纯 Rust 开源飞智八爪鱼 4 驱动与离线空间站控制台
+    </text>
+
+    <!-- English Sub-tagline -->
+    <text x="56" y="230" fill="#94a3b8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400">
+      500 Hz Virtual DualSense Edge · 6-Axis Gyro · ForceAdapt · 160×80 LCD · Zero Electron
+    </text>
+
+    <!-- Bottom Tech Pill Strip -->
+    <g transform="translate(54, 266)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600">
+      <g transform="translate(0, 0)">
+        <rect width="112" height="34" rx="8" fill="#101725" stroke="#243147" stroke-width="1"/>
+        <circle cx="17" cy="17" r="4" fill="#fb923c"/>
+        <text x="29" y="21.5" fill="#e2e8f0">Pure Rust</text>
+      </g>
+      <g transform="translate(124, 0)">
+        <rect width="138" height="34" rx="8" fill="#101725" stroke="#243147" stroke-width="1"/>
+        <circle cx="17" cy="17" r="4" fill="#22c58b"/>
+        <text x="29" y="21.5" fill="#e2e8f0">500 Hz UHID</text>
+      </g>
+      <g transform="translate(274, 0)">
+        <rect width="160" height="34" rx="8" fill="#101725" stroke="#243147" stroke-width="1"/>
+        <circle cx="17" cy="17" r="4" fill="#38bdf8"/>
+        <text x="29" y="21.5" fill="#e2e8f0">10-Screen Web UI</text>
+      </g>
+      <g transform="translate(446, 0)">
+        <rect width="168" height="34" rx="8" fill="#101725" stroke="#243147" stroke-width="1"/>
+        <circle cx="17" cy="17" r="4" fill="#a78bfa"/>
+        <text x="29" y="21.5" fill="#e2e8f0">Real-HW Verified</text>
+      </g>
+    </g>
+
+    <!-- RIGHT VISUAL SHOWCASE: APEX 4 CNC CONTROLLER VECTOR -->
+    <g transform="translate(808, 32)">
+      <rect width="248" height="28" rx="14" fill="#0d1522" stroke="#1e3a52" stroke-width="1"/>
+      <circle cx="16" cy="14" r="3.8" fill="#22c58b"/>
+      <text x="28" y="18" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">DSE /uhid · 500 Hz · fw 6.8.3.6</text>
+    </g>
+
+    <g transform="translate(692, 66) scale(0.8)">
+      <!-- Chassis -->
+      <path d="M180,50 C145,50 122,72 106,116 L72,224 C62,256 84,278 112,272 C134,267 154,234 172,212 C188,194 210,190 300,190 C390,190 412,194 428,212 C446,234 466,267 488,272 C516,278 538,256 528,224 L494,116 C478,72 455,50 420,50 Z"
+            fill="url(#pad-shell)" stroke="rgba(148,163,184,0.34)" stroke-width="2"/>
+      <path d="M234,50 L366,50 L348,140 L334,190 L266,190 L252,140 Z"
+            fill="url(#pad-plate)" stroke="rgba(148,163,184,0.2)" stroke-width="1.4"/>
+
+      <!-- Apex Wing Emblem -->
+      <path d="M286,70 L294,74 L300,84 L306,74 L314,70 L300,90 Z" fill="#eef4fb"/>
+      <path d="M300,64 L303.6,70 L300,75.4 L296.4,70 Z" fill="#38bdf8"/>
+
+      <!-- 3-Layer Acrylic Light Pipes -->
+      <path d="M108,174 C100,194 96,214 98,236 C100,250 110,252 122,240" fill="none" stroke="#38bdf8" stroke-opacity="0.22" stroke-width="13" stroke-linecap="round"/>
+      <path d="M108,174 C100,194 96,214 98,236 C100,250 110,252 122,240" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+      <path d="M108,174 C100,194 96,214 98,236 C100,250 110,252 122,240" fill="none" stroke="#e0f2fe" stroke-width="1.6" stroke-linecap="round"/>
+
+      <path d="M492,174 C500,194 504,214 502,236 C500,250 490,252 478,240" fill="none" stroke="#38bdf8" stroke-opacity="0.22" stroke-width="13" stroke-linecap="round"/>
+      <path d="M492,174 C500,194 504,214 502,236 C500,250 490,252 478,240" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+      <path d="M492,174 C500,194 504,214 502,236 C500,250 490,252 478,240" fill="none" stroke="#e0f2fe" stroke-width="1.6" stroke-linecap="round"/>
+
+      <!-- ForceAdapt Shoulders -->
+      <rect x="148" y="14" width="66" height="22" rx="7" fill="#131c2b" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.4"/>
+      <text x="181" y="29" text-anchor="middle" fill="#bae6fd" font-size="11" font-family="monospace" font-weight="700">LT</text>
+      <rect x="142" y="39" width="76" height="17" rx="5" fill="#141a25" stroke="rgba(255,255,255,0.22)"/>
+      <text x="180" y="51" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-family="monospace" font-weight="700">LB</text>
+      <rect x="386" y="14" width="66" height="22" rx="7" fill="#131c2b" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.4"/>
+      <text x="419" y="29" text-anchor="middle" fill="#bae6fd" font-size="11" font-family="monospace" font-weight="700">RT</text>
+      <rect x="382" y="39" width="76" height="17" rx="5" fill="#141a25" stroke="rgba(255,255,255,0.22)"/>
+      <text x="420" y="51" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-family="monospace" font-weight="700">RB</text>
+
+      <!-- Mini 160x80 LCD -->
+      <rect x="270" y="100" width="60" height="30" rx="4" fill="#030710" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="1.4"/>
+      <path d="M286,110 L300,122 L314,110" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="300" y="144" text-anchor="middle" fill="#7dd3fc" font-size="9" font-family="monospace">160×80 LCD</text>
+
+      <!-- Sticks -->
+      <circle cx="176" cy="110" r="28" fill="#090d14" stroke="rgba(255,255,255,0.22)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <circle cx="176" cy="110" r="20" fill="#1a2333" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.6"/>
+      <text x="176" y="114" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-family="monospace" font-weight="700">LS</text>
+
+      <circle cx="364" cy="156" r="28" fill="#090d14" stroke="rgba(255,255,255,0.22)" stroke-width="1.2" stroke-dasharray="5 3"/>
+      <circle cx="364" cy="156" r="20" fill="#1a2333" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.6"/>
+      <text x="364" y="160" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-family="monospace" font-weight="700">RS</text>
+
+      <!-- D-pad -->
+      <circle cx="228" cy="156" r="25" fill="#090d14" stroke="rgba(255,255,255,0.16)"/>
+      <rect x="221" y="136" width="14" height="40" rx="3" fill="#1c2536" stroke="rgba(255,255,255,0.22)"/>
+      <rect x="208" y="149" width="40" height="14" rx="3" fill="#1c2536" stroke="rgba(255,255,255,0.22)"/>
+
+      <!-- ABXY -->
+      <circle cx="424" cy="84" r="13.5" fill="#1a2333" stroke="rgba(255,255,255,0.24)" stroke-width="1.4"/>
+      <text x="424" y="88" text-anchor="middle" fill="#e5c158" font-size="11" font-family="monospace" font-weight="800">Y</text>
+      <circle cx="398" cy="110" r="13.5" fill="#1a2333" stroke="rgba(255,255,255,0.24)" stroke-width="1.4"/>
+      <text x="398" y="114" text-anchor="middle" fill="#70b7e6" font-size="11" font-family="monospace" font-weight="800">X</text>
+      <circle cx="450" cy="110" r="13.5" fill="#1a2333" stroke="rgba(255,255,255,0.24)" stroke-width="1.4"/>
+      <text x="450" y="114" text-anchor="middle" fill="#e57888" font-size="11" font-family="monospace" font-weight="800">B</text>
+      <circle cx="424" cy="136" r="13.5" fill="#1a2333" stroke="rgba(255,255,255,0.24)" stroke-width="1.4"/>
+      <text x="424" y="140" text-anchor="middle" fill="#52c99d" font-size="11" font-family="monospace" font-weight="800">A</text>
+
+      <!-- Back Paddles M1-M4 -->
+      <text x="300" y="232" text-anchor="middle" fill="#8493ab" font-size="9.5" font-family="monospace" letter-spacing="1.4">BACK PADDLES · M1–M4</text>
+      <rect x="206" y="242" width="42" height="30" rx="6" fill="#131c2b" stroke="#38bdf8" stroke-width="1.6"/>
+      <text x="227" y="261" text-anchor="middle" fill="#e0f2fe" font-size="11.5" font-family="monospace" font-weight="800">M1</text>
+      <rect x="256" y="242" width="40" height="30" rx="6" fill="#141a25" stroke="rgba(255,255,255,0.24)" stroke-width="1.3"/>
+      <text x="276" y="261" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-family="monospace" font-weight="800">M2</text>
+      <rect x="304" y="242" width="40" height="30" rx="6" fill="#141a25" stroke="rgba(255,255,255,0.24)" stroke-width="1.3"/>
+      <text x="324" y="261" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-family="monospace" font-weight="800">M3</text>
+      <rect x="352" y="242" width="42" height="30" rx="6" fill="#141a25" stroke="rgba(255,255,255,0.24)" stroke-width="1.3"/>
+      <text x="373" y="261" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-family="monospace" font-weight="800">M4</text>
+    </g>
+  </g>
+
+  <rect x="2" y="2" width="1196" height="356" rx="22" fill="none" stroke="url(#border-grad)" stroke-width="1.5"/>
+</svg>

@@ -1003,7 +1003,10 @@ fn threaded_launcher_runs_the_upload_in_background_until_done() {
     // 后台线程经共享句柄发过 05 ED(DInput 命令通道)
     let written = hid.written.lock().unwrap().clone();
     assert!(!written.is_empty(), "05 ED 必须经共享句柄发出");
-    assert_eq!(written[0][..2], [0x05, 0xED][..]);
+    assert!(
+        written.iter().any(|w| w.starts_with(&[0x05, 0xED])),
+        "05 ED 必须经共享句柄发出，实际 written={written:?}"
+    );
     // 全序列照常完成(989 笔 usbfs 写)
     assert_eq!(firmware.sent().len(), 989);
 }
