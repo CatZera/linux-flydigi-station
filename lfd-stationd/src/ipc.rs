@@ -769,7 +769,7 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
         return Err("hex 长度必须为偶数".to_string());
     }
     let mut out = Vec::with_capacity(hex.len() / 2);
-    for chunk in hex.as_bytes().chunks_exact(2) {
+    for chunk in hex.as_bytes().as_chunks::<2>().0 {
         let s = std::str::from_utf8(chunk).map_err(|_| "hex 含非 UTF-8 字符".to_string())?;
         let byte = u8::from_str_radix(s, 16).map_err(|_| format!("非法 hex 字节 {s:?}"))?;
         out.push(byte);

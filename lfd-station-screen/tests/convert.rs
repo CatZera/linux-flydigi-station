@@ -76,9 +76,11 @@ fn frame_header_is_the_gold_bytes_04_80_02_0a() {
 /// 断言整帧像素区(跳过 4B 头)每个 RGB565 大端字节对都等于期望值。
 fn assert_all_pixels(frame: &[u8; 25_604], expect_hi: u8, expect_lo: u8) {
     let bad = frame[4..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .enumerate()
-        .find(|(_i, px)| px != &[expect_hi, expect_lo]);
+        .find(|(_i, px)| **px != [expect_hi, expect_lo]);
     assert!(
         bad.is_none(),
         "存在不符像素:第 {:?} 个应为 {:02X} {:02X}",

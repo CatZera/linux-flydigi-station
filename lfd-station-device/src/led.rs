@@ -141,13 +141,11 @@ pub fn run_led(transport: &mut dyn CommandTransport, request: &LedRequest) -> io
 
     // 分块写:start + 逐 parcel 等写应答族 ack(共用循环见 blob_write)
     let parcels = blob
-        .chunks_exact(LED_PARCEL_LEN)
+        .as_chunks::<LED_PARCEL_LEN>()
+        .0
+        .iter()
         .enumerate()
-        .map(|(index, chunk)| {
-            let mut data = [0u8; LED_PARCEL_LEN];
-            data.copy_from_slice(chunk);
-            encode_led_parcel(index as u8, &data)
-        });
+        .map(|(index, data)| encode_led_parcel(index as u8, data));
     let (acks, total) = write_blob_parcels(
         transport,
         "LED 写",

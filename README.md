@@ -128,7 +128,7 @@
 | :--- | :--- | :--- |
 | **发行版（Distros）** | **Arch Linux / CachyOS / EndeavourOS** *(主力实机验证)*<br>**Fedora / Nobara · Ubuntu 24.04+ / Debian 12+ / Pop!_OS · openSUSE · SteamOS 3 / Bazzite** | 零外部 C 库依赖（仅需标准 glibc）；**非 systemd 发行版**（如 Gentoo OpenRC / Alpine）需手动将 `lfd-stationd` 设为后台服务并配置设备权限 |
 | **Linux 内核** | **≥ 6.4**（推荐 `6.6 LTS+`） | 需启用内核模块 `uhid`、`hid-playstation`（6.4+ 原生识别虚拟 DualSense Edge `054c:0df2`）、`hidraw` 与 `usbfs` |
-| **CPU 架构** | **`x86_64`**（预编译 Release / 源码） · **`aarch64`**（源码自动编译） | 预编译包无外部桌面库依赖；源码编译仅需 Rust **≥ 1.85**（Edition 2024），无需 C/GTK/WebKit 开发包 |
+| **CPU 架构** | **`x86_64`**（预编译 Release / 源码） · **`aarch64`**（源码自动编译） | 预编译包无外部桌面库依赖；源码编译仅需 Rust **≥ 1.88**（Edition 2024），无需 C/GTK/WebKit 开发包 |
 | **会话与权限** | `systemd` 用户会话 + `systemd-udevd` + 一次性 `sudo` 落位规则 | `72-lfd-stationd.rules` 通过 `uaccess` 授予当前登录用户访问权；日常运行与 LCD 上传均**免 Root** |
 | **Web 控制台** | 任意现代浏览器（Chrome / Firefox / Zen / Edge 等） | 可选组件，单二进制 100% 离线运行，默认仅监听 `127.0.0.1:19830` |
 
@@ -193,7 +193,7 @@ lfd-station-web
 <br />
 
 ```fish
-# 编译安装三个二进制（需 Rust >= 1.85 / Edition 2024，零外部 C 库依赖）
+# 编译安装三个二进制（需 Rust >= 1.88 / Edition 2024，零外部 C 库依赖）
 git clone https://github.com/CatZera/linux-flydigi-station.git
 cd linux-flydigi-station
 cargo install --path lfd-stationd --path lfd-stationctl --path lfd-station-web

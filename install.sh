@@ -45,7 +45,7 @@ Usage:
 Options:
   --version <tag>   Install a specific GitHub Release tag (e.g. v0.1.0 or 0.1.0).
                     Defaults to the latest GitHub Release, or builds from main if none exists yet.
-  --from-source     Force building from source (requires cargo / Rust >= 1.85, 2024 edition).
+  --from-source     Force building from source (requires cargo / Rust >= 1.88, 2024 edition).
   --prefix <dir>    Install prefix (default: \$HOME/.local).
   --system          Install system-wide to /usr/local (uses sudo if needed).
   --setup-system    Also install /etc/udev/rules.d/${UDEV_RULE_NAME}, reload/trigger udev,
@@ -164,7 +164,7 @@ refresh_caches() {
 
 check_rust_for_source() {
   if ! command -v cargo >/dev/null 2>&1; then
-    die "cargo not found. Building from source requires Rust >= 1.85 (2024 edition). Install via: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+    die "cargo not found. Building from source requires Rust >= 1.88 (2024 edition). Install via: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
   fi
 
   if command -v rustc >/dev/null 2>&1; then
@@ -173,8 +173,8 @@ check_rust_for_source() {
     if [[ -n "${ver}" ]]; then
       major="${ver%%.*}"
       minor="${ver#*.}"
-      if [[ "${major}" -lt 1 || ( "${major}" -eq 1 && "${minor}" -lt 85 ) ]]; then
-        die "detected rustc ${ver}, but ${PKG_NAME} uses Rust 2024 edition (requires >= 1.85). Run: rustup update stable"
+      if [[ "${major}" -lt 1 || ( "${major}" -eq 1 && "${minor}" -lt 88 ) ]]; then
+        die "detected rustc ${ver}, but ${PKG_NAME} requires Rust >= 1.88 (2024 edition). Run: rustup update stable"
       fi
     fi
   fi

@@ -162,8 +162,8 @@ fn round_trips_a_short_title_through_encode_and_decode() {
 fn decodes_and_round_trips_a_full_region_without_zero_padding() {
     // 手写 10 个码元 "ABCDEFGHIJ"(U+0041..U+004A),末码元非零。
     let mut title = [0u8; TITLE_LEN];
-    for (i, unit) in title.chunks_exact_mut(2).enumerate() {
-        unit.copy_from_slice(&(0x41 + i as u16).to_le_bytes());
+    for (i, unit) in title.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        *unit = (0x41 + i as u16).to_le_bytes();
     }
     assert_eq!(
         ProfileTitle::decode(&synthetic_blob(&title)).as_deref(),

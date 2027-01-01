@@ -166,13 +166,11 @@ pub fn write_config_blob(
 ) -> io::Result<(usize, usize)> {
     let total = validate_blob_len("config blob ", blob, PARCEL_PAYLOAD_LEN)?;
     let parcels = blob
-        .chunks_exact(PARCEL_PAYLOAD_LEN)
+        .as_chunks::<PARCEL_PAYLOAD_LEN>()
+        .0
+        .iter()
         .enumerate()
-        .map(|(index, chunk)| {
-            let mut data = [0u8; PARCEL_PAYLOAD_LEN];
-            data.copy_from_slice(chunk);
-            encode_config_parcel(index as u8, &data)
-        });
+        .map(|(index, data)| encode_config_parcel(index as u8, data));
     write_blob_parcels(
         transport,
         "config 写",
@@ -189,13 +187,11 @@ pub fn write_led_blob(
 ) -> io::Result<(usize, usize)> {
     let total = validate_blob_len("LED blob ", blob, LED_PARCEL_LEN)?;
     let parcels = blob
-        .chunks_exact(LED_PARCEL_LEN)
+        .as_chunks::<LED_PARCEL_LEN>()
+        .0
+        .iter()
         .enumerate()
-        .map(|(index, chunk)| {
-            let mut data = [0u8; LED_PARCEL_LEN];
-            data.copy_from_slice(chunk);
-            encode_led_parcel(index as u8, &data)
-        });
+        .map(|(index, data)| encode_led_parcel(index as u8, data));
     write_blob_parcels(
         transport,
         "LED 写",

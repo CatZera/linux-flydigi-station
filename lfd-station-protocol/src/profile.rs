@@ -95,8 +95,10 @@ impl ProfileTitle {
             return None;
         }
         let units: Vec<u16> = blob[TITLE_OFFSET..TITLE_END]
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
             .take_while(|&unit| unit != 0 && unit != 0xFFFF)
             .collect();
         String::from_utf16(&units).ok()
@@ -118,8 +120,8 @@ impl ProfileTitle {
             });
         }
         let mut title = [0u8; TITLE_LEN];
-        for (slot, unit) in title.chunks_exact_mut(2).zip(&units) {
-            slot.copy_from_slice(&unit.to_le_bytes());
+        for (slot, unit) in title.as_chunks_mut::<2>().0.iter_mut().zip(&units) {
+            *slot = unit.to_le_bytes();
         }
         Ok(title)
     }
